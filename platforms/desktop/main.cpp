@@ -225,7 +225,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
                 "Walker profile is unreadable or damaged. Original files were left untouched.":
                 "An existing walker profile cannot be restarted with --course or --steps. Use a new profile path.";
             std::fprintf(stderr,"%s\n",error);
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"PokewalkerX profile",error,nullptr);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"OpenWalker profile",error,nullptr);
             return 1;
         }
     }
@@ -242,7 +242,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     auto session=pwx::platform::prepareSession(profile,loadedProfile,profilePath,incomingSession,false,demo,error);
     if(!session) {
         std::fprintf(stderr,"Session error: %s\n",error.c_str());
-        if(!smoke && !snapshot) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"PokewalkerX session",error.c_str(),nullptr);
+        if(!smoke && !snapshot) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"OpenWalker session",error.c_str(),nullptr);
         return 1;
     }
     pwx::WalkerGame game(session->view());
@@ -375,8 +375,8 @@ int main(int argc, char** argv) {
     std::uint8_t selected=0;
     std::uint32_t steps=367;
     const auto usage=[] {
-        std::fprintf(stderr,"Usage: PokewalkerX [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
-                            "       PokewalkerX --list-courses\n");
+        std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+                            "       OpenWalker --list-courses\n");
         return 2;
     };
     if(argc==2 && std::string_view(argv[1])=="--list-courses") {
@@ -432,7 +432,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL init failed: %s\n", SDL_GetError()); return 1;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    auto* window = SDL_CreateWindow("PokewalkerX | Left / Enter / Right | S: demo steps",
+    auto* window = SDL_CreateWindow("OpenWalker | Left / Enter / Right | S: demo steps",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 624, 552,
         SDL_WINDOW_RESIZABLE | (smoke || snapshot ? SDL_WINDOW_HIDDEN : 0));
     auto* renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
@@ -443,8 +443,13 @@ int main(int argc, char** argv) {
     std::string defaultPath;
     const char* profilePath=explicitProfile;
     if(!smoke && !snapshot && !demoOverride && !profilePath) {
-        pref=SDL_GetPrefPath("PokewalkerX","PokewalkerX");
-        if(pref) { defaultPath=std::string(pref)+"walker"; profilePath=defaultPath.c_str(); }
+        pref=SDL_GetPrefPath("OpenWalker","OpenWalker");
+        auto* legacy=SDL_GetPrefPath("PokewalkerX","PokewalkerX");
+        defaultPath=pwx::platform::selectProfileBase(
+            pref?std::string(pref)+"walker":std::string{},
+            legacy?std::string(legacy)+"walker":std::string{});
+        SDL_free(legacy);
+        if(!defaultPath.empty()) profilePath=defaultPath.c_str();
     }
     int result = 1;
     if(!smoke && !snapshot && !demoOverride && !profilePath) {

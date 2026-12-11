@@ -105,7 +105,7 @@ The original [reverse-engineered memory map](https://dmitry.gr/?proj=28.+pokewal
 shows the transferred course record, route tile, companion large/small animation,
 three selected wild small animations and Group C large animation retained in
 the device's EEPROM. Independent [transfer research](https://github.com/Pusty/PokewalkerUtils)
-confirmed that the DS sends the asset memory. PokewalkerX now follows the same
+confirmed that the DS sends the asset memory. OpenWalker now follows the same
 separation: host catalogs and importable sprite packs produce the selected
 session, and the portable walker consumes only the owned selected data.
 

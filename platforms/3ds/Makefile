@@ -12,7 +12,7 @@ MAKEROM ?= makerom
 BANNERTOOL ?= bannertool
 CTRTOOL ?= ctrtool
 
-TARGET := PokewalkerX
+TARGET := OpenWalker
 BUILD := build
 ASSETS := $(BUILD)/packaging
 VERSION_MAJOR ?= 0
@@ -51,7 +51,7 @@ $(ASSETS)/generated.stamp: ../../tools/generate_3ds_assets.py | $(BUILD)
 	$(PYTHON) $< $(ASSETS)
 	touch $@
 $(TARGET).smdh: $(ASSETS)/generated.stamp
-	$(SMDHTOOL) --create "PokewalkerX" "Portable walker game" "PokewalkerX" $(ASSETS)/icon.png $@
+	$(SMDHTOOL) --create "OpenWalker" "Portable walker game" "OpenWalker" $(ASSETS)/icon.png $@
 $(ASSETS)/banner.bnr: $(ASSETS)/generated.stamp
 	$(BANNERTOOL) makebanner -i $(ASSETS)/banner.png -a $(ASSETS)/banner.wav -o $@
 $(TARGET).3dsx: $(TARGET).elf $(TARGET).smdh

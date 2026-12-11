@@ -108,19 +108,19 @@ python3 tools/build_session.py --route examples/custom-route.json \
   --sprite-pack examples/sprite-pack/manifest.json \
   --route-sprite examples/route-sprite.txt --trainer ISAAC --seed 0 \
   --out custom-session.json
-./build/PokewalkerX --session custom-session.json --steps 1000
+./build/OpenWalker --session custom-session.json --steps 1000
 ```
 
 The prebuilt [sample session](../examples/custom-session.json) is identical.
 For a persistent separate walk, use:
 
 ```sh
-./build/PokewalkerX --session custom-session.json --profile custom-walk --steps 1000
-./build/PokewalkerX --profile custom-walk
+./build/OpenWalker --session custom-session.json --profile custom-walk --steps 1000
+./build/OpenWalker --profile custom-walk
 ```
 
 For a new 3DS local profile only, copy a session to
-`sdmc:/3ds/PokewalkerX/incoming-session.json`; it is read on first launch. An
+`sdmc:/3ds/OpenWalker/incoming-session.json`; it is read on first launch. A pending incoming session in the former `PokewalkerX` folder is also supported when there is no active profile or new incoming file. Existing profiles remain in their original directory; there is no automatic file move. An
 existing walk is never replaced by an incoming file. Future transfer/return
 operations will remain separate.
 

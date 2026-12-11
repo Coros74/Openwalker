@@ -245,6 +245,20 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t 
     if(!valid(p)) return std::nullopt;
     return p;
 }
+bool profileFilePresent(const std::string& path) {
+    if(auto* f=std::fopen(path.c_str(),"rb")) {std::fclose(f);return true;}
+    return errno!=ENOENT;
+}
+bool profileDataPresent(const std::string& base) {
+    if(base.empty()) return false;
+    return profileFilePresent(base+".a") || profileFilePresent(base+".b") ||
+           profileFilePresent(base+".session.json");
+}
+std::string selectProfileBase(std::string current,std::string legacy) {
+    if(profileDataPresent(current)) return current;
+    if(profileDataPresent(legacy)) return legacy;
+    return current;
+}
 LoadProfile ProfileStore::load(LocalProfile& out) {
     active_=-1; ready_=false; last_.reset(); legacy_=false;
     bool damaged=false;

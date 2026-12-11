@@ -78,6 +78,12 @@ def main():
     args=p.parse_args()
     icon=args.icon.read_bytes(); banner=args.banner.read_bytes()
     expect(icon[:4]==b"SMDH" and len(icon)==0x36c0,"invalid SMDH icon")
+    # The English SMDH title record begins after the Japanese record.
+    # Each language entry is 0x200 bytes: short title, long title, publisher.
+    english=icon[8+0x200:8+0x400]
+    text=lambda field: field.decode("utf-16-le").split("\0",1)[0]
+    expect(text(english[:0x80])=="OpenWalker" and
+           text(english[0x180:])=="OpenWalker","incorrect Home Menu branding")
     expect(banner[:4]==b"CBMD","invalid Home Menu banner")
     verify_3dsx(args.homebrew.read_bytes(),icon)
     verify_cia(args.cia.read_bytes(),icon,banner)

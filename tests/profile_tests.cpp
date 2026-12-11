@@ -22,6 +22,25 @@ struct Files {
 int main() {
     using namespace pwx;
     using namespace pwx::platform;
+    // Renaming the public app must never hide an old profile or overwrite it.
+    const std::string current="pwx-rebrand-current",legacy="pwx-rebrand-legacy";
+    const auto cleanupPaths=[&]{
+        for(const auto& base:{current,legacy})for(const auto* suffix:{".a",".b",".session.json"})
+            std::remove((base+suffix).c_str());
+    };
+    cleanupPaths();
+    check(selectProfileBase(current,legacy)==current,"new profile location for new installs");
+    auto existing=std::fopen((legacy+".a").c_str(),"wb");
+    check(existing!=nullptr,"create legacy fixture");std::fputs("damaged",existing);std::fclose(existing);
+    check(selectProfileBase(current,legacy)==legacy,"preserve even damaged legacy profile");
+    std::remove((legacy+".a").c_str());
+    existing=std::fopen((legacy+".session.json").c_str(),"wb");
+    check(existing!=nullptr,"create retained session fixture");std::fclose(existing);
+    check(selectProfileBase(current,legacy)==legacy,"preserve legacy retained session");
+    existing=std::fopen((current+".b").c_str(),"wb");
+    check(existing!=nullptr,"create current fixture");std::fclose(existing);
+    check(selectProfileBase(current,legacy)==current,"current data takes precedence");
+    cleanupPaths();
     LocalProfile p;
     p.courseId=22; p.seed=12345; p.type1=4;
     p.systemSteps=100000;

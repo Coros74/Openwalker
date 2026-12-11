@@ -1,4 +1,4 @@
-# PokewalkerX
+# OpenWalker
 An independent, open-source reimplementation of the Pokéwalker experience, designed to work across devices and connection methods. Not affiliated with Nintendo, Game Freak or The Pokémon Company.
 
 ## Walker game core
@@ -23,17 +23,17 @@ A C++17 compiler, CMake 3.16+, and SDL2 development headers/libraries (2.0.18+).
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-./build/PokewalkerX
+./build/OpenWalker
 ```
 
 For standalone testing, the desktop demo accepts any original course ID (including special courses) and an optional starting step count. This is not the eventual game/save selection interface or an unlock bypass in a real save.
 
 ```sh
-./build/PokewalkerX --list-courses
-./build/PokewalkerX --course 22 --steps 10000   # Yellow Forest
+./build/OpenWalker --list-courses
+./build/OpenWalker --course 22 --steps 10000   # Yellow Forest
 ```
 
-On Windows, the executable is `PokewalkerX.exe` (may be under `build/Release/` with the Visual Studio generator). GitHub Actions provides a portable Windows prototype with the required DLLs.
+On Windows, the executable is `OpenWalker.exe` (may be under `build/Release/` with the Visual Studio generator). GitHub Actions provides a portable Windows prototype with the required DLLs.
 
 ### Native Nintendo 3DS homebrew
 
@@ -43,7 +43,7 @@ Install devkitPro's 3DS toolchain (`3ds-dev`), set `DEVKITPRO`, and run:
 make -C platforms/3ds
 ```
 
-Copy `platforms/3ds/PokewalkerX.3dsx` to the SD card and launch with the Homebrew Launcher. GitHub Actions also builds an installable `PokewalkerX.cia` for a custom-firmware 3DS. Both share the same local walker profile; installation is not a second walk. The Home Menu icon/banner and short chime are original generated artwork.
+Copy `platforms/3ds/OpenWalker.3dsx` to the SD card and launch with the Homebrew Launcher. GitHub Actions also builds an installable `OpenWalker.cia` for a custom-firmware 3DS. Both share the same local walker profile; installation is not a second walk. The Home Menu icon/banner and short chime are original generated artwork.
 
 To package and verify both formats locally on Linux x86-64:
 
@@ -65,7 +65,7 @@ ID (and check for existing title-ID collisions before installing).
 
 ### Local walker data
 
-Normal desktop launches retain the walker session in SDL's per-user application data folder (the files are named `walker.a` and `walker.b`). The 3DS stores the pair in `sdmc:/3ds/PokewalkerX/`. A companion `walker.session.json` retains the route, Pokémon and artwork independently of the original host file. All these files belong only to this app; no Pokémon game save is opened or modified. A second file protects the previous complete checkpoint if a write is interrupted. Reopening returns to the home screen with the same route, selected encounters, steps, watts, accepted rewards, settings and RNG state. Incomplete mini-games are abandoned; previously paid fees are not refunded.
+Normal desktop launches retain the walker session in SDL's per-user application data folder (the files are named `walker.a` and `walker.b`). The 3DS stores the pair in `sdmc:/3ds/OpenWalker/`. Existing profiles from the former name continue using their original folder automatically, without moving or rewriting files. If both names have profiles, the new location takes precedence. A companion `walker.session.json` retains the route, Pokémon and artwork independently of the original host file. All these files belong only to this app; no Pokémon game save is opened or modified. A second file protects the previous complete checkpoint if a write is interrupted. Reopening returns to the home screen with the same route, selected encounters, steps, watts, accepted rewards, settings and RNG state. Incomplete mini-games are abandoned; previously paid fees are not refunded.
 
 Desktop testing with `--course` or `--steps` is nonpersistent by default. Add `--profile PATH` to start a separate persistent test walk, e.g. `--profile yellow --course 22 --steps 10000`; reopen it using just `--profile yellow`. A profile base path names two suffixed files; use a new path for a different route. Snapshot and smoke-test runs never write profiles. Only use one running instance per profile.
 
@@ -87,7 +87,7 @@ walker reads it without knowing the Pokémon generation or needing the original
 catalog. Try the included fictional sample:
 
 ```sh
-./build/PokewalkerX --session examples/custom-session.json --steps 1000
+./build/OpenWalker --session examples/custom-session.json --steps 1000
 ```
 
 See [session format and import instructions](docs/session-format.md) for custom

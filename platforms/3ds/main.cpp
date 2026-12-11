@@ -146,7 +146,7 @@ int main() {
     gfxInitDefault();
     gfxSet3D(false);
     consoleInit(GFX_BOTTOM, nullptr);
-    std::printf("PokewalkerX - prototype\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n\nLocal walker profile only.\nNo Pokemon game saves modified.\n");
+    std::printf("OpenWalker - prototype\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n\nLocal walker profile only.\nNo Pokemon game saves modified.\n");
     const auto quitWithError=[](const char* message) {
         std::printf("\n%s\nPress START to exit.\n",message);
         while(aptMainLoop()) {
@@ -154,9 +154,21 @@ int main() {
         }
         gfxExit(); return 1;
     };
-    if(mkdir("sdmc:/3ds/PokewalkerX",0777)!=0 && errno!=EEXIST)
+    constexpr const char* current="sdmc:/3ds/OpenWalker";
+    constexpr const char* legacy="sdmc:/3ds/PokewalkerX";
+    const auto currentBase=std::string(current)+"/walker";
+    const auto legacyBase=std::string(legacy)+"/walker";
+    auto base=pwx::platform::selectProfileBase(currentBase,legacyBase);
+    // Also retain an unconsumed incoming session from the prior directory
+    // when no walk has started and no new incoming file was supplied.
+    if(base==currentBase && !pwx::platform::profileDataPresent(currentBase) &&
+       !pwx::platform::profileFilePresent(std::string(current)+"/incoming-session.json") &&
+       pwx::platform::profileFilePresent(std::string(legacy)+"/incoming-session.json")) base=legacyBase;
+    const auto* folder=base==legacyBase?legacy:current;
+    if(mkdir(folder,0777)!=0 && errno!=EEXIST)
         return quitWithError("Cannot create local walker folder.");
-    constexpr const char* profileBase="sdmc:/3ds/PokewalkerX/walker";
+    const auto incoming=std::string(folder)+"/incoming-session.json";
+    const char* profileBase=base.c_str();
     pwx::platform::ProfileStore store(profileBase);
     pwx::platform::LocalProfile profile;
     profile.seed=pwx::platform::localSeconds();
@@ -176,7 +188,7 @@ int main() {
     std::string error;
     const bool hasProfile=loaded==pwx::platform::LoadProfile::Loaded;
     auto session=pwx::platform::prepareSession(profile,hasProfile,profileBase,
-        hasProfile?nullptr:"sdmc:/3ds/PokewalkerX/incoming-session.json",true,demo,error);
+        hasProfile?nullptr:incoming.c_str(),true,demo,error);
     if(!session) return quitWithError(error.c_str());
     pwx::WalkerGame game(session->view());
     if(!game.restore(profile.walker)) return quitWithError("Invalid walker profile.");

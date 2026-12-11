@@ -37,6 +37,11 @@ std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
     const char* base,const char* incoming,bool incomingOptional,
     std::string_view legacyOrDemo,std::string& error);
 
+// Non-destructive branding/path compatibility. An unreadable existing
+// file is treated as present so callers don't silently start a new walk.
+bool profileFilePresent(const std::string& path);
+bool profileDataPresent(const std::string& base);
+std::string selectProfileBase(std::string current,std::string legacy);
 enum class LoadProfile { Missing, Loaded, Invalid };
 class ProfileStore {
 public:

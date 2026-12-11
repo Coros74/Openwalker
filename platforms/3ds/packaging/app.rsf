@@ -1,8 +1,8 @@
-# PokewalkerX application, original homebrew content only.
+# OpenWalker application, original homebrew content only.
 # Normal application permissions: SD-local profile, graphics/input, clock,
 # PTM pedometer and DSP audio. No access to other titles' saves or NAND.
 BasicInfo:
-  Title: "PKWALKX"
+  Title: "OPENWALK"
   CompanyCode: "00"
   ProductCode: "CTR-H-PWX1"
   ContentType: Application
