@@ -3,6 +3,7 @@
 #include "pwx/radar_view.hpp"
 #include <cstdio>
 #include <array>
+#include <algorithm>
 
 namespace pwx {
 namespace {
@@ -79,7 +80,7 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     if (injectedRandom_) return std::nullopt; // externally owned RNG cannot be serialized
     WalkerCheckpoint out;
     out.walk=walk_; out.rng=ownedRandom_.state(); out.items=inventory_.slots();
-    out.walkingPokemon=walkingPokemon_;
+    out.walkingPokemon=walkingPokemon_; out.settings=settings_;
     for(std::size_t i=0;i<captures_.slots().size();++i) {
         const auto& captured=captures_.slots()[i];
         if(!captured.species) continue;
@@ -94,7 +95,7 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     return out;
 }
 bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
-    if(injectedRandom_ || !validWalkState(saved.walk)) return false;
+    if(injectedRandom_ || !validWalkState(saved.walk) || !saved.settings.valid()) return false;
     ItemInventory items;
     CaptureInventory captures;
     bool gap=false;
@@ -108,13 +109,30 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
         if(gap || id>=encounters_.size() || !captures.add(encounters_[id])) return false;
     }
     walk_=saved.walk; ownedRandom_.seed(saved.rng); inventory_=items; captures_=captures;
-    walkingPokemon_=saved.walkingPokemon;
+    walkingPokemon_=saved.walkingPokemon; settings_=saved.settings;
     dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
     screen_=Screen::Home; menuMessage_=MenuMessage::None;
-    selected_=historyPage_=inventoryPage_=0; phaseMs_=0;
+    selected_=historyPage_=inventoryPage_=settingsSelected_=0; phaseMs_=0;
+    settingsPage_=SettingsPage::Select; awake_=true; wakeNeedsRelease_=false;
+    displayMs_=kWakeDisplayMs; holdMs_=0;
     return true;
 }
-void WalkerGame::tick(std::uint32_t elapsedMs) noexcept {
+void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
+    if(!awake_) {
+        if(!confirmHeld) { holdMs_=0; wakeNeedsRelease_=false; return; }
+        if(wakeNeedsRelease_) return;
+        holdMs_+=std::min(elapsedMs,kWakeHoldMs-holdMs_);
+        if(holdMs_>=kWakeHoldMs) {
+            awake_=true; displayMs_=kWakeDisplayMs; holdMs_=0;
+        }
+        return; // waking consumes the hold rather than selecting an option
+    }
+    // Only interactive time advances minigames. Elapsed time beyond the
+    // inactivity deadline belongs to sleeping, not the radar/battle clocks.
+    const bool sleeping=elapsedMs>=displayMs_;
+    elapsedMs=std::min(elapsedMs,displayMs_);
+    displayMs_-=elapsedMs;
+    if(sleeping) { awake_=false; wakeNeedsRelease_=confirmHeld; holdMs_=0; }
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
     if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());
     if (screen_ == Screen::Radar) {
@@ -126,6 +144,30 @@ void WalkerGame::tick(std::uint32_t elapsedMs) noexcept {
 }
 
 void WalkerGame::press(Button button) noexcept {
+    if(!awake_) return;
+    displayMs_=kInputDisplayMs;
+    if(screen_==Screen::Settings) {
+        if(settingsPage_==SettingsPage::Select) {
+            if(button==Button::Left) {
+                if(settingsSelected_==0) { screen_=Screen::Menu; menuMessage_=MenuMessage::None; }
+                else settingsSelected_=0;
+            } else if(button==Button::Right) {
+                if(settingsSelected_==1) return;
+                settingsSelected_=1;
+            } else settingsPage_=settingsSelected_==0?SettingsPage::Volume:SettingsPage::Contrast;
+        } else if(button==Button::Confirm) screen_=Screen::Home;
+        else if(settingsPage_==SettingsPage::Volume) {
+            settings_.volume=static_cast<std::uint8_t>((settings_.volume+(button==Button::Left?2:1))%3);
+        } else {
+            const auto previous=settings_.contrast;
+            if(button==Button::Left && settings_.contrast>0) --settings_.contrast;
+            if(button==Button::Right && settings_.contrast<9) ++settings_.contrast;
+            if(previous==settings_.contrast) return;
+        }
+        sound(button); // preview using the newly chosen volume
+        return;
+    }
+    sound(button);
     if (screen_ == Screen::Home) {
         // The original assigns quick menu entry points to all three buttons.
         selected_ = button == Button::Left ? kSettings :
@@ -161,7 +203,7 @@ void WalkerGame::press(Button button) noexcept {
             }
             case kTrainer: historyPage_ = 0; screen_ = Screen::TrainerCard; break;
             case kInventory: inventoryPage_ = 0; screen_ = Screen::Inventory; break;
-            case kSettings: screen_ = Screen::Settings; break;
+            case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
             default: screen_ = Screen::Pending; break; // No fake charge or result until the game exists.
             }
         }
@@ -207,10 +249,11 @@ void WalkerGame::press(Button button) noexcept {
 
 void WalkerGame::draw(Framebuffer& out) const noexcept {
     out.clear();
+    if(!awake_) return;
     switch (screen_) {
     case Screen::Home:
         out.blit(sprites_.route, 0, kPokemonHeight - kRouteHeight);
-        out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], kRouteWidth, 0);
+        if(walkingPokemon_) out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], kRouteWidth, 0);
         out.fill(2, 48, kScreenWidth - 4, 1, Shade::Ink);
         homeIcons(out);
         number(out, 93, 52, walk_.steps);
@@ -271,8 +314,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         out.text(1,1,"<");
         if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) out.text(92,1,">");
         if (inventoryPage_ == 0) {
-            out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
-            centered(out, 58, "WALKING POKEMON");
+            if(walkingPokemon_) out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
+            centered(out, 58, walkingPokemon_?"WALKING POKEMON":"NO POKEMON");
         } else if (inventoryPage_<=static_cast<int>(captures_.count())) {
             for(int i=0;i<3;++i) {
                 drawEncounterIcon(out,i*32,18,captures_.slots()[i]);
@@ -298,9 +341,24 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         drawBattle(out,battle_,sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())],captures_); break;
     case Screen::Settings:
         centered(out,5,"SETTINGS");
-        centered(out,29,"SOUND SHADE");
-        centered(out,45,"NOT READY");
-        centered(out,58,"BACK");
+        out.text(1,5,"<");
+        out.text(8,20,"SOUND"); out.text(56,20,"CONTRAST");
+        outline(out,settingsSelected_==0?6:54,17,42,12);
+        if(settingsPage_==SettingsPage::Volume) {
+            constexpr std::array<std::string_view,3> levels{"OFF","LOW","HIGH"};
+            for(int i=0;i<3;++i) {
+                out.text(i*32+7,44,levels[i]);
+                if(i==settings_.volume) outline(out,i*32+3,39,26,15);
+            }
+        } else if(settingsPage_==SettingsPage::Contrast) {
+            for(int i=0;i<10;++i) {
+                const int x=8+8*i;
+                out.fill(x,41,7,12,static_cast<Shade>(i*3/9));
+                out.text(x+2,54,std::string_view("0123456789"+i,1));
+                if(i==settings_.contrast) out.text(x+2,33,">");
+            }
+        } else centered(out,44,"CHOOSE SETTING");
+        if(settingsPage_!=SettingsPage::Select) centered(out,59,"CONFIRM TO SAVE");
         break;
     case Screen::Pending:
         centered(out,5,kMenu[static_cast<std::size_t>(selected_)]);

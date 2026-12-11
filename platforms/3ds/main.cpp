@@ -3,6 +3,8 @@
 #include "pwx/hgss/routes.hpp"
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
+#include "../common/tone.hpp"
+#include "pwx/step_source.hpp"
 #include <sys/stat.h>
 #include <cerrno>
 #include <algorithm>
@@ -10,11 +12,68 @@
 #include <cstdio>
 
 namespace {
+class ThreeDSStepSource final : public pwx::StepSource {
+public:
+    explicit ThreeDSStepSource(std::optional<std::uint32_t> baseline):counter_(baseline) {
+        active_=R_SUCCEEDED(ptmuInit());
+        if(!active_) std::printf("\nPedometer unavailable.\n");
+    }
+    ~ThreeDSStepSource() override { if(active_) ptmuExit(); }
+    std::optional<std::uint32_t> pollSteps() noexcept override {
+        if(!active_) return std::nullopt;
+        u32 total=0;
+        if(R_SUCCEEDED(PTMU_GetTotalStepCount(&total))) {
+            reported_=false; return counter_.sample(total);
+        }
+        if(!reported_) { std::printf("\nStep counter read failed; will retry.\n"); reported_=true; }
+        return std::nullopt;
+    }
+    std::optional<std::uint32_t> baseline() const noexcept { return counter_.baseline(); }
+private:
+    pwx::StepCounter counter_;
+    bool active_=false,reported_=false;
+};
+class ThreeDSAudio final : public pwx::AudioOutput {
+public:
+    ThreeDSAudio() {
+        if(R_FAILED(ndspInit())) return;
+        active_=true;
+        samples_=static_cast<std::int16_t*>(linearAlloc(2*pwx::platform::kToneSamples*sizeof(std::int16_t)));
+        if(!samples_) return;
+        ndspChnReset(0);
+        ndspChnSetFormat(0,NDSP_FORMAT_MONO_PCM16);
+        ndspChnSetRate(0,static_cast<float>(pwx::platform::kToneRate));
+        float mix[12]{}; mix[0]=1.0f; mix[1]=1.0f;
+        ndspChnSetMix(0,mix);
+    }
+    ~ThreeDSAudio() override {
+        if(active_) { ndspChnWaveBufClear(0); ndspExit(); }
+        if(samples_) linearFree(samples_);
+    }
+    void play(pwx::SoundCue cue,std::uint8_t volume) noexcept override {
+        if(!samples_) return;
+        if(!volume) { ndspChnWaveBufClear(0); return; }
+        for(unsigned i=0;i<buffers_.size();++i) {
+            auto& b=buffers_[i];
+            if(b.status!=NDSP_WBUF_FREE && b.status!=NDSP_WBUF_DONE) continue;
+            auto* data=samples_+i*pwx::platform::kToneSamples;
+            pwx::platform::makeTone(data,cue,volume);
+            DSP_FlushDataCache(data,pwx::platform::kToneSamples*sizeof(std::int16_t));
+            b={}; b.data_vaddr=data; b.nsamples=pwx::platform::kToneSamples;
+            ndspChnWaveBufAdd(0,&b); return;
+        }
+    }
+private:
+    bool active_=false;
+    std::int16_t* samples_=nullptr;
+    std::array<ndspWaveBuf,2> buffers_{};
+};
 class ThreeDSController final : public pwx::Controller {
 public:
     void scan() {
         hidScanInput();
         const u32 keys = hidKeysDown();
+        held_=(hidKeysHeld()&KEY_A)!=0;
         exit_ = (keys & KEY_START) != 0;
         count_ = 0;
         index_ = 0;
@@ -31,15 +90,16 @@ public:
         return std::nullopt;
     }
     bool exitRequested() const { return exit_; }
+    bool confirmHeld() const noexcept override { return held_; }
 
 private:
     pwx::HorizontalAxis axis_;
     std::array<pwx::Button, 2> events_{};
     std::size_t count_ = 0, index_ = 0;
-    bool exit_ = false;
+    bool exit_ = false, held_=false;
 };
 
-void present(const pwx::Framebuffer& screen) {
+void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake) {
     // libctru's RGB8 framebuffer is column-major, bottom-to-top, BGR bytes.
     // The 3DS top screen is 400x240 in landscape; gfxGetFramebuffer reports
     // the rotated memory dimensions (240x400).
@@ -56,7 +116,7 @@ void present(const pwx::Framebuffer& screen) {
             pwx::RGB color{36, 44, 38};
             if (x >= x0 && x < x0 + pwx::kScreenWidth * scale &&
                 y >= y0 && y < y0 + pwx::kScreenHeight * scale) {
-                color = pwx::lcdColor(screen.at((x - x0) / scale, (y - y0) / scale));
+                color = pwx::lcdColor(screen.at((x - x0) / scale, (y - y0) / scale),contrast,awake);
             }
             const auto offset = static_cast<std::size_t>(x * height + (height - 1 - y)) * 3;
             pixels[offset] = color.b;
@@ -92,24 +152,15 @@ int main() {
     pwx::WalkerGame game(pwx::demoSprites(),{},course.route(),nullptr,
         pwx::hgss::selectEncounters(course,profile.seed,profile.type1,profile.type2));
     if(!game.restore(profile.walker)) return quitWithError("Invalid walker profile.");
-    pwx::StepCounter steps(profile.systemSteps);
-    const bool ptmAvailable=R_SUCCEEDED(ptmuInit());
-    if(!ptmAvailable) std::printf("\nPedometer unavailable.\n");
+    ThreeDSStepSource steps(profile.systemSteps);
+    ThreeDSAudio audio;
+    game.setAudioOutput(&audio);
     ThreeDSController controller;
     pwx::Framebuffer screen;
     pwx::platform::SystemClock clock;
-    bool reportedUnavailable=false;
     const auto readSteps=[&] {
         if(auto time=clock.now()) game.observeTime(*time);
-        if(ptmAvailable) {
-            u32 total=0;
-            if(R_SUCCEEDED(PTMU_GetTotalStepCount(&total))) {
-                game.addSteps(steps.sample(total)); reportedUnavailable=false;
-            } else if(!reportedUnavailable) {
-                std::printf("\nStep counter read failed; will retry.\n");
-                reportedUnavailable=true;
-            }
-        }
+        if(auto count=steps.pollSteps()) game.addSteps(*count);
     };
     const auto save=[&] {
         const auto saved=game.checkpoint();
@@ -118,7 +169,7 @@ int main() {
         return store.save(profile);
     };
     readSteps(); // establish/restore the device counter before crediting any steps
-    if(!save()) { if(ptmAvailable) ptmuExit(); return quitWithError("Cannot save walker profile."); }
+    if(!save()) return quitWithError("Cannot save walker profile.");
     u64 previous=osGetTime(), lastSample=previous,lastSaved=previous;
     bool ok=true;
     while (aptMainLoop()) {
@@ -131,7 +182,7 @@ int main() {
         const auto delta = now >= previous ? std::min<u64>(now - previous, 1000) : 0;
         previous = now;
         if(now<lastSample || now-lastSample>=1000) { readSteps(); lastSample=now; }
-        game.tick(static_cast<std::uint32_t>(delta));
+        game.tick(static_cast<std::uint32_t>(delta),controller.confirmHeld());
         // Save on input/settled balance changes and periodically. Any gap in
         // device sampling is credited next time from the persisted baseline.
         if(input || (wattsBefore!=game.walkState().watts && game.screen()==pwx::Screen::Battle) ||
@@ -140,14 +191,13 @@ int main() {
             lastSaved=now;
         }
         game.draw(screen);
-        present(screen);
+        present(screen,game.settings().contrast,game.awake());
         gfxFlushBuffers();
         gfxSwapBuffers();
         gspWaitForVBlank();
     }
     readSteps();
     if(ok) ok=save();
-    if(ptmAvailable) ptmuExit();
     if(!ok) return quitWithError("Unable to save walker profile.");
     gfxExit();
     return 0;

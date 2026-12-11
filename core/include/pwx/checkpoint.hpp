@@ -1,6 +1,7 @@
 #pragma once
 #include "pwx/walk_state.hpp"
 #include "pwx/inventory.hpp"
+#include "pwx/settings.hpp"
 #include <array>
 #include <cstdint>
 namespace pwx {
@@ -15,6 +16,7 @@ struct WalkerCheckpoint {
     std::array<ItemId,kCarrySlots> items{};
     std::array<std::uint8_t,kCarrySlots> captures{kEmptyCapture,kEmptyCapture,kEmptyCapture};
     bool walkingPokemon=true;
+    WalkerSettings settings;
 };
 bool validWalkState(const WalkState& walk) noexcept;
 

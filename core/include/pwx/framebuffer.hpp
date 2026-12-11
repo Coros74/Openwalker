@@ -54,4 +54,17 @@ constexpr RGB lcdColor(Shade shade) noexcept {
     }
 }
 
+// Contrast modifies the virtual LCD, not the device's system brightness.
+// Level four retains the original default palette.
+constexpr RGB lcdColor(Shade shade, std::uint8_t contrast, bool awake=true) noexcept {
+    const RGB background=lcdColor(Shade::Background);
+    if(!awake) return background;
+    const RGB color=lcdColor(shade);
+    const int factor=60+10*static_cast<int>(contrast>9?9:contrast);
+    const auto channel=[factor](std::uint8_t bg,std::uint8_t fg) constexpr {
+        const int result=static_cast<int>(bg)-(static_cast<int>(bg)-fg)*factor/100;
+        return static_cast<std::uint8_t>(result<0?0:result>255?255:result);
+    };
+    return {channel(background.r,color.r),channel(background.g,color.g),channel(background.b,color.b)};
+}
 } // namespace pwx

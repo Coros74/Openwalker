@@ -33,10 +33,24 @@ int main() {
     saved.items={course.items[0].id,course.items[9].id,0};
     saved.captures={1,2,kEmptyCapture};
     check(game.restore(saved),"restore settled collection");
-    p.walker=*game.checkpoint(); p.generation=7;
+    p.walker=*game.checkpoint(); p.walker.settings={1,8}; p.generation=7;
     const auto encoded=encodeProfile(p);
     const auto decoded=decodeProfile(encoded);
     check(decoded && encodeProfile(*decoded)==encoded,"byte-exact roundtrip");
+    check(decoded->walker.settings.volume==1 && decoded->walker.settings.contrast==8,"settings persisted");
+    // An existing version-one checkpoint used zero padding at bytes 140+.
+    auto old=encoded; old[4]=1; old[140]=old[141]=0;
+    std::uint32_t checksum=0xffffffffu;
+    for(std::size_t i=0;i<old.size()-4;++i) {
+        checksum^=old[i];
+        for(int j=0;j<8;++j) checksum=(checksum>>1)^((checksum&1)?0xedb88320u:0u);
+    }
+    checksum=~checksum;
+    for(unsigned i=0;i<4;++i) old[old.size()-4+i]=static_cast<std::uint8_t>(checksum>>(8*i));
+    const auto legacy=decodeProfile(old);
+    check(legacy && legacy->walker.settings.volume==2 && legacy->walker.settings.contrast==4 &&
+          legacy->walker.walk.totalSteps==p.walker.walk.totalSteps && legacy->courseId==p.courseId,
+          "read legacy v1 without losing progress");
     check(decoded->courseId==22 && decoded->systemSteps==100000 &&
           decoded->walker.walk.steps==63 && decoded->walker.walk.totalSteps==419 &&
           decoded->walker.walk.stepRemainder==19 && decoded->walker.walk.history[0]==356 &&
@@ -54,6 +68,8 @@ int main() {
     check(!decodeProfile(encodeProfile(bad)),"reject item gaps");
     bad=p; bad.walker.captures={3,kEmptyCapture,kEmptyCapture};
     check(!reopened.restore(bad.walker) && !decodeProfile(encodeProfile(bad)),"reject invalid capture without mutation");
+    bad=p; bad.walker.settings.volume=3;
+    check(!decodeProfile(encodeProfile(bad)),"reject invalid volume");
     bad=p; bad.walker.walk.stepRemainder=20;
     check(!decodeProfile(encodeProfile(bad)),"invalid remainder");
     bad=p; bad.walker.walk.rolloverHour=24;

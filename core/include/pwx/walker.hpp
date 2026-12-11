@@ -35,12 +35,17 @@ public:
         : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random), encounters_(encounters), walkingPokemon_(walkingPokemon) {}
 
     void press(Button button) noexcept;
-    void tick(std::uint32_t elapsedMs) noexcept;
+    void tick(std::uint32_t elapsedMs, bool confirmHeld=false) noexcept;
     void addSteps(std::uint32_t count) noexcept { walk_.addSteps(count); }
     void observeTime(ActivityTime time) noexcept { walk_.observeTime(time); }
     void draw(Framebuffer& out) const noexcept;
 
     Screen screen() const noexcept { return screen_; }
+    bool awake() const noexcept { return awake_; }
+    const WalkerSettings& settings() const noexcept { return settings_; }
+    SettingsPage settingsPage() const noexcept { return settingsPage_; }
+    int settingsSelection() const noexcept { return settingsSelected_; }
+    void setAudioOutput(AudioOutput* output) noexcept { audio_=output; }
     int selection() const noexcept { return selected_; }
     int historyPage() const noexcept { return historyPage_; }
     int pokemonFrame() const noexcept { return static_cast<int>(phaseMs_ / 500); }
@@ -78,6 +83,15 @@ private:
     int historyPage_ = 0;
     int inventoryPage_ = 0;
     std::uint32_t phaseMs_ = 0;
+    WalkerSettings settings_;
+    SettingsPage settingsPage_=SettingsPage::Select;
+    int settingsSelected_=0;
+    AudioOutput* audio_=nullptr;
+    bool awake_=true, wakeNeedsRelease_=false;
+    std::uint32_t displayMs_=kWakeDisplayMs, holdMs_=0;
+    void sound(Button button) noexcept {
+        if(audio_) audio_->play(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move,settings_.volume);
+    }
 };
 
 // Original placeholder artwork, not copyrighted assets extracted from the game.

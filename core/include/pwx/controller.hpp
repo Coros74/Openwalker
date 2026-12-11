@@ -13,6 +13,8 @@ public:
     virtual ~Controller() = default;
     // Return the next press event, or std::nullopt if no event is pending.
     virtual std::optional<Button> poll() = 0;
+    // Current center-button level, independent of edge events.
+    virtual bool confirmHeld() const noexcept { return false; }
 };
 
 // Converts an analog horizontal axis to one press per excursion.

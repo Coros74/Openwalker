@@ -52,7 +52,7 @@ bool valid(const LocalProfile& p) noexcept {
 ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     Writer w;
     w.put(0x31585750u); // PWX1 little endian
-    w.put(1,2); w.put(p.generation,8); w.put(p.courseId,1);
+    w.put(2,2); w.put(p.generation,8); w.put(p.courseId,1);
     w.put(p.seed); w.put(p.type1,1); w.put(p.type2,1);
     w.put(p.systemSteps.has_value(),1); w.put(p.systemSteps.value_or(0));
     w.put(p.walker.rng); w.put(p.walker.walkingPokemon,1);
@@ -70,6 +70,7 @@ ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     w.put(static_cast<std::uint64_t>(s.lastActivityDay.value_or(0)),8);
     for(auto id:p.walker.items) w.put(id,2);
     for(auto id:p.walker.captures) w.put(id,1);
+    w.put(p.walker.settings.volume,1); w.put(p.walker.settings.contrast,1);
     w.i=kCrcOffset; w.put(crc(w.data));
     return w.data;
 }
@@ -77,7 +78,9 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept {
     Reader check{bytes,kCrcOffset};
     if(check.get()!=crc(bytes)) return std::nullopt;
     Reader r{bytes};
-    if(r.get()!=0x31585750u || r.get(2)!=1) return std::nullopt;
+    if(r.get()!=0x31585750u) return std::nullopt;
+    const auto version=r.get(2);
+    if(version!=1 && version!=2) return std::nullopt;
     LocalProfile p;
     p.generation=r.get(8); p.courseId=static_cast<std::uint8_t>(r.get(1)); p.seed=static_cast<std::uint32_t>(r.get());
     p.type1=static_cast<std::uint8_t>(r.get(1)); p.type2=static_cast<std::uint8_t>(r.get(1));
@@ -101,6 +104,7 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept {
     if(hasTime) { s.latestTime=time; s.lastHour=hour; s.lastActivityDay=day; }
     for(auto& id:p.walker.items) id=r.get(2);
     for(auto& id:p.walker.captures) id=r.get(1);
+    if(version>=2) { p.walker.settings.volume=r.get(1); p.walker.settings.contrast=r.get(1); }
     if(!valid(p)) return std::nullopt;
     return p;
 }

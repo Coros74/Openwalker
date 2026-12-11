@@ -3,6 +3,8 @@
 #include "pwx/hgss/routes.hpp"
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
+#include "../common/tone.hpp"
+#include "pwx/step_source.hpp"
 #include <array>
 #include <cstdio>
 #include <charconv>
@@ -11,9 +13,40 @@
 #include <optional>
 
 namespace {
+class SimulatedSteps final : public pwx::StepSource {
+public:
+    void inject(std::uint32_t count) noexcept { pending_+=count; }
+    std::optional<std::uint32_t> pollSteps() noexcept override {
+        const auto n=pending_; pending_=0; return n;
+    }
+private:
+    std::uint32_t pending_=0;
+};
+class SDLAudio final : public pwx::AudioOutput {
+public:
+    SDLAudio() {
+        if(SDL_InitSubSystem(SDL_INIT_AUDIO)!=0) return;
+        SDL_AudioSpec wanted{},obtained{};
+        wanted.freq=pwx::platform::kToneRate; wanted.format=AUDIO_S16SYS;
+        wanted.channels=1; wanted.samples=512;
+        device_=SDL_OpenAudioDevice(nullptr,0,&wanted,&obtained,0);
+        if(device_) SDL_PauseAudioDevice(device_,0);
+    }
+    ~SDLAudio() override { if(device_) SDL_CloseAudioDevice(device_); }
+    void play(pwx::SoundCue cue,std::uint8_t volume) noexcept override {
+        if(!device_) return;
+        SDL_ClearQueuedAudio(device_);
+        if(!volume) return;
+        std::array<std::int16_t,pwx::platform::kToneSamples> samples{};
+        pwx::platform::makeTone(samples.data(),cue,volume);
+        SDL_QueueAudio(device_,samples.data(),static_cast<Uint32>(sizeof(samples)));
+    }
+private:
+    SDL_AudioDeviceID device_=0;
+};
 class SDLController final : public pwx::Controller {
 public:
-    SDLController() {
+    explicit SDLController(SimulatedSteps& steps):steps_(steps) {
         for (int i = 0; i < SDL_NumJoysticks(); ++i) {
             if (SDL_IsGameController(i)) {
                 gamepad_ = SDL_GameControllerOpen(i);
@@ -36,10 +69,16 @@ public:
                 case SDLK_ESCAPE: quit_ = true; break;
                 case SDLK_LEFT: return pwx::Button::Left;
                 case SDLK_RIGHT: return pwx::Button::Right;
-                case SDLK_RETURN: case SDLK_a: case SDLK_SPACE: return pwx::Button::Confirm;
-                case SDLK_s: pendingSteps_ += 20; break; // Desktop demo step source, not a walker button.
+                case SDLK_RETURN: case SDLK_a: case SDLK_SPACE:
+                    confirmKeys_|=confirmMask(event.key.keysym.sym); return pwx::Button::Confirm;
+                case SDLK_s: steps_.inject(20); break; // Desktop demo step source, not a walker button.
                 default: break;
                 }
+                break;
+            case SDL_KEYUP:
+                confirmKeys_&=~confirmMask(event.key.keysym.sym); break;
+            case SDL_WINDOWEVENT:
+                if(event.window.event==SDL_WINDOWEVENT_FOCUS_LOST) { confirmKeys_=0; mouseConfirm_=false; }
                 break;
             case SDL_CONTROLLERDEVICEADDED:
                 if (!gamepad_) gamepad_ = SDL_GameControllerOpen(event.cdevice.which);
@@ -48,16 +87,19 @@ public:
                 if (gamepad_ && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gamepad_)) == event.cdevice.which) {
                     SDL_GameControllerClose(gamepad_);
                     gamepad_ = nullptr;
-                    axis_ = {};
+                    axis_ = {}; padConfirm_=false;
                 }
                 break;
             case SDL_CONTROLLERBUTTONDOWN:
                 switch (event.cbutton.button) {
                 case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return pwx::Button::Left;
                 case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return pwx::Button::Right;
-                case SDL_CONTROLLER_BUTTON_A: return pwx::Button::Confirm;
+                case SDL_CONTROLLER_BUTTON_A: padConfirm_=true; return pwx::Button::Confirm;
                 default: break;
                 }
+                break;
+            case SDL_CONTROLLERBUTTONUP:
+                if(event.cbutton.button==SDL_CONTROLLER_BUTTON_A) padConfirm_=false;
                 break;
             case SDL_CONTROLLERAXISMOTION:
                 if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
@@ -70,12 +112,15 @@ public:
                     SDL_RenderWindowToLogical(renderer_, event.button.x, event.button.y, &x, &y);
                     if (y >= 73 && y < 87) {
                         if (x >= 15 && x < 35) return pwx::Button::Left;
-                        if (x >= 42 && x < 62) return pwx::Button::Confirm;
+                        if (x >= 42 && x < 62) { mouseConfirm_=true; return pwx::Button::Confirm; }
                         if (x >= 69 && x < 89) return pwx::Button::Right;
                     }
                 }
                 break;
             }
+            case SDL_MOUSEBUTTONUP:
+                if(event.button.button==SDL_BUTTON_LEFT) mouseConfirm_=false;
+                break;
             default: break;
             }
         }
@@ -83,18 +128,19 @@ public:
     }
     void setRenderer(SDL_Renderer* renderer) { renderer_ = renderer; }
     bool quit() const { return quit_; }
-    std::uint32_t takeSteps() {
-        const auto steps = pendingSteps_;
-        pendingSteps_ = 0;
-        return steps;
-    }
+    bool confirmHeld() const noexcept override { return confirmKeys_ || mouseConfirm_ || padConfirm_; }
 
 private:
     SDL_GameController* gamepad_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     pwx::HorizontalAxis axis_;
     bool quit_ = false;
-    std::uint32_t pendingSteps_ = 0;
+    SimulatedSteps& steps_;
+    unsigned confirmKeys_=0;
+    bool mouseConfirm_=false,padConfirm_=false;
+    static unsigned confirmMask(SDL_Keycode key) noexcept {
+        return key==SDLK_RETURN?1u:key==SDLK_a?2u:key==SDLK_SPACE?4u:0u;
+    }
 };
 
 void drawButton(SDL_Renderer* r, int x, int kind) {
@@ -115,10 +161,10 @@ void drawButton(SDL_Renderer* r, int x, int kind) {
     }
 }
 
-bool render(SDL_Renderer* r, SDL_Texture* texture, const pwx::Framebuffer& fb) {
+bool render(SDL_Renderer* r, SDL_Texture* texture, const pwx::Framebuffer& fb, std::uint8_t contrast=4, bool awake=true) {
     std::array<std::uint32_t, pwx::kScreenWidth*pwx::kScreenHeight> pixels{};
     for (std::size_t i = 0; i < pixels.size(); ++i) {
-        const auto color = pwx::lcdColor(fb.pixels()[i]);
+        const auto color = pwx::lcdColor(fb.pixels()[i],contrast,awake);
         pixels[i] = 0xff000000u | (static_cast<std::uint32_t>(color.r) << 16) |
             (static_cast<std::uint32_t>(color.g) << 8) | color.b;
     }
@@ -145,15 +191,17 @@ bool saveSnapshot(SDL_Renderer* renderer, const char* path) {
     return ok;
 }
 
-bool pushKey(SDL_Keycode key) {
+bool pushKey(SDL_Keycode key, bool down=true) {
     SDL_Event event{};
-    event.type = SDL_KEYDOWN;
+    event.type = down?SDL_KEYDOWN:SDL_KEYUP;
     event.key.keysym.sym = key;
     return SDL_PushEvent(&event) == 1;
 }
 
 int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, const pwx::hgss::Course& course, std::uint32_t steps, const char* profilePath, bool demoOverride) {
-    SDLController controller;
+    SimulatedSteps stepSource;
+    SDLController controller(stepSource);
+    SDLAudio audio;
     controller.setRenderer(renderer);
     pwx::platform::LocalProfile profile;
     profile.courseId=course.id;
@@ -178,6 +226,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     pwx::WalkerGame game(pwx::demoSprites(),{},activeCourse.route(),nullptr,
         pwx::hgss::selectEncounters(activeCourse,profile.seed,profile.type1,profile.type2));
     if(!game.restore(profile.walker)) return 1;
+    game.setAudioOutput(&audio);
     pwx::Framebuffer framebuffer;
     if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
     pwx::platform::SystemClock clock;
@@ -203,17 +252,17 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         const auto wattsBefore=game.walkState().watts;
         while (const auto button = controller.poll()) { game.press(*button); input=true; }
         if (auto time = clock.now()) game.observeTime(*time);
-        const auto newSteps=controller.takeSteps();
+        const auto newSteps=stepSource.pollSteps().value_or(0);
         game.addSteps(newSteps);
         const auto now = SDL_GetTicks();
-        game.tick(now - previous);
+        game.tick(now - previous,controller.confirmHeld());
         if(store && (input || newSteps || wattsBefore!=game.walkState().watts || now-lastSaved>=30000)) {
             if(!save()) { std::fprintf(stderr,"Unable to save walker profile.\n"); return 1; }
             lastSaved=now;
         }
         previous = now;
         game.draw(framebuffer);
-        if (!render(renderer, texture, framebuffer)) return 1;
+        if (!render(renderer, texture, framebuffer,game.settings().contrast,game.awake())) return 1;
         if (snapshot && !saveSnapshot(renderer, snapshot)) {
             std::fprintf(stderr, "Snapshot failed: %s\n", SDL_GetError());
             return 1;
@@ -262,7 +311,18 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
             ok = ok && pushKey(SDLK_RETURN);
             while (const auto button=controller.poll()) game.press(*button);
             ok = ok && game.screen()==pwx::Screen::Home && game.captures().count()==1 && game.inventory().count()==1;
-            std::printf("Desktop input/render, Dowsing and Radar smoke: %s\n", ok ? "passed" : "failed");
+            // Sleep/wake requires a release and a real held center level,
+            // separate from the queued edge events used for navigation.
+            ok=ok && pushKey(SDLK_RETURN,false);
+            while(const auto b=controller.poll()) game.press(*b);
+            game.tick(pwx::kInputDisplayMs,controller.confirmHeld());
+            ok=ok && !game.awake() && pushKey(SDLK_RETURN);
+            while(const auto b=controller.poll()) game.press(*b);
+            game.tick(pwx::kWakeHoldMs-1,controller.confirmHeld());
+            ok=ok && !game.awake();
+            game.tick(1,controller.confirmHeld());
+            ok=ok && game.awake() && game.screen()==pwx::Screen::Home;
+            std::printf("Desktop input/render, Dowsing, Radar and hold-to-wake smoke: %s\n", ok ? "passed" : "failed");
             return ok ? 0 : 1;
         }
         SDL_Delay(16);
