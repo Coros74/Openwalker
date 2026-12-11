@@ -1,0 +1,87 @@
+name: Build and test PokewalkerX
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Configure, build, test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Save prototype
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokewalkerX-Linux
+          path: build/PokewalkerX
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-SDL2
+      - name: Configure, build, test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Package executable and DLL dependencies
+        run: |
+          mkdir -p dist
+          cp build/PokewalkerX.exe dist/
+          cp LICENSE dist/
+          # Follow PE imports recursively; system DLLs are provided by Windows.
+          while :; do
+            changed=0
+            for f in dist/*.exe dist/*.dll; do
+              [ -f "$f" ] || continue
+              while IFS= read -r dll; do
+                if [ -f "/ucrt64/bin/$dll" ] && [ ! -f "dist/$dll" ]; then
+                  cp "/ucrt64/bin/$dll" dist/
+                  changed=1
+                fi
+              done < <(objdump -p "$f" | sed -n 's/^[[:space:]]*DLL Name: //p')
+            done
+            [ "$changed" -eq 0 ] && break
+          done
+          # Launch using only the packaged runtime, not the original MSYS2 PATH.
+          (cd dist; PATH="/c/Windows/System32:/c/Windows" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./PokewalkerX.exe --smoke-test)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokewalkerX-Windows-x64
+          path: dist/
+          if-no-files-found: error
+  3ds:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native 3DS homebrew
+        run: make -C platforms/3ds -j2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokewalkerX-3DS
+          path: platforms/3ds/PokewalkerX.3dsx
+          if-no-files-found: error

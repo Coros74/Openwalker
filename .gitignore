@@ -1,0 +1,7 @@
+/build/
+/build-*/
+platforms/3ds/build/
+platforms/3ds/*.elf
+platforms/3ds/*.3dsx
+platforms/3ds/*.smdh
+platforms/3ds/*.map
