@@ -80,6 +80,7 @@ static Glyph glyph(char c) noexcept {
     case '-': return {0,0,7,0,0}; case '<': return {1,2,4,2,1};
     case '>': return {4,2,1,2,4}; case ':': return {0,2,0,2,0};
     case '!': return {2,2,2,0,2}; case '.': return {0,0,0,0,2};
+    case '\'': return {2,2,0,0,0};
     case ' ': return {0,0,0,0,0}; default: return {7,1,3,0,2};
     }
 }

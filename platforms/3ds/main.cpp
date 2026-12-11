@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
-#include <ctime>
 
 namespace {
 class ThreeDSController final : public pwx::Controller {
@@ -74,7 +73,7 @@ int main() {
     pwx::WalkState initial{};
     initial.addSteps(367);
     pwx::WalkerGame game(pwx::demoSprites(), initial, pwx::hgss::refreshingField(), nullptr,
-                         pwx::hgss::refreshingFieldEncounters(static_cast<std::uint32_t>(std::time(nullptr))%86400u));
+                         pwx::hgss::refreshingFieldEncounters(pwx::platform::localSeconds()));
     game.seedRandom(static_cast<std::uint32_t>(svcGetSystemTick()));
     pwx::Framebuffer screen;
     pwx::platform::SystemClock clock;

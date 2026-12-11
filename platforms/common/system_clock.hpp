@@ -5,6 +5,15 @@
 
 namespace pwx::platform {
 
+// Seconds since local midnight, matching the HGSS host's RTC seed.
+inline std::uint32_t localSeconds() noexcept {
+    const auto time = std::time(nullptr);
+    const auto* local = std::localtime(&time);
+    if (!local || local->tm_hour<0 || local->tm_hour>23 ||
+        local->tm_min<0 || local->tm_min>59 || local->tm_sec<0 || local->tm_sec>60) return 0;
+    return static_cast<std::uint32_t>(local->tm_hour*3600 + local->tm_min*60 + local->tm_sec)%86400u;
+}
+
 class SystemClock final : public Clock {
 public:
     std::optional<ActivityTime> now() override {

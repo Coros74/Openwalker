@@ -12,7 +12,7 @@ The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames
 - **S**: simulate 20 steps in the desktop demo; not a game control
 - **Esc**: exit the desktop window
 
-The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. The Refreshing Field course supplies real item thresholds and costs. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Refreshing Field has its six original encounter records, three selected per walk, step thresholds and type bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings, friend inventory and special events are pending. Real step tracking, session persistence, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
+The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses supply the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings, friend inventory and special events are pending. Real step tracking, session persistence, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
 
 ### Desktop (Windows/Linux)
 
@@ -23,6 +23,13 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ./build/PokewalkerX
+```
+
+For standalone testing, the desktop demo accepts any original course ID (including special courses) and an optional starting step count. This is not the eventual game/save selection interface or an unlock bypass in a real save.
+
+```sh
+./build/PokewalkerX --list-courses
+./build/PokewalkerX --course 22 --steps 10000   # Yellow Forest
 ```
 
 On Windows, the executable is `PokewalkerX.exe` (may be under `build/Release/` with the Visual Studio generator). GitHub Actions provides a portable Windows prototype with the required DLLs.

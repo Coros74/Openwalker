@@ -4,7 +4,8 @@
 #include "../common/system_clock.hpp"
 #include <array>
 #include <cstdio>
-#include <ctime>
+#include <charconv>
+#include <string_view>
 #include <cstring>
 #include <optional>
 
@@ -150,13 +151,13 @@ bool pushKey(SDL_Keycode key) {
     return SDL_PushEvent(&event) == 1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot) {
+int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, const pwx::hgss::Course& course, std::uint32_t steps) {
     SDLController controller;
     controller.setRenderer(renderer);
     pwx::WalkState initial{};
-    initial.addSteps(367); // Illustrative count from the reference, not a real save.
-    pwx::WalkerGame game(pwx::demoSprites(), initial, pwx::hgss::refreshingField(), nullptr,
-                         pwx::hgss::refreshingFieldEncounters(static_cast<std::uint32_t>(std::time(nullptr))%86400u));
+    initial.addSteps(steps); // Illustrative count, not a real save.
+    pwx::WalkerGame game(pwx::demoSprites(), initial, course.route(), nullptr,
+                         pwx::hgss::selectEncounters(course,pwx::platform::localSeconds()));
     game.seedRandom(static_cast<std::uint32_t>(SDL_GetPerformanceCounter()));
     pwx::Framebuffer framebuffer;
     if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
@@ -235,9 +236,42 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool smoke = argc == 2 && std::strcmp(argv[1], "--smoke-test") == 0;
-    const bool dowsingSnapshot = argc == 3 && std::strcmp(argv[1], "--snapshot-dowsing") == 0;
-    const char* snapshot = argc == 3 && (dowsingSnapshot || std::strcmp(argv[1], "--snapshot") == 0) ? argv[2] : nullptr;
+    bool smoke=false, dowsingSnapshot=false;
+    const char* snapshot=nullptr;
+    const auto* selected=pwx::hgss::course(0);
+    std::uint32_t steps=367;
+    const auto usage=[] {
+        std::fprintf(stderr,"Usage: PokewalkerX [--course 0-26] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+                            "       PokewalkerX --list-courses\n");
+        return 2;
+    };
+    if(argc==2 && std::string_view(argv[1])=="--list-courses") {
+        for(const auto& course:pwx::hgss::courses()) {
+            std::printf("%2u  %.*s\n",static_cast<unsigned>(course.id),
+                static_cast<int>(course.name.size()),course.name.data());
+        }
+        return 0;
+    }
+    for(int i=1;i<argc;++i) {
+        const std::string_view arg=argv[i];
+        if(arg=="--smoke-test") { smoke=true; continue; }
+        if(arg=="--snapshot" || arg=="--snapshot-dowsing") {
+            if(snapshot || i+1>=argc) return usage();
+            snapshot=argv[++i]; dowsingSnapshot=arg=="--snapshot-dowsing"; continue;
+        }
+        if(arg=="--course" || arg=="--steps") {
+            if(i+1>=argc) return usage();
+            const std::string_view value=argv[++i];
+            std::uint32_t number=0;
+            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),number);
+            if(parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size()) return usage();
+            if(arg=="--course") { selected=pwx::hgss::course(number); if(!selected) return usage(); }
+            else { if(number>99999) return usage(); steps=number; }
+            continue;
+        }
+        return usage();
+    }
+    if(smoke && (snapshot || selected->id!=0 || steps!=367)) return usage();
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL init failed: %s\n", SDL_GetError()); return 1;
@@ -253,7 +287,7 @@ int main(int argc, char** argv) {
     int result = 1;
     if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
         SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot);
+        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, *selected, steps);
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());
     }
