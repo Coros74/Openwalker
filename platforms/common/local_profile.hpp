@@ -20,10 +20,11 @@ struct LocalProfile {
     std::optional<std::uint32_t> systemSteps;
     std::uint64_t sessionFingerprint=0; // v3 binds the exact retained session document
 };
-constexpr std::size_t kProfileBytes=160;
+constexpr std::size_t kProfileBytes=184;
+constexpr std::size_t kLegacyProfileBytes=160;
 using ProfileBytes=std::array<std::uint8_t,kProfileBytes>;
 ProfileBytes encodeProfile(const LocalProfile& profile) noexcept;
-std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept;
+std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t length=kProfileBytes) noexcept;
 
 // Load and retain a session package independently of the host catalog.
 // New persistent profiles cache the package before committing the checkpoint.
@@ -43,7 +44,7 @@ private:
     std::string path(int slot) const { return base_+(slot==0?".a":".b"); }
     std::string base_;
     int active_=-1;
-    bool ready_=false;
+    bool ready_=false, legacy_=false;
     std::optional<ProfileBytes> last_;
 };
 }

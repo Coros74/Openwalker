@@ -33,9 +33,9 @@ std::int64_t signed64(std::uint64_t v) noexcept {
 std::int32_t signed32(std::uint32_t v) noexcept {
     return v<=INT32_MAX ? static_cast<std::int32_t>(v) : -1-static_cast<std::int32_t>(~v);
 }
-std::uint32_t crc(const ProfileBytes& data) noexcept {
+std::uint32_t crc(const ProfileBytes& data,std::size_t offset=kCrcOffset) noexcept {
     std::uint32_t v=0xffffffffu;
-    for(std::size_t i=0;i<kCrcOffset;++i) {
+    for(std::size_t i=0;i<offset;++i) {
         v^=data[i];
         for(int j=0;j<8;++j) v=(v>>1)^((v&1)?0xedb88320u:0u);
     }
@@ -44,7 +44,7 @@ std::uint32_t crc(const ProfileBytes& data) noexcept {
 bool valid(const LocalProfile& p) noexcept {
     // Only old prototype profiles use the HGSS demo route number/RTC seed.
     if(!p.sessionFingerprint && (p.courseId>=27 || p.seed>=86400)) return false;
-    if(!validWalkState(p.walker.walk) || !p.walker.settings.valid()) return false;
+    if(!validWalkState(p.walker.walk) || !p.walker.settings.valid() || !p.walker.companion.valid(p.walker.walkingPokemon)) return false;
     bool gap=false;
     for(auto id:p.walker.items) { if(!id) gap=true; else if(gap) return false; }
     gap=false;
@@ -59,7 +59,7 @@ bool valid(const LocalProfile& p) noexcept {
 ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     Writer w;
     w.put(0x31585750u); // PWX1 little endian
-    w.put(3,2); w.put(p.generation,8); w.put(p.courseId,1);
+    w.put(4,2); w.put(p.generation,8); w.put(p.courseId,1);
     w.put(p.seed); w.put(p.type1,1); w.put(p.type2,1);
     w.put(p.systemSteps.has_value(),1); w.put(p.systemSteps.value_or(0));
     w.put(p.walker.rng); w.put(p.walker.walkingPokemon,1);
@@ -79,16 +79,24 @@ ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     for(auto id:p.walker.captures) w.put(id,1);
     w.put(p.walker.settings.volume,1); w.put(p.walker.settings.contrast,1);
     w.put(p.sessionFingerprint,8);
+    w.put(t.second,1);
+    w.put(p.walker.companion.generated,1);
+    w.put(p.walker.companion.socialSeconds,4);
+    w.put(p.walker.companion.companionSeconds,4);
+    w.put(p.walker.companion.lastSecond.has_value(),1);
+    w.put(static_cast<std::uint64_t>(p.walker.companion.lastSecond.value_or(0)),8);
     w.i=kCrcOffset; w.put(crc(w.data));
     return w.data;
 }
-std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept {
-    Reader check{bytes,kCrcOffset};
-    if(check.get()!=crc(bytes)) return std::nullopt;
+std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t length) noexcept {
+    if(length!=kProfileBytes && length!=kLegacyProfileBytes) return std::nullopt;
+    const auto offset=length-4;
+    Reader check{bytes,offset};
+    if(check.get()!=crc(bytes,offset)) return std::nullopt;
     Reader r{bytes};
     if(r.get()!=0x31585750u) return std::nullopt;
     const auto version=r.get(2);
-    if(version<1 || version>3) return std::nullopt;
+    if(version<1 || version>4 || (version==4)!=(length==kProfileBytes)) return std::nullopt;
     LocalProfile p;
     p.generation=r.get(8); p.courseId=static_cast<std::uint8_t>(r.get(1)); p.seed=static_cast<std::uint32_t>(r.get());
     p.type1=static_cast<std::uint8_t>(r.get(1)); p.type2=static_cast<std::uint8_t>(r.get(1));
@@ -114,23 +122,36 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept {
     for(auto& id:p.walker.captures) id=r.get(1);
     if(version>=2) { p.walker.settings.volume=r.get(1); p.walker.settings.contrast=r.get(1); }
     if(version>=3) p.sessionFingerprint=r.get(8);
+    if(version>=4) {
+        const auto second=r.get(1), generated=r.get(1);
+        if(second>59 || generated>1) return std::nullopt;
+        if(s.latestTime) s.latestTime->second=static_cast<std::uint8_t>(second);
+        auto& companion=p.walker.companion;
+        companion.generated=generated!=0;
+        companion.socialSeconds=static_cast<std::uint32_t>(r.get());
+        companion.companionSeconds=static_cast<std::uint32_t>(r.get());
+        const auto hasSecond=r.get(1);
+        const auto last=signed64(r.get(8));
+        if(hasSecond>1) return std::nullopt;
+        if(hasSecond) companion.lastSecond=last;
+    }
     if(!valid(p)) return std::nullopt;
     return p;
 }
 LoadProfile ProfileStore::load(LocalProfile& out) {
-    active_=-1; ready_=false; last_.reset();
+    active_=-1; ready_=false; last_.reset(); legacy_=false;
     bool damaged=false;
     for(int i=0;i<2;++i) {
         auto* f=std::fopen(path(i).c_str(),"rb");
         if(!f) { if(errno!=ENOENT) damaged=true; continue; }
         ProfileBytes bytes{};
-        const bool length=std::fread(bytes.data(),1,bytes.size(),f)==bytes.size() &&
-            std::fgetc(f)==EOF && !std::ferror(f);
+        const auto length=std::fread(bytes.data(),1,bytes.size(),f);
+        const bool complete=std::fgetc(f)==EOF && !std::ferror(f);
         std::fclose(f);
-        const auto parsed=length?decodeProfile(bytes):std::nullopt;
+        const auto parsed=complete?decodeProfile(bytes,length):std::nullopt;
         if(!parsed) { damaged=true; continue; }
         if(active_==-1 || parsed->generation>out.generation) {
-            active_=i; out=*parsed; last_=bytes;
+            active_=i; out=*parsed; last_=encodeProfile(*parsed); legacy_=length==kLegacyProfileBytes;
         }
     }
     ready_=active_!=-1 || !damaged;
@@ -144,7 +165,7 @@ bool ProfileStore::save(LocalProfile& profile) {
         const auto last=decodeProfile(*last_);
         if(!last || last->generation!=profile.generation) return false;
     } else if(profile.generation!=0) return false;
-    if(last_ && encodeProfile(profile)==*last_) return true;
+    if(last_ && !legacy_ && encodeProfile(profile)==*last_) return true;
     if(profile.generation==UINT64_MAX) return false;
     LocalProfile next=profile; ++next.generation;
     const auto data=encodeProfile(next);
@@ -159,7 +180,7 @@ bool ProfileStore::save(LocalProfile& profile) {
 #endif
     if(std::fclose(f)!=0) ok=false;
     if(!ok) return false;
-    active_=destination; profile=next; last_=data;
+    active_=destination; profile=next; last_=data; legacy_=false;
     return true;
 }
 namespace {

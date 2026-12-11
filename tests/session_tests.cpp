@@ -101,6 +101,24 @@ int main(int argc,char** argv) {
     WalkerGame noComp(emptySession->view()); noComp.addSteps(300);
     noComp.press(Button::Right);noComp.press(Button::Confirm);
     check(noComp.menuMessage()==MenuMessage::NoPokemon,"radar requires companion");
+    WalkerGame autoJoin(emptySession->view());
+    autoJoin.addSteps(300);
+    for(unsigned seed=0;;++seed) {WalkerRandom r(seed);if(r.next()%100<40){autoJoin.seedRandom(seed);break;}}
+    autoJoin.tick(kWakeDisplayMs);autoJoin.tick(kWakeHoldMs,true);
+    check(autoJoin.socialOffer()==SocialEvent::Join,"empty external session eligible for group C");
+    autoJoin.press(Button::Left);autoJoin.press(Button::Confirm);autoJoin.press(Button::Confirm);
+    check(autoJoin.companionState().generated && autoJoin.companion().species==50005 &&
+          autoJoin.friendship()==70,"unknown generated species not dependent on HGSS");
+    WalkerGame joinedAgain(emptySession->view());
+    check(joinedAgain.restore(*autoJoin.checkpoint()),"generated identity restores with retained art");
+    joinedAgain.draw(fb);
+    auto joinedSprite=view.sprites.joiningLarge[0];match=false;
+    for(int y=0;y<48;++y) for(int x=0;x<64;++x) {
+        const auto shade=joinedSprite.pixels[y*64+x];
+        if(shade!=Shade::Transparent && shade!=Shade::Background && fb.at(32+x,y)==shade) match=true;
+    }
+    check(match,"generated group C large art drawn after restart");
+
 
     Files files;
     const auto input=files.base+".incoming.json";

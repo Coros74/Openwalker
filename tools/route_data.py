@@ -40,6 +40,9 @@ def encounter(raw, rule=True):
     shiny=raw.get("shiny",False)
     if type(shiny) is not bool: raise ValueError("shiny must be boolean")
     record["shiny"]=shiny
+    if "fixed_facing" in raw:
+        if type(raw["fixed_facing"]) is not bool: raise ValueError("fixed_facing must be boolean")
+        record["fixed_facing"]=raw["fixed_facing"]
     if rule:
         record["minimum_steps"]=integer(raw.get("minimum_steps"),"minimum_steps",4294967295)
         record["chance"]=integer(raw.get("chance"),"chance",100)

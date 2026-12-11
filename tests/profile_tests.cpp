@@ -1,6 +1,7 @@
 #include "local_profile.hpp"
 #include "pwx/hgss/routes.hpp"
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -39,19 +40,36 @@ int main() {
     const auto decoded=decodeProfile(encoded);
     check(decoded && encodeProfile(*decoded)==encoded,"byte-exact roundtrip");
     check(decoded->walker.settings.volume==1 && decoded->walker.settings.contrast==8,"settings persisted");
-    // An existing version-one checkpoint used zero padding at bytes 140+.
-    auto old=encoded; old[4]=1; old[140]=old[141]=0;
-    std::uint32_t checksum=0xffffffffu;
-    for(std::size_t i=0;i<old.size()-4;++i) {
-        checksum^=old[i];
-        for(int j=0;j<8;++j) checksum=(checksum>>1)^((checksum&1)?0xedb88320u:0u);
+    // Earlier records are exactly 160 bytes; verify all three versions and
+    // migration through the real file store, not just a synthetic decoder.
+    for(unsigned version=1;version<=3;++version) {
+        auto old=encoded; old[4]=static_cast<std::uint8_t>(version);
+        std::fill(old.begin()+(version==1?140:version==2?142:150),old.end(),0);
+        if(version==3) old[142]=1;
+        std::uint32_t checksum=0xffffffffu;
+        for(std::size_t i=0;i<kLegacyProfileBytes-4;++i) {
+            checksum^=old[i];
+            for(int j=0;j<8;++j) checksum=(checksum>>1)^((checksum&1)?0xedb88320u:0u);
+        }
+        checksum=~checksum;
+        for(unsigned i=0;i<4;++i) old[kLegacyProfileBytes-4+i]=static_cast<std::uint8_t>(checksum>>(8*i));
+        const auto legacy=decodeProfile(old,kLegacyProfileBytes);
+        check(legacy && legacy->walker.settings.volume==(version==1?2:1) &&
+            legacy->walker.settings.contrast==(version==1?4:8) &&
+            legacy->walker.walk.totalSteps==p.walker.walk.totalSteps &&
+            legacy->sessionFingerprint==(version==3?1u:0u) && !legacy->walker.companion.lastSecond,
+            "read each prior record without losing progress");
+        Files migration;
+        auto* f=std::fopen((migration.base+".a").c_str(),"wb");
+        check(f && std::fwrite(old.data(),1,kLegacyProfileBytes,f)==kLegacyProfileBytes,"write old record");
+        std::fclose(f);
+        LocalProfile loaded;ProfileStore store(migration.base);
+        check(store.load(loaded)==LoadProfile::Loaded && loaded.generation==7,"load old file");
+        check(store.save(loaded) && loaded.generation==8,"migrate to new generation");
+        ProfileStore next(migration.base);
+        check(next.load(loaded)==LoadProfile::Loaded && loaded.generation==8 &&
+             loaded.walker.walk.totalSteps==p.walker.walk.totalSteps,"mixed old/new slots load newest");
     }
-    checksum=~checksum;
-    for(unsigned i=0;i<4;++i) old[old.size()-4+i]=static_cast<std::uint8_t>(checksum>>(8*i));
-    const auto legacy=decodeProfile(old);
-    check(legacy && legacy->walker.settings.volume==2 && legacy->walker.settings.contrast==4 &&
-          legacy->walker.walk.totalSteps==p.walker.walk.totalSteps && legacy->courseId==p.courseId,
-          "read legacy v1 without losing progress");
     check(decoded->courseId==22 && decoded->systemSteps==100000 &&
           decoded->walker.walk.steps==63 && decoded->walker.walk.totalSteps==419 &&
           decoded->walker.walk.stepRemainder==19 && decoded->walker.walk.history[0]==356 &&

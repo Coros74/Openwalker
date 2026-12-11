@@ -47,7 +47,7 @@ void WalkState::advanceDays(std::uint32_t count) noexcept {
 }
 
 void WalkState::observeTime(ActivityTime time) noexcept {
-    if (time.hour > 23 || time.minute > 59 || rolloverHour > 23) return;
+    if (time.hour > 23 || time.minute > 59 || time.second > 59 || rolloverHour > 23) return;
     latestTime = time;
     const auto hour = static_cast<std::int64_t>(time.day) * 24 + time.hour;
     const auto day = static_cast<std::int64_t>(time.day) - (time.hour < rolloverHour ? 1 : 0);

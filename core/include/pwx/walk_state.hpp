@@ -26,6 +26,7 @@ struct ActivityTime {
     std::int32_t day = 0;
     std::uint8_t hour = 0;
     std::uint8_t minute = 0;
+    std::uint8_t second = 0;
 };
 
 class Clock {

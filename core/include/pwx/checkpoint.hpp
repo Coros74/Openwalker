@@ -10,6 +10,17 @@ namespace pwx {
 // in-flight mini-game; restarting returns home with paid fees and accepted
 // rewards intact. Capture IDs are indices into the fixed session encounters.
 constexpr std::uint8_t kEmptyCapture=255;
+// Persistent companion timers use a monotonic high-water mark of the
+// injected clock; backwards corrections do not add elapsed time twice.
+constexpr std::uint32_t kSocialCooldownSeconds=3600;
+constexpr std::uint32_t kMaxCompanionSeconds=65535u*60u+59u;
+struct CompanionState {
+    bool generated=false;
+    std::uint32_t socialSeconds=0;
+    std::uint32_t companionSeconds=0;
+    std::optional<std::int64_t> lastSecond;
+    bool valid(bool walking) const noexcept;
+};
 struct WalkerCheckpoint {
     WalkState walk;
     std::uint32_t rng=1;
@@ -17,6 +28,7 @@ struct WalkerCheckpoint {
     std::array<std::uint8_t,kCarrySlots> captures{kEmptyCapture,kEmptyCapture,kEmptyCapture};
     bool walkingPokemon=true;
     WalkerSettings settings;
+    CompanionState companion;
 };
 bool validWalkState(const WalkState& walk) noexcept;
 

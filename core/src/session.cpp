@@ -127,6 +127,7 @@ bool encounter(const Json& v,Encounter& e,std::string& name,bool rule) {
     }
     if(rule && (!number(v.at("minimum_steps"),e.minimumSteps) || !number(v.at("chance"),e.chance,100))) return false;
     if(const auto* shiny=v.at("shiny")) { if(shiny->kind!=Json::Kind::Boolean) return false; e.shiny=shiny->number!=0; }
+    if(const auto* fixed=v.at("fixed_facing")) { if(fixed->kind!=Json::Kind::Boolean) return false; e.fixedFacing=fixed->number!=0; }
     e.name=name; return true;
 }
 template<class Pixels> bool pixels(const Json* json,Pixels& out) {
@@ -165,7 +166,7 @@ void writeEncounter(std::string& s,const Encounter& e) {
     s+=',';field(s,"held_item",e.heldItem);s+=',';field(s,"form",e.form);s+=',';field(s,"gender",e.gender);
     s+=",\"moves\":[";
     for(std::size_t i=0;i<e.moves.size();++i) { if(i)s+=',';s+=std::to_string(e.moves[i]); }
-    s+="],\"shiny\":";s+=e.shiny?"true":"false";s+=',';field(s,"minimum_steps",e.minimumSteps);s+=',';field(s,"chance",e.chance);s+='}';
+    s+="],\"shiny\":";s+=e.shiny?"true":"false";if(e.fixedFacing) s+=",\"fixed_facing\":true";s+=',';field(s,"minimum_steps",e.minimumSteps);s+=',';field(s,"chance",e.chance);s+='}';
 }
 }
 std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error) {

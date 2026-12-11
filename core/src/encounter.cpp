@@ -4,7 +4,7 @@ namespace pwx {
 bool sameEncounter(const Encounter& a,const Encounter& b) noexcept {
     return a.species==b.species && a.level==b.level && a.heldItem==b.heldItem &&
         a.form==b.form && a.gender==b.gender && a.moves==b.moves &&
-        a.minimumSteps==b.minimumSteps && a.chance==b.chance && a.shiny==b.shiny;
+        a.minimumSteps==b.minimumSteps && a.chance==b.chance && a.shiny==b.shiny && a.fixedFacing==b.fixedFacing;
 }
 int encounterIndex(const SessionEncounters& entries,const Encounter& e) noexcept {
     if(e.species) for(std::size_t i=0;i<entries.size();++i)

@@ -15,6 +15,7 @@ struct Encounter {
     std::uint32_t minimumSteps = 0;
     std::uint8_t chance = 0;
     bool shiny = false;
+    bool fixedFacing = false; // do not mirror small walking art
 };
 using SessionEncounters = std::array<Encounter,3>;
 using EncounterPairs = std::array<Encounter,6>;

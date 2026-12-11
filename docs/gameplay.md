@@ -26,7 +26,7 @@ These are behavioral findings for an independent implementation, not source code
 
 | Area | Reference behavior | Implementation status |
 | --- | --- | --- |
-| Home display | 96×64 logical screen. Large creature 64×48 at x=32, y=0; actual route art is 32×24 at x=0, y=24. Small strolling sprite has horizontal motion, alternating facing where allowed. | Large sprite and true 32×24 route composition work with placeholder art; small sprite movement pending. |
+| Home display | 96×64 logical screen. Large creature 64×48 at x=32, y=0; actual route art is 32×24 at x=0, y=24. Small strolling sprite has horizontal motion, alternating facing where allowed. | Large and small sprite motion, facing and route composition implemented with supplied or fallback art. |
 | Main menu | Six pictograms in order: radar, dowsing, connect, trainer, inventory, settings. Moving beyond either end returns to home. From home, Left opens at Settings, Right at Radar, Confirm at Connect. The lower display shows spending cost/current watts. | Implemented order, quick-entry buttons and non-wrapping end behavior; game screens still in progress. |
 | Pedometer | A watt is earned every 20 credited steps. The original daily, hourly, lifetime and watt counters cap at 99,999; 9,999; 9,999,999; and 9,999 respectively. | Original counter caps and step carry tested. |
 | Calendar | Daily rollover retains a rolling seven-day step history and restarts today's count; watt remainder and balance are independent of rollover. The original configured rollover hour establishes the activity day. | Implemented injectable local clock, day/hour rollover, seven-day history and backward clock protection. |
@@ -84,7 +84,7 @@ For development, the desktop CLI lists all 27 courses and accepts `--course ID -
 
 The portable core exports and restores a settled `WalkerCheckpoint`: all walk counters and caps, local-time high-water marks and seven-day history, partial watt progress, RNG state, active-walking flag, three item IDs and three captured session-entry indices. Restoration validates values and collection contiguity before replacing anything. It deliberately starts at Home. A paid mini-game interrupted by closing the application is abandoned; only acknowledged rewards persist, and there is no duplicate fee or reward on reopen.
 
-The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The small versioned 160-byte profile (v2 includes volume and contrast, reads v1 defaults) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
+The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v4 is 184 bytes, reads earlier 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
 
 The native 3DS frontend initializes libctru's PTMU service, checks the result of `PTMU_GetTotalStepCount` about once per second, and feeds a portable `StepCounter`. The first read only establishes a baseline, later reads credit the increasing delta, and a decreased device counter rebases without awarding prior steps. Failed reads do not alter the baseline. Steps and baseline are committed together, including periodic checkpoints, minigame input/reward and clean exit. A restored baseline also credits walking during the application's absence. A new 3DS profile starts at zero instead of the illustrative desktop 367 steps.
 
@@ -119,3 +119,57 @@ The full validated session document is retained with the version 3 local
 checkpoint; its fingerprint prevents accidental mismatches on restart. See
 [session format and import examples](session-format.md). No save handler,
 transport or real game modification has been added.
+
+## Follower rewards and movement
+
+Behavior evidence: the original firmware reconstruction at
+[commit 6dc7bc0](https://github.com/lumirth/pw/tree/6dc7bc09950078fa3fe0dffa4dae34e9549a99da)
+(`pw_follower_prompts.c`, `pw_follower_events.c`, `pw_home.c`, `pw_rtc.c`).
+The implementation is independent C++ and uses supplied session art or original
+placeholders, not firmware code or uploaded message rasters.
+
+- Each held-center wake queues one home-only offer check. Consume one RNG
+  draw first: `next()%100 < 40`. No companion: 300 hourly steps permits
+  the selected Group C creature to join. With a companion: at least 3600
+  seconds since the last accepted reward, then in priority order:
+  - free item slot, friendship ≥90, hourly steps ≥500: gift;
+  - friendship ≥80, hourly steps ≥250: 50 W;
+  - hourly steps ≥200: 20 W;
+  - hourly steps ≥100: 10 W;
+  - companion elapsed ≥60 minutes, hourly steps ≤50: boredom.
+- Any button accepts a live offer; no acceptance means no reward or
+  cooldown reset. Forty-eight nominal 32 Hz home updates are approximated
+  as 1.5 seconds. Center advances the original sequence lengths (gift/watts
+  three pages, boredom one, join two). Rewards settle immediately, and the
+  watt/boredom messages consume a further RNG draw for a variant. For the
+  original ten-entry item table use index `max(0,9-hourlySteps/500)`;
+  custom tables use their own final index and the same tier rule. No forced
+  inventory replacement for gifts. Text, bubbles and sounds are placeholders.
+- Group C auto-join works with an empty imported session and uses its
+  supplied species, selected encounter and large/small sprites without a
+  species registry. It sets friendship to 70 and resets hourly steps and
+  companion age, not daily/lifetime steps or watts. Generated companion
+  identity and accepted rewards persist after the result screen is interrupted.
+  The original also logs social events and clears companion diary on autojoin;
+  the diary is still pending.
+- v4 local checkpoints retain the generated-companion flag, elapsed social
+  seconds (cap 3600), companion elapsed seconds (cap 65535 minutes and 59
+  seconds), last accepted civil-clock high-water second and displayed
+  seconds. Existing v1–v3 checkpoints retain all previous progress and start
+  the new timers from the next observed clock. Clock elapsed time continues
+  while asleep or between launches; backwards clock corrections cannot
+  duplicate credit. Civil time means DST jumps may affect elapsed time;
+  exact original sub-minute boundary behavior is approximated.
+- The walking sprite moves from x32 to x96 in large 4-pixel steps, transitions
+  to small 32×24 at y24 and oscillates from x32 to x64, mirroring when walking
+  right unless fixed-facing. After movement stops it returns from x104 to
+  large idle. Large/small motion steps are nominally 250 ms / 1000 ms.
+  Positive step deltas approximate motion for 30 seconds, since adapters
+  don't provide the original accelerometer batch state. This visual state is
+  not persistent and does not alter step credit. When small art is missing,
+  the engine downsamples the supplied/fallback large image.
+- Portable tests verify gate, reward priority and exact boundaries, cooldown,
+  variants, expiry, full inventory fallback, deferred offers, Group C
+  identity/art after restart, no double elapsed credit, old record migration
+  and deterministic motion with varying tick batching. Native hardware
+  validation and original timing/visual comparison remain open.

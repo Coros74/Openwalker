@@ -80,7 +80,7 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     if (injectedRandom_) return std::nullopt; // externally owned RNG cannot be serialized
     WalkerCheckpoint out;
     out.walk=walk_; out.rng=ownedRandom_.state(); out.items=inventory_.slots();
-    out.walkingPokemon=walkingPokemon_; out.settings=settings_;
+    out.walkingPokemon=walkingPokemon_; out.settings=settings_; out.companion=companionState_;
     for(std::size_t i=0;i<captures_.slots().size();++i) {
         const auto& captured=captures_.slots()[i];
         if(!captured.species) continue;
@@ -95,7 +95,10 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     return out;
 }
 bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
-    if(injectedRandom_ || !validWalkState(saved.walk) || !saved.settings.valid()) return false;
+    if(injectedRandom_ || !validWalkState(saved.walk) || !saved.settings.valid() ||
+        !saved.companion.valid(saved.walkingPokemon) ||
+        (saved.companion.generated && !validEncounters(encounters_)) ||
+        (saved.walkingPokemon && !initialWalking_ && !saved.companion.generated)) return false;
     ItemInventory items;
     CaptureInventory captures;
     bool gap=false;
@@ -109,7 +112,9 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
         if(gap || id>=encounters_.size() || !captures.add(encounters_[id])) return false;
     }
     walk_=saved.walk; ownedRandom_.seed(saved.rng); inventory_=items; captures_=captures;
-    walkingPokemon_=saved.walkingPokemon; settings_=saved.settings;
+    walkingPokemon_=saved.walkingPokemon; settings_=saved.settings; companionState_=saved.companion;
+    socialPending_=false; offer_=socialEvent_=SocialEvent::None; offerMs_=0; socialPage_=socialVariant_=0; socialItem_=0;
+    motionMs_=0; resetHomeMotion(); wasHome_=true;
     dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
     screen_=Screen::Home; menuMessage_=MenuMessage::None;
     selected_=historyPage_=inventoryPage_=settingsSelected_=0; phaseMs_=0;
@@ -117,23 +122,127 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     displayMs_=kWakeDisplayMs; holdMs_=0;
     return true;
 }
+void WalkerGame::observeTime(ActivityTime time) noexcept {
+    if(time.hour>23 || time.minute>59 || time.second>59) return;
+    walk_.observeTime(time);
+    const auto seconds=static_cast<std::int64_t>(time.day)*86400+time.hour*3600+time.minute*60+time.second;
+    auto& state=companionState_;
+    if(state.lastSecond && seconds>*state.lastSecond) {
+        const auto gap=static_cast<std::uint64_t>(seconds-*state.lastSecond);
+        state.socialSeconds=static_cast<std::uint32_t>(std::min<std::uint64_t>(kSocialCooldownSeconds,state.socialSeconds+gap));
+        if(walkingPokemon_) state.companionSeconds=static_cast<std::uint32_t>(std::min<std::uint64_t>(kMaxCompanionSeconds,state.companionSeconds+gap));
+    }
+    if(!state.lastSecond || seconds>*state.lastSecond) state.lastSecond=seconds;
+}
+void WalkerGame::addSteps(std::uint32_t count) noexcept {
+    walk_.addSteps(count);
+    if(count) motionMs_=30000;
+}
+SpriteView WalkerGame::largeArt(int frame) const noexcept {
+    const auto art=companionState_.generated?sprites_.joiningLarge[frame]:sprites_.pokemon[frame];
+    return art.valid() && art.width==64 && art.height==48?art:demoSprites().pokemon[frame];
+}
+SpriteView WalkerGame::smallArt(int frame) const noexcept {
+    const auto art=companionState_.generated?sprites_.wildSmall[2][frame]:sprites_.small[frame];
+    return art.valid() && art.width==32 && art.height==24?art:SpriteView{};
+}
+void WalkerGame::resetHomeMotion() noexcept {
+    homeX_=32; homeSmall_=homeRight_=false; homeFrameMs_=0;
+}
+void WalkerGame::advanceHomeMotion(std::uint32_t elapsedMs) noexcept {
+    // Split updates on animation and motion-expiry boundaries. No update is
+    // driven by draw(), so extra renders cannot change gameplay.
+    while(elapsedMs) {
+        const std::uint32_t period=homeSmall_?1000:250;
+        auto interval=std::min(elapsedMs,period-homeFrameMs_);
+        if(motionMs_) interval=std::min(interval,motionMs_);
+        elapsedMs-=interval; homeFrameMs_+=interval;
+        motionMs_-=std::min(motionMs_,interval);
+        if(homeFrameMs_!=period) continue;
+        homeFrameMs_=0;
+        if(homeSmall_) {
+            if(!motionMs_) { homeX_=104;homeSmall_=homeRight_=false; continue; }
+            homeX_+=homeRight_?4:-4;
+            if(homeX_<=32) {homeX_=32;homeRight_=true;}
+            else if(homeRight_ && homeX_>=64) {homeX_=64;homeRight_=false;}
+        } else {
+            homeX_=homeRight_?homeX_+4:std::max(32,homeX_-4);
+            if(homeRight_ && homeX_>=96) {homeX_=96;homeSmall_=true;homeRight_=false;}
+            else if(homeX_==32 && motionMs_) homeRight_=true;
+        }
+    }
+}
+void WalkerGame::checkSocialOffer() noexcept {
+    if(!awake_ || screen_!=Screen::Home || !socialPending_) return;
+    socialPending_=false; offer_=SocialEvent::None; offerMs_=0;
+    if(random().next()%100u>=40) return;
+    const auto steps=walk_.hourlySteps;
+    if(!walkingPokemon_) {
+        if(steps>=300 && validEncounters(encounters_)) offer_=SocialEvent::Join;
+    } else if(companionState_.socialSeconds>=kSocialCooldownSeconds) {
+        if(route_.validItems() && inventory_.count()<kCarrySlots && friendship()>=90 && steps>=500) offer_=SocialEvent::Item;
+        else if(friendship()>=80 && steps>=250) offer_=SocialEvent::Watts50;
+        else if(steps>=200) offer_=SocialEvent::Watts20;
+        else if(steps>=100) offer_=SocialEvent::Watts10;
+        else if(companionState_.companionSeconds>=3600 && steps<=50) offer_=SocialEvent::Bored;
+    }
+    if(offer_!=SocialEvent::None) offerMs_=kSocialOfferMs;
+}
+void WalkerGame::acceptSocialOffer() noexcept {
+    socialEvent_=offer_; offer_=SocialEvent::None; offerMs_=0;
+    socialPage_=socialVariant_=0; socialItem_=0;
+    companionState_.socialSeconds=0;
+    switch(socialEvent_) {
+    case SocialEvent::Item: {
+        const auto steps=walk_.hourlySteps;
+        // Original ten-item courses use index 9 minus the 500-step tier.
+        // Arbitrary packs use their own last item and clamp at the first.
+        const auto tier=static_cast<std::size_t>(steps/500);
+        const auto index=route_.itemCount-1-std::min(tier,route_.itemCount-1);
+        socialItem_=route_.items[index].id; inventory_.add(socialItem_);
+        break;
+    }
+    case SocialEvent::Watts50: walk_.awardWatts(50); break;
+    case SocialEvent::Watts20: walk_.awardWatts(20); break;
+    case SocialEvent::Watts10: walk_.awardWatts(10); break;
+    case SocialEvent::Join:
+        walkingPokemon_=true; companionState_.generated=true;
+        companionState_.companionSeconds=0; walk_.hourlySteps=0; break;
+    default: break;
+    }
+    if(socialEvent_==SocialEvent::Watts50 || socialEvent_==SocialEvent::Watts20 ||
+        socialEvent_==SocialEvent::Watts10 || socialEvent_==SocialEvent::Bored)
+        socialVariant_=static_cast<int>((random().next()>>3)%3);
+    screen_=Screen::Social; resetHomeMotion(); wasHome_=false;
+}
 void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
     if(!awake_) {
+        motionMs_-=std::min(motionMs_,elapsedMs);
         if(!confirmHeld) { holdMs_=0; wakeNeedsRelease_=false; return; }
         if(wakeNeedsRelease_) return;
         holdMs_+=std::min(elapsedMs,kWakeHoldMs-holdMs_);
         if(holdMs_>=kWakeHoldMs) {
-            awake_=true; displayMs_=kWakeDisplayMs; holdMs_=0;
+            awake_=true; displayMs_=kWakeDisplayMs; holdMs_=0; socialPending_=true; checkSocialOffer();
         }
         return; // waking consumes the hold rather than selecting an option
     }
     // Only interactive time advances minigames. Elapsed time beyond the
     // inactivity deadline belongs to sleeping, not the radar/battle clocks.
     const bool sleeping=elapsedMs>=displayMs_;
+    const auto asleepMs=elapsedMs>displayMs_?elapsedMs-displayMs_:0;
+    checkSocialOffer();
     elapsedMs=std::min(elapsedMs,displayMs_);
     displayMs_-=elapsedMs;
     if(sleeping) { awake_=false; wakeNeedsRelease_=confirmHeld; holdMs_=0; }
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
+    if(screen_==Screen::Home) {
+        if(!wasHome_) resetHomeMotion();
+        if(offerMs_) {offerMs_-=std::min(offerMs_,elapsedMs); if(!offerMs_) offer_=SocialEvent::None;}
+        if(walkingPokemon_) advanceHomeMotion(elapsedMs);
+        else motionMs_-=std::min(motionMs_,elapsedMs);
+    } else motionMs_-=std::min(motionMs_,elapsedMs);
+    motionMs_-=std::min(motionMs_,asleepMs);
+    wasHome_=screen_==Screen::Home;
     if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());
     if (screen_ == Screen::Radar) {
         radar_.tick(elapsedMs,random());
@@ -168,7 +277,18 @@ void WalkerGame::press(Button button) noexcept {
         return;
     }
     sound(button);
+    if(screen_==Screen::Social) {
+        if(button==Button::Confirm) {
+            const int last=socialEvent_==SocialEvent::Bored?0:socialEvent_==SocialEvent::Join?1:2;
+            if(socialPage_==last) {screen_=Screen::Home;socialEvent_=SocialEvent::None;resetHomeMotion();}
+            else ++socialPage_;
+        }
+        return;
+    }
     if (screen_ == Screen::Home) {
+        checkSocialOffer();
+        if(offer_!=SocialEvent::None) {acceptSocialOffer();return;}
+        resetHomeMotion(); wasHome_=false;
         // The original assigns quick menu entry points to all three buttons.
         selected_ = button == Button::Left ? kSettings :
                     button == Button::Right ? kRadar : kConnect;
@@ -253,7 +373,23 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     switch (screen_) {
     case Screen::Home:
         out.blit(sprites_.route, 0, kPokemonHeight - kRouteHeight);
-        if(walkingPokemon_) out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], kRouteWidth, 0);
+        if(walkingPokemon_) {
+            const int frame=offerMs_?0:pokemonFrame();
+            if(!homeSmall_) out.blit(largeArt(frame),homeX_,0);
+            else {
+                const auto small=smallArt(frame), large=largeArt(frame);
+                if(small.valid() || large.valid()) for(int y=0;y<24;++y) for(int x=0;x<32;++x) {
+                    const int sx=homeRight_ && !companion().fixedFacing?31-x:x;
+                    const auto shade=small.valid()?small.pixels[y*32+sx]:large.pixels[(y*2)*64+sx*2];
+                    if(shade!=Shade::Transparent) out.put(homeX_+x,24+y,shade);
+                }
+            }
+        }
+        if(offer_!=SocialEvent::None) {
+            out.fill(4,2,24,17,Shade::Background); outline(out,4,2,24,17);
+            out.text(13,6,offer_==SocialEvent::Bored?"...":"!",offer_==SocialEvent::Bored?1:2);
+            out.fill(24,19,2,3,Shade::Ink);
+        }
         out.fill(2, 48, kScreenWidth - 4, 1, Shade::Ink);
         homeIcons(out);
         number(out, 93, 52, walk_.steps);
@@ -315,8 +451,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         out.text(1,1,"<");
         if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) out.text(92,1,">");
         if (inventoryPage_ == 0) {
-            if(walkingPokemon_) out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
-            centered(out,58,walkingPokemon_?(companion_.name.empty()?"WALKING POKEMON":companion_.name):"NO POKEMON");
+            if(walkingPokemon_) out.blit(largeArt(pokemonFrame()), 16, 7);
+            centered(out,58,walkingPokemon_?(companion().name.empty()?"WALKING POKEMON":companion().name):"NO POKEMON");
         } else if (inventoryPage_<=static_cast<int>(captures_.count())) {
             for(int i=0;i<3;++i) {
                 const auto group=encounterIndex(encounters_,captures_.slots()[i]);
@@ -346,7 +482,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             const auto frame=static_cast<std::size_t>(pokemonFrame());
             std::array<SpriteView,3> wild{};
             for(std::size_t i=0;i<wild.size();++i) wild[i]=sprites_.wildSmall[i][frame];
-            drawBattle(out,battle_,sprites_.pokemon[frame],captures_,sprites_.small[frame],wild,encounters_);
+            drawBattle(out,battle_,largeArt(frame),captures_,smallArt(frame),wild,encounters_);
         }
         break;
     case Screen::Settings:
@@ -370,6 +506,39 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         } else centered(out,44,"CHOOSE SETTING");
         if(settingsPage_!=SettingsPage::Select) centered(out,59,"CONFIRM TO SAVE");
         break;
+    case Screen::Social: {
+        const auto frame=pokemonFrame();
+        if(socialEvent_!=SocialEvent::Join || socialPage_!=0) {
+            const auto small=smallArt(frame), large=largeArt(frame);
+            if(small.valid()) out.blit(small,32,4);
+            else if(large.valid()) {
+                for(int y=0;y<24;++y) for(int x=0;x<32;++x) {
+                    const auto shade=large.pixels[y*2*64+x*2];
+                    if(shade!=Shade::Transparent) out.put(32+x,4+y,shade);
+                }
+            }
+        }
+        outline(out,0,32,96,32);
+        if(socialEvent_==SocialEvent::Join) {
+            if(socialPage_==0) {centered(out,40,"OH? A POKEMON!");centered(out,50,"IT CAME NEAR.");}
+            else {centered(out,37,companion().name);centered(out,50,"JOINED YOU!");}
+        } else if(socialEvent_==SocialEvent::Bored) {
+            constexpr std::array<std::string_view,3> messages{"LOOKS BORED.","WANTS A WALK.","SEEMS RESTLESS."};
+            centered(out,37,companion().name);centered(out,50,messages[socialVariant_]);
+        } else if(socialPage_==0) {
+            constexpr std::array<std::string_view,3> messages{"FOUND SOMETHING!","HAS A SURPRISE!","LOOKS HAPPY!"};
+            centered(out,37,companion().name.empty()?"POKEMON":companion().name);
+            centered(out,50,messages[socialVariant_]);
+        } else if(socialPage_==1) centered(out,45,"WHAT IS IT?");
+        else {
+            drawItemIcon(out,16,15,socialItem_?socialItem_:1);
+            if(socialEvent_==SocialEvent::Item) centered(out,37,route_.itemName(socialItem_));
+            else centered(out,37,socialEvent_==SocialEvent::Watts50?"50 WATTS":socialEvent_==SocialEvent::Watts20?"20 WATTS":"10 WATTS");
+            centered(out,50,"FOUND!");
+        }
+        if(frame==0) out.text(91,57,">");
+        break;
+    }
     case Screen::Pending:
         centered(out,5,kMenu[static_cast<std::size_t>(selected_)]);
         centered(out,29,selected_==kConnect?"OUT OF SCOPE":"NOT READY");

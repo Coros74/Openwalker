@@ -1,0 +1,143 @@
+#include "pwx/walker.hpp"
+#include "pwx/hgss/routes.hpp"
+#include "local_profile.hpp"
+#include <cstdlib>
+#include <iostream>
+namespace {
+void check(bool ok,const char* message) {if(!ok){std::cerr<<"FAIL: "<<message<<'\n';std::exit(1);}}
+class Sequence final:public pwx::RandomSource {
+public:
+    std::uint32_t value=0;
+    unsigned draws=0;
+    std::uint32_t next() noexcept override {++draws;return value;}
+};
+using namespace pwx;
+void wake(WalkerGame& game) {
+    game.tick(kInputDisplayMs,false); game.tick(kWakeHoldMs,true);
+    check(game.awake(),"wake");
+}
+void finish(WalkerGame& game,int count) {
+    for(int i=0;i<count;++i) game.press(Button::Confirm);
+    check(game.screen()==Screen::Home,"social terminal returns home");
+}
+}
+int main() {
+    using namespace pwx;
+    const auto& course=*hgss::course(0);
+    auto entries=hgss::selectEncounters(course,0);
+    SessionView session{demoSprites(),course.route(),entries,"TEST",entries[0],true,90};
+    auto eligible=[&](WalkerGame& game,unsigned steps){
+        game.observeTime({0,0,0,1});game.observeTime({0,1,0,1});game.addSteps(steps);wake(game);
+    };
+    Sequence rng;
+    WalkerGame item(session,{},&rng); eligible(item,500);
+    check(item.socialOffer()==SocialEvent::Item && rng.draws==1,"priority item at friendship 90 and 500 steps");
+    item.press(Button::Left);
+    check(item.screen()==Screen::Social && item.socialItem()==course.items[8].id &&
+          item.inventory().count()==1 && item.companionState().socialSeconds==0,"any button accepts exact item tier");
+    check(rng.draws==1,"item no variant RNG");
+    item.press(Button::Right); check(item.socialPage()==0,"only center advances");
+    finish(item,3);wake(item);
+    check(item.socialOffer()==SocialEvent::None && rng.draws==2,"cooldown and gate draw before eligibility");
+
+    WalkerGame miss(session,{},&rng);rng.value=40;eligible(miss,500);
+    check(miss.socialOffer()==SocialEvent::None,"40 misses exclusive gate");
+    rng.value=0;
+    WalkerGame expiry(session,{},&rng);eligible(expiry,500);
+    expiry.tick(kSocialOfferMs-1);check(expiry.socialOffer()==SocialEvent::Item,"offer still live");
+    expiry.tick(1);check(expiry.socialOffer()==SocialEvent::None && expiry.inventory().count()==0,"expired offer no reward");
+    expiry.press(Button::Left);check(expiry.screen()==Screen::Menu,"expired input navigates");
+
+    session.friendship=80;WalkerGame high(session,{},&rng);eligible(high,250);
+    check(high.socialOffer()==SocialEvent::Watts50,"friendship 80 at 250 steps");
+    const auto oldWatts=high.walkState().watts;
+    high.press(Button::Right);check(high.walkState().watts==oldWatts+50,"50 watt reward settled");
+    finish(high,3);
+    session.friendship=79;WalkerGame middle(session,{},&rng);eligible(middle,250);
+    check(middle.socialOffer()==SocialEvent::Watts20,"20 watt fallback");
+    middle.press(Button::Confirm);check(middle.walkState().watts==32,"20 watt reward");finish(middle,3);
+    WalkerGame low(session,{},&rng);eligible(low,100);
+    check(low.socialOffer()==SocialEvent::Watts10,"100 steps for 10 watts");
+    low.press(Button::Confirm);check(low.walkState().watts==15,"10 watt reward");finish(low,3);
+    WalkerGame bored(session,{},&rng);eligible(bored,50);
+    check(bored.socialOffer()==SocialEvent::Bored,"60 minutes and 50 steps boredom");
+    bored.press(Button::Confirm);finish(bored,1);
+    WalkerGame between(session,{},&rng);eligible(between,51);
+    check(between.socialOffer()==SocialEvent::None,"51..99 steps no event");
+
+    WalkerGame pending(session,{},&rng);pending.observeTime({0,0,0});pending.observeTime({0,1,0});
+    pending.addSteps(250);pending.press(Button::Left);wake(pending);
+    check(pending.screen()==Screen::Menu && pending.socialOffer()==SocialEvent::None,"wake off home defers check");
+    pending.press(Button::Right);pending.tick(1);
+    check(pending.screen()==Screen::Home && pending.socialOffer()==SocialEvent::Watts20,"deferred offer on home");
+
+    // Full inventory falls back to watts. Clock carries seconds and rejects
+    // duplicate/backward time, including a profile restart.
+    session.friendship=100;WalkerGame full(session);
+    auto checkpoint=*full.checkpoint();
+    checkpoint.items={course.items[0].id,course.items[1].id,course.items[2].id};
+    check(full.restore(checkpoint),"restore full inventory");
+    full.observeTime({0,0,0,1}); full.observeTime({0,1,0,0});
+    check(full.companionState().socialSeconds==3599,"exact seconds");
+    full.observeTime({0,0,59,59});full.observeTime({0,1,0,0});
+    check(full.companionState().socialSeconds==3599,"backward clock no duplicate");
+    full.observeTime({0,1,0,1});full.addSteps(500);full.seedRandom(2);
+    // Seed 2 yields 73, choose an RNG state that passes.
+    for(unsigned seed=0;;++seed) {WalkerRandom r(seed);if(r.next()%100<40){full.seedRandom(seed);break;}}
+    wake(full); check(full.socialOffer()==SocialEvent::Watts50,"full items fallback");
+    full.press(Button::Confirm);auto settled=*full.checkpoint();
+    pwx::platform::LocalProfile profile;profile.walker=settled;profile.sessionFingerprint=1;
+    auto restored=pwx::platform::decodeProfile(pwx::platform::encodeProfile(profile));
+    check(restored && restored->walker.companion.lastSecond==settled.companion.lastSecond &&
+        restored->walker.walk.latestTime->second==1 && restored->walker.companion.socialSeconds==0,"v4 seconds persisted");
+    WalkerGame reload(session);check(reload.restore(restored->walker) && reload.walkState().watts==75 &&
+        reload.screen()==Screen::Home,"accepted reward survives restart");
+    reload.observeTime({0,2,0,1});check(reload.companionState().socialSeconds==3600 &&
+        reload.companionState().companionSeconds==7200,"offline elapsed counted once");
+    auto malformed=*reload.checkpoint();malformed.companion.socialSeconds=3601;
+    check(!reload.restore(malformed),"malformed timer rejected");
+
+    // Empty walker keeps group C and route content, joins exactly at 300.
+    session.walkingPokemon=false;session.companion={};
+    WalkerGame empty(session,{},&rng);empty.addSteps(299);wake(empty);
+    check(empty.socialOffer()==SocialEvent::None,"299 steps no join");
+    empty.addSteps(1);wake(empty);
+    check(empty.socialOffer()==SocialEvent::Join,"300 steps join without cooldown");
+    empty.press(Button::Left);
+    check(empty.walkingPokemon() && empty.companionState().generated && empty.friendship()==70 &&
+        sameEncounter(empty.companion(),entries[2]) && empty.walkState().hourlySteps==0 &&
+        empty.walkState().steps==300,"generated group C, no lost daily steps");
+    finish(empty,2);
+    WalkerGame savedJoin(session);savedJoin.addSteps(300);
+    for(unsigned seed=0;;++seed) {WalkerRandom r(seed);if(r.next()%100<40){savedJoin.seedRandom(seed);break;}}
+    wake(savedJoin);savedJoin.press(Button::Confirm);
+    profile.walker=*savedJoin.checkpoint();restored=pwx::platform::decodeProfile(pwx::platform::encodeProfile(profile));
+    WalkerGame joined(session);
+    check(restored && joined.restore(restored->walker) && joined.companionState().generated &&
+        sameEncounter(joined.companion(),entries[2]),"generated companion persists");
+    joined.press(Button::Right);joined.press(Button::Confirm);
+    check(joined.screen()==Screen::Radar,"joined can use radar");
+
+    // Motion is the same across different tick batching, starts at x32 and
+    // changes to 32x24 art, then returns to large idle when no steps arrive.
+    session.walkingPokemon=true;session.companion=entries[0];
+    WalkerGame moving(session),split(session);
+    moving.addSteps(1);split.addSteps(1);moving.tick(5250);
+    for(int i=0;i<525;++i) split.tick(10);
+    check(moving.homePokemonSmall() && moving.homePokemonX()==92 &&
+          split.homePokemonX()==moving.homePokemonX() && split.homePokemonSmall(),"small sprite entry deterministic");
+    Framebuffer out;moving.draw(out);moving.draw(out);
+    check(moving.homePokemonX()==92,"draw does not advance motion");
+    moving.tick(30000);
+    check(!moving.homePokemonSmall() && moving.homePokemonX()==32,"returns to idle after motion stops");
+    std::array<Shade,32*24> asymmetric{};
+    asymmetric.fill(Shade::Transparent);asymmetric[2*32]=Shade::Ink;
+    session.sprites.small={SpriteView{32,24,asymmetric.data(),asymmetric.size()},SpriteView{32,24,asymmetric.data(),asymmetric.size()}};
+    WalkerGame mirror(session);mirror.addSteps(1);mirror.tick(20250);mirror.draw(out);
+    check(mirror.homePokemonX()==32 && mirror.homePokemonSmall() && out.at(63,26)==Shade::Ink &&
+          out.at(32,26)==Shade::Background,"right-moving small art mirrors");
+    session.companion.fixedFacing=true;
+    WalkerGame fixed(session);fixed.addSteps(1);fixed.tick(20250);fixed.draw(out);
+    check(out.at(32,26)==Shade::Ink && out.at(63,26)==Shade::Background,"fixed-facing art never mirrors");
+    std::cout<<"Follower offers, generated companion, offline timers and home motion passed\n";
+}

@@ -36,7 +36,9 @@ struct SessionView {
     std::uint8_t friendship=70;
 };
 
-enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Pending };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending };
+enum class SocialEvent { None, Item, Watts50, Watts20, Watts10, Bored, Join };
+constexpr std::uint32_t kSocialOfferMs=1500; // 48 nominal 32 Hz input updates
 enum class MenuMessage { None, NotEnoughWatts, NoRoute, NoPokemon };
 
 // Presentation state, not a save parser or a communication implementation.
@@ -45,7 +47,7 @@ public:
     explicit WalkerGame(WalkerSprites sprites, WalkState initial = {}, RouteData route = {},
                         RandomSource* random = nullptr, SessionEncounters encounters = {},
                         bool walkingPokemon = true) noexcept
-        : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random), encounters_(encounters), walkingPokemon_(walkingPokemon) {}
+        : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random), encounters_(encounters), walkingPokemon_(walkingPokemon), initialWalking_(walkingPokemon) {}
 
     explicit WalkerGame(const SessionView& session, WalkState initial={},RandomSource* random=nullptr) noexcept
         : WalkerGame(session.sprites,initial,session.route,random,session.encounters,session.walkingPokemon) {
@@ -53,14 +55,22 @@ public:
     }
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs, bool confirmHeld=false) noexcept;
-    void addSteps(std::uint32_t count) noexcept { walk_.addSteps(count); }
-    void observeTime(ActivityTime time) noexcept { walk_.observeTime(time); }
+    void addSteps(std::uint32_t count) noexcept;
+    void observeTime(ActivityTime time) noexcept;
+    bool walkingPokemon() const noexcept { return walkingPokemon_; }
+    const CompanionState& companionState() const noexcept { return companionState_; }
+    SocialEvent socialOffer() const noexcept { return offer_; }
+    SocialEvent socialEvent() const noexcept { return socialEvent_; }
+    int socialPage() const noexcept { return socialPage_; }
+    ItemId socialItem() const noexcept { return socialItem_; }
+    int homePokemonX() const noexcept { return homeX_; }
+    bool homePokemonSmall() const noexcept { return homeSmall_; }
     void draw(Framebuffer& out) const noexcept;
 
     Screen screen() const noexcept { return screen_; }
     std::string_view trainerName() const noexcept { return trainerName_; }
-    const Encounter& companion() const noexcept { return companion_; }
-    std::uint8_t friendship() const noexcept { return friendship_; }
+    const Encounter& companion() const noexcept { return companionState_.generated?encounters_[2]:companion_; }
+    std::uint8_t friendship() const noexcept { return companionState_.generated?70:friendship_; }
     bool awake() const noexcept { return awake_; }
     const WalkerSettings& settings() const noexcept { return settings_; }
     SettingsPage settingsPage() const noexcept { return settingsPage_; }
@@ -94,6 +104,22 @@ private:
     ItemInventory inventory_;
     SessionEncounters encounters_;
     bool walkingPokemon_;
+    const bool initialWalking_;
+    CompanionState companionState_;
+    bool socialPending_=false;
+    SocialEvent offer_=SocialEvent::None, socialEvent_=SocialEvent::None;
+    std::uint32_t offerMs_=0;
+    int socialPage_=0, socialVariant_=0;
+    ItemId socialItem_=0;
+    std::uint32_t motionMs_=0, homeFrameMs_=0;
+    int homeX_=32;
+    bool homeSmall_=false, homeRight_=false, wasHome_=true;
+    void checkSocialOffer() noexcept;
+    void acceptSocialOffer() noexcept;
+    void resetHomeMotion() noexcept;
+    void advanceHomeMotion(std::uint32_t elapsedMs) noexcept;
+    SpriteView largeArt(int frame) const noexcept;
+    SpriteView smallArt(int frame) const noexcept;
     std::string_view trainerName_="DEMO";
     Encounter companion_{};
     std::uint8_t friendship_=70;

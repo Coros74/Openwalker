@@ -26,10 +26,11 @@ public:
         const auto prior = year - 1;
         const auto ordinal = 365 * prior + prior / 4 - prior / 100 + prior / 400 + local->tm_yday;
         if (ordinal > INT32_MAX || local->tm_hour < 0 || local->tm_hour > 23 ||
-            local->tm_min < 0 || local->tm_min > 59) return std::nullopt;
+            local->tm_min < 0 || local->tm_min > 59 || local->tm_sec<0 || local->tm_sec>60) return std::nullopt;
         return ActivityTime{static_cast<std::int32_t>(ordinal),
                             static_cast<std::uint8_t>(local->tm_hour),
-                            static_cast<std::uint8_t>(local->tm_min)};
+                            static_cast<std::uint8_t>(local->tm_min),
+                            static_cast<std::uint8_t>(local->tm_sec>=60?59:local->tm_sec)};
     }
 };
 
