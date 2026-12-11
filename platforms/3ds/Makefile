@@ -6,9 +6,18 @@ DEVKITARM ?= $(DEVKITPRO)/devkitARM
 CTRULIB ?= $(DEVKITPRO)/libctru
 CXX := $(DEVKITARM)/bin/arm-none-eabi-g++
 THREEDSXTOOL := $(DEVKITPRO)/tools/bin/3dsxtool
+SMDHTOOL := $(DEVKITPRO)/tools/bin/smdhtool
+PYTHON ?= python3
+MAKEROM ?= makerom
+BANNERTOOL ?= bannertool
+CTRTOOL ?= ctrtool
 
 TARGET := PokewalkerX
 BUILD := build
+ASSETS := $(BUILD)/packaging
+VERSION_MAJOR ?= 0
+VERSION_MINOR ?= 1
+VERSION_MICRO ?= 0
 CORE := ../../core
 CONTENT := ../../content/hgss
 DEMO ?= 1
@@ -20,8 +29,10 @@ ifeq ($(DEMO),1)
 OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o
 endif
 
-.PHONY: all clean
+.PHONY: all cia packages verify-packages clean
 all: $(TARGET).3dsx
+cia: $(TARGET).cia
+packages: all cia
 $(BUILD):
 	mkdir -p $@
 $(BUILD)/main.o: main.cpp | $(BUILD)
@@ -36,8 +47,20 @@ $(BUILD)/courses.o: $(CONTENT)/src/courses.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(TARGET).elf: $(OBJECTS)
 	$(CXX) $(LDFLAGS) -o $@ $^ -lctru -lm
-$(TARGET).3dsx: $(TARGET).elf
-	$(THREEDSXTOOL) $< $@
+$(ASSETS)/generated.stamp: ../../tools/generate_3ds_assets.py | $(BUILD)
+	$(PYTHON) $< $(ASSETS)
+	touch $@
+$(TARGET).smdh: $(ASSETS)/generated.stamp
+	$(SMDHTOOL) --create "PokewalkerX" "Portable walker game" "PokewalkerX" $(ASSETS)/icon.png $@
+$(ASSETS)/banner.bnr: $(ASSETS)/generated.stamp
+	$(BANNERTOOL) makebanner -i $(ASSETS)/banner.png -a $(ASSETS)/banner.wav -o $@
+$(TARGET).3dsx: $(TARGET).elf $(TARGET).smdh
+	$(THREEDSXTOOL) $< $@ --smdh=$(TARGET).smdh
+$(TARGET).cia: $(TARGET).elf $(TARGET).smdh $(ASSETS)/banner.bnr packaging/app.rsf
+	$(MAKEROM) -f cia -target t -exefslogo -o $@ -elf $(TARGET).elf -rsf packaging/app.rsf -icon $(TARGET).smdh -banner $(ASSETS)/banner.bnr -major $(VERSION_MAJOR) -minor $(VERSION_MINOR) -micro $(VERSION_MICRO)
+verify-packages: packages
+	$(PYTHON) ../../tools/verify_3ds_packages.py --cia $(TARGET).cia --3dsx $(TARGET).3dsx --icon $(TARGET).smdh --banner $(ASSETS)/banner.bnr
+	$(CTRTOOL) -t cia $(TARGET).cia
 clean:
-	rm -rf $(BUILD) $(TARGET).elf $(TARGET).3dsx
+	rm -rf $(BUILD) $(TARGET).elf $(TARGET).3dsx $(TARGET).smdh $(TARGET).cia
 -include $(OBJECTS:.o=.d)

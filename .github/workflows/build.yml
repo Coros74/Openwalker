@@ -102,12 +102,23 @@ jobs:
     container: devkitpro/devkitarm:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build native 3DS homebrew
-        run: make -C platforms/3ds -j2
+      - name: Fetch verified CIA packaging tools
+        run: bash tools/fetch_3ds_packaging.sh "$PWD/platforms/3ds/build-tools"
+      - name: Build and verify native 3DSX and CIA
+        run: |
+          make -C platforms/3ds -j2 verify-packages \
+            MAKEROM="$PWD/platforms/3ds/build-tools/makerom" \
+            BANNERTOOL="$PWD/platforms/3ds/build-tools/bannertool" \
+            CTRTOOL="$PWD/platforms/3ds/build-tools/ctrtool"
       - uses: actions/upload-artifact@v4
         with:
           name: PokewalkerX-3DS
           path: platforms/3ds/PokewalkerX.3dsx
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokewalkerX-3DS-CIA
+          path: platforms/3ds/PokewalkerX.cia
           if-no-files-found: error
       - name: Verify native session-only 3DS (no HGSS linkage)
         run: |

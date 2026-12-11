@@ -43,7 +43,25 @@ Install devkitPro's 3DS toolchain (`3ds-dev`), set `DEVKITPRO`, and run:
 make -C platforms/3ds
 ```
 
-Copy `platforms/3ds/PokewalkerX.3dsx` to the SD card and launch with the Homebrew Launcher. D-pad or Circle Pad navigates, A confirms (hold A to wake an idle display), START exits. The top screen renders the same virtual LCD at integer scale. The 3DS reads the system pedometer, starting at zero credited steps on its first launch, and retains its baseline across restarts. Physical hardware testing is still needed.
+Copy `platforms/3ds/PokewalkerX.3dsx` to the SD card and launch with the Homebrew Launcher. GitHub Actions also builds an installable `PokewalkerX.cia` for a custom-firmware 3DS. Both share the same local walker profile; installation is not a second walk. The Home Menu icon/banner and short chime are original generated artwork.
+
+To package and verify both formats locally on Linux x86-64:
+
+```sh
+bash tools/fetch_3ds_packaging.sh "$PWD/platforms/3ds/build-tools"
+make -C platforms/3ds verify-packages \
+  MAKEROM="$PWD/platforms/3ds/build-tools/makerom" \
+  BANNERTOOL="$PWD/platforms/3ds/build-tools/bannertool" \
+  CTRTOOL="$PWD/platforms/3ds/build-tools/ctrtool"
+```
+
+The pinned upstream downloads are hash-checked. CI validates the CIA title ID,
+content hashes, executable/icon/banner and embedded 3DSX SMDH. No retail ROM,
+game keys or official sprites are required. The unsigned homebrew package
+requires suitable custom firmware; installation and launch on real hardware
+still need testing. Use only the intended `000400000F47A100` homebrew title
+ID (and check for existing title-ID collisions before installing).
+ D-pad or Circle Pad navigates, A confirms (hold A to wake an idle display), START exits. The top screen renders the same virtual LCD at integer scale. The 3DS reads the system pedometer, starting at zero credited steps on its first launch, and retains its baseline across restarts. Physical hardware testing is still needed.
 
 ### Local walker data
 

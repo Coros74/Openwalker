@@ -8,3 +8,6 @@ platforms/3ds/*.map
 
 __pycache__/
 *.pyc
+
+platforms/3ds/*.cia
+platforms/3ds/build-tools/
