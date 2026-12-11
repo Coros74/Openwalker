@@ -6,6 +6,7 @@
 #include "pwx/dowsing.hpp"
 #include "pwx/radar.hpp"
 #include "pwx/battle.hpp"
+#include "pwx/checkpoint.hpp"
 #include <array>
 #include <cstdint>
 
@@ -52,6 +53,10 @@ public:
     MenuMessage menuMessage() const noexcept { return menuMessage_; }
     int inventoryPage() const noexcept { return inventoryPage_; }
     void seedRandom(std::uint32_t seed) noexcept { ownedRandom_.seed(seed); }
+    std::optional<WalkerCheckpoint> checkpoint() const noexcept;
+    // Restore into the same course and preselected encounter session. Invalid
+    // data is rejected without mutating the current game.
+    bool restore(const WalkerCheckpoint& saved) noexcept;
 
 private:
     WalkerSprites sprites_;

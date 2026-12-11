@@ -13,6 +13,7 @@ add_library(pwx_core
     core/src/dowsing_view.cpp
     core/src/route.cpp
     core/src/inventory.cpp
+    core/src/checkpoint.cpp
     core/src/encounter.cpp
     core/src/radar.cpp
     core/src/battle.cpp
@@ -31,10 +32,14 @@ add_library(pwx_hgss_content content/hgss/src/refreshing_field.cpp content/hgss/
 target_include_directories(pwx_hgss_content PUBLIC content/hgss/include)
 target_link_libraries(pwx_hgss_content PUBLIC pwx_core)
 
+add_library(pwx_local_profile platforms/common/local_profile.cpp)
+target_include_directories(pwx_local_profile PUBLIC platforms/common)
+target_link_libraries(pwx_local_profile PUBLIC pwx_core pwx_hgss_content)
+
 if(PWX_BUILD_DESKTOP)
     find_package(SDL2 2.0.18 REQUIRED)
     add_executable(PokewalkerX platforms/desktop/main.cpp)
-    target_link_libraries(PokewalkerX PRIVATE pwx_core pwx_hgss_content)
+    target_link_libraries(PokewalkerX PRIVATE pwx_core pwx_hgss_content pwx_local_profile)
     target_compile_definitions(PokewalkerX PRIVATE SDL_MAIN_HANDLED)
     if(TARGET SDL2::SDL2)
         target_link_libraries(PokewalkerX PRIVATE SDL2::SDL2)
@@ -58,6 +63,9 @@ if(PWX_BUILD_TESTS)
     add_executable(pwx_course_tests tests/course_tests.cpp)
     target_link_libraries(pwx_course_tests PRIVATE pwx_core pwx_hgss_content)
     add_test(NAME pwx_courses COMMAND pwx_course_tests)
+    add_executable(pwx_profile_tests tests/profile_tests.cpp)
+    target_link_libraries(pwx_profile_tests PRIVATE pwx_local_profile)
+    add_test(NAME pwx_profile COMMAND pwx_profile_tests)
     if(PWX_BUILD_DESKTOP)
         add_test(NAME pwx_desktop_smoke COMMAND PokewalkerX --smoke-test)
         add_test(NAME pwx_desktop_course_smoke COMMAND PokewalkerX --course 22 --steps 10000 --snapshot-dowsing yellow-forest.bmp)

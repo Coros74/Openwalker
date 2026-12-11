@@ -2,6 +2,7 @@
 #include "pwx/walker.hpp"
 #include "pwx/hgss/routes.hpp"
 #include "../common/system_clock.hpp"
+#include "../common/local_profile.hpp"
 #include <array>
 #include <cstdio>
 #include <charconv>
@@ -151,17 +152,45 @@ bool pushKey(SDL_Keycode key) {
     return SDL_PushEvent(&event) == 1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, const pwx::hgss::Course& course, std::uint32_t steps) {
+int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, const pwx::hgss::Course& course, std::uint32_t steps, const char* profilePath, bool demoOverride) {
     SDLController controller;
     controller.setRenderer(renderer);
-    pwx::WalkState initial{};
-    initial.addSteps(steps); // Illustrative count, not a real save.
-    pwx::WalkerGame game(pwx::demoSprites(), initial, course.route(), nullptr,
-                         pwx::hgss::selectEncounters(course,pwx::platform::localSeconds()));
-    game.seedRandom(static_cast<std::uint32_t>(SDL_GetPerformanceCounter()));
+    pwx::platform::LocalProfile profile;
+    profile.courseId=course.id;
+    profile.seed=pwx::platform::localSeconds();
+    profile.walker.walk.addSteps(steps); // demo step source, not a real save
+    profile.walker.rng=static_cast<std::uint32_t>(SDL_GetPerformanceCounter());
+    std::optional<pwx::platform::ProfileStore> store;
+    if(profilePath) {
+        store.emplace(profilePath);
+        const auto loaded=store->load(profile);
+        if(loaded==pwx::platform::LoadProfile::Invalid ||
+           (loaded==pwx::platform::LoadProfile::Loaded && demoOverride)) {
+            const char* error=loaded==pwx::platform::LoadProfile::Invalid?
+                "Walker profile is unreadable or damaged. Original files were left untouched.":
+                "An existing walker profile cannot be restarted with --course or --steps. Use a new profile path.";
+            std::fprintf(stderr,"%s\n",error);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"PokewalkerX profile",error,nullptr);
+            return 1;
+        }
+    }
+    const auto& activeCourse=*pwx::hgss::course(profile.courseId);
+    pwx::WalkerGame game(pwx::demoSprites(),{},activeCourse.route(),nullptr,
+        pwx::hgss::selectEncounters(activeCourse,profile.seed,profile.type1,profile.type2));
+    if(!game.restore(profile.walker)) return 1;
     pwx::Framebuffer framebuffer;
     if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
     pwx::platform::SystemClock clock;
+    if(auto time=clock.now()) game.observeTime(*time);
+    const auto save=[&] {
+        if(!store) return true;
+        const auto checkpoint=game.checkpoint();
+        if(!checkpoint) return false;
+        profile.walker=*checkpoint;
+        return store->save(profile);
+    };
+    if(!save()) { std::fprintf(stderr,"Unable to save walker profile.\n"); return 1; }
+    auto lastSaved=SDL_GetTicks();
 
     auto previous = SDL_GetTicks();
     bool tested = false;
@@ -170,11 +199,18 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
             if (!pushKey(SDLK_RETURN) || !pushKey(SDLK_RIGHT) || !pushKey(SDLK_RETURN) || !pushKey(SDLK_s))
                 return 1;
         }
-        while (const auto button = controller.poll()) game.press(*button);
+        bool input=false;
+        const auto wattsBefore=game.walkState().watts;
+        while (const auto button = controller.poll()) { game.press(*button); input=true; }
         if (auto time = clock.now()) game.observeTime(*time);
-        game.addSteps(controller.takeSteps());
+        const auto newSteps=controller.takeSteps();
+        game.addSteps(newSteps);
         const auto now = SDL_GetTicks();
         game.tick(now - previous);
+        if(store && (input || newSteps || wattsBefore!=game.walkState().watts || now-lastSaved>=30000)) {
+            if(!save()) { std::fprintf(stderr,"Unable to save walker profile.\n"); return 1; }
+            lastSaved=now;
+        }
         previous = now;
         game.draw(framebuffer);
         if (!render(renderer, texture, framebuffer)) return 1;
@@ -231,17 +267,18 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         }
         SDL_Delay(16);
     }
-    return 0;
+    return save()?0:1;
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    bool smoke=false, dowsingSnapshot=false;
+    bool smoke=false, dowsingSnapshot=false, demoOverride=false;
+    const char* explicitProfile=nullptr;
     const char* snapshot=nullptr;
     const auto* selected=pwx::hgss::course(0);
     std::uint32_t steps=367;
     const auto usage=[] {
-        std::fprintf(stderr,"Usage: PokewalkerX [--course 0-26] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+        std::fprintf(stderr,"Usage: PokewalkerX [--profile BASE] [--course 0-26] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
                             "       PokewalkerX --list-courses\n");
         return 2;
     };
@@ -259,7 +296,12 @@ int main(int argc, char** argv) {
             if(snapshot || i+1>=argc) return usage();
             snapshot=argv[++i]; dowsingSnapshot=arg=="--snapshot-dowsing"; continue;
         }
+        if(arg=="--profile") {
+            if(explicitProfile || i+1>=argc) return usage();
+            explicitProfile=argv[++i]; if(!*explicitProfile) return usage(); continue;
+        }
         if(arg=="--course" || arg=="--steps") {
+            demoOverride=true;
             if(i+1>=argc) return usage();
             const std::string_view value=argv[++i];
             std::uint32_t number=0;
@@ -271,7 +313,7 @@ int main(int argc, char** argv) {
         }
         return usage();
     }
-    if(smoke && (snapshot || selected->id!=0 || steps!=367)) return usage();
+    if((smoke && (snapshot || demoOverride || explicitProfile)) || (snapshot && explicitProfile)) return usage();
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL init failed: %s\n", SDL_GetError()); return 1;
@@ -284,16 +326,26 @@ int main(int argc, char** argv) {
     if (window && !renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     auto* texture = renderer ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
         SDL_TEXTUREACCESS_STREAMING, pwx::kScreenWidth, pwx::kScreenHeight) : nullptr;
+    char* pref=nullptr;
+    std::string defaultPath;
+    const char* profilePath=explicitProfile;
+    if(!smoke && !snapshot && !demoOverride && !profilePath) {
+        pref=SDL_GetPrefPath("PokewalkerX","PokewalkerX");
+        if(pref) { defaultPath=std::string(pref)+"walker"; profilePath=defaultPath.c_str(); }
+    }
     int result = 1;
-    if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
+    if(!smoke && !snapshot && !demoOverride && !profilePath) {
+        std::fprintf(stderr,"Unable to locate local profile directory.\n");
+    } else if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
         SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, *selected, steps);
+        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, *selected, steps,profilePath,demoOverride);
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());
     }
     if (texture) SDL_DestroyTexture(texture);
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);
+    SDL_free(pref);
     SDL_Quit();
     return result;
 }

@@ -68,6 +68,52 @@ bool WalkerSprites::valid() const noexcept {
     return route.valid() && route.width == kRouteWidth && route.height == kRouteHeight;
 }
 
+namespace {
+bool sameEncounter(const Encounter& a,const Encounter& b) noexcept {
+    return a.species==b.species && a.level==b.level && a.heldItem==b.heldItem &&
+        a.form==b.form && a.gender==b.gender && a.moves==b.moves &&
+        a.minimumSteps==b.minimumSteps && a.chance==b.chance;
+}
+}
+std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
+    if (injectedRandom_) return std::nullopt; // externally owned RNG cannot be serialized
+    WalkerCheckpoint out;
+    out.walk=walk_; out.rng=ownedRandom_.state(); out.items=inventory_.slots();
+    out.walkingPokemon=walkingPokemon_;
+    for(std::size_t i=0;i<captures_.slots().size();++i) {
+        const auto& captured=captures_.slots()[i];
+        if(!captured.species) continue;
+        bool found=false;
+        for(std::size_t j=0;j<encounters_.size();++j) {
+            if(sameEncounter(captured,encounters_[j])) {
+                out.captures[i]=static_cast<std::uint8_t>(j); found=true; break;
+            }
+        }
+        if(!found) return std::nullopt;
+    }
+    return out;
+}
+bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
+    if(injectedRandom_ || !validWalkState(saved.walk)) return false;
+    ItemInventory items;
+    CaptureInventory captures;
+    bool gap=false;
+    for(auto item:saved.items) {
+        if(!item) { gap=true; continue; }
+        if(gap || route_.itemName(item)=="UNKNOWN ITEM" || !items.add(item)) return false;
+    }
+    gap=false;
+    for(auto id:saved.captures) {
+        if(id==kEmptyCapture) { gap=true; continue; }
+        if(gap || id>=encounters_.size() || !captures.add(encounters_[id])) return false;
+    }
+    walk_=saved.walk; ownedRandom_.seed(saved.rng); inventory_=items; captures_=captures;
+    walkingPokemon_=saved.walkingPokemon;
+    dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
+    screen_=Screen::Home; menuMessage_=MenuMessage::None;
+    selected_=historyPage_=inventoryPage_=0; phaseMs_=0;
+    return true;
+}
 void WalkerGame::tick(std::uint32_t elapsedMs) noexcept {
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
     if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());

@@ -12,7 +12,7 @@ The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames
 - **S**: simulate 20 steps in the desktop demo; not a game control
 - **Esc**: exit the desktop window
 
-The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses supply the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings, friend inventory and special events are pending. Real step tracking, session persistence, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
+The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses supply the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings, friend inventory and special events are pending. Local walker session persistence and native 3DS pedometer sampling are implemented. Save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
 
 ### Desktop (Windows/Linux)
 
@@ -42,7 +42,15 @@ Install devkitPro's 3DS toolchain (`3ds-dev`), set `DEVKITPRO`, and run:
 make -C platforms/3ds
 ```
 
-Copy `platforms/3ds/PokewalkerX.3dsx` to the SD card and launch with the Homebrew Launcher. D-pad or Circle Pad navigates, A confirms, START exits. The top screen renders the same virtual LCD at integer scale.
+Copy `platforms/3ds/PokewalkerX.3dsx` to the SD card and launch with the Homebrew Launcher. D-pad or Circle Pad navigates, A confirms, START exits. The top screen renders the same virtual LCD at integer scale. The 3DS reads the system pedometer, starting at zero credited steps on its first launch, and retains its baseline across restarts. Physical hardware testing is still needed.
+
+### Local walker data
+
+Normal desktop launches retain the walker session in SDL's per-user application data folder (the files are named `walker.a` and `walker.b`). The 3DS stores the pair in `sdmc:/3ds/PokewalkerX/`. Both files belong only to this app; no Pokémon game save is opened or modified. A second file protects the previous complete checkpoint if a write is interrupted. Reopening returns to the home screen with the same route, selected encounters, steps, watts, accepted rewards and RNG state. Incomplete mini-games are abandoned; previously paid fees are not refunded.
+
+Desktop testing with `--course` or `--steps` is nonpersistent by default. Add `--profile PATH` to start a separate persistent test walk, e.g. `--profile yellow --course 22 --steps 10000`; reopen it using just `--profile yellow`. A profile base path names two suffixed files; use a new path for a different route. Snapshot and smoke-test runs never write profiles. Only use one running instance per profile.
+
+On 3DS, the first successful pedometer read establishes a baseline, then subsequent reads credit the increment. Counter resets rebase without awarding the old total. Steps accumulated while the app is not running are counted upon reopening; an offline gap spanning midnight is currently credited to the resume day because exact hour-history attribution still needs verification.
 
 ### Portable core only (no SDL2 required)
 
