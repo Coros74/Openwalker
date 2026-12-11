@@ -28,6 +28,7 @@ jobs:
           if-no-files-found: error
   windows:
     runs-on: windows-latest
+    timeout-minutes: 15
     defaults:
       run:
         shell: msys2 {0}
@@ -52,6 +53,7 @@ jobs:
           mkdir -p dist
           cp build/PokewalkerX.exe dist/
           cp LICENSE dist/
+          cp /ucrt64/bin/SDL2.dll /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll dist/
           # Follow PE imports recursively; system DLLs are provided by Windows.
           while :; do
             changed=0
@@ -62,12 +64,12 @@ jobs:
                   cp "/ucrt64/bin/$dll" dist/
                   changed=1
                 fi
-              done < <(objdump -p "$f" | sed -n 's/^[[:space:]]*DLL Name: //p')
+              done < <(objdump -p "$f" | tr -d '\r' | sed -n 's/^[[:space:]]*DLL Name: //p')
             done
             [ "$changed" -eq 0 ] && break
           done
           # Launch using only the packaged runtime, not the original MSYS2 PATH.
-          (cd dist; PATH="/c/Windows/System32:/c/Windows" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./PokewalkerX.exe --smoke-test)
+          (cd dist; ls -l; PATH="/c/Windows/System32:/c/Windows" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy /usr/bin/timeout 45s ./PokewalkerX.exe --smoke-test)
       - uses: actions/upload-artifact@v4
         with:
           name: PokewalkerX-Windows-x64

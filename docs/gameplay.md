@@ -19,3 +19,30 @@ The goal is a faithful standalone recreation of the walker component first, not 
 6. **Complete autonomous walker game**: original menu flow, status, history, collection, visual timing, sound hooks, native step providers. Keep genuine hardware integration independent of deterministic tests.
 
 Maintain a distinction between behaviors confirmed from primary/reverse-engineering sources and provisional assumptions. Do not represent demo counters or placeholders as finished original gameplay.
+
+## Verified behavior notes (December 2026)
+
+These are behavioral findings for an independent implementation, not source code to copy. Cross-checked the Nintendo booklet (printed pp. 32, 35–38) with the reconstructed firmware at [revision 6dc7bc0](https://github.com/lumirth/pw/tree/6dc7bc09950078fa3fe0dffa4dae34e9549a99da).
+
+| Area | Reference behavior | Implementation status |
+| --- | --- | --- |
+| Home display | 96×64 logical screen. Large creature 64×48 at x=32, y=0; actual route art is 32×24 at x=0, y=24. Small strolling sprite has horizontal motion, alternating facing where allowed. | Initial large sprite and route composition works with placeholder art; tighten route view to actual 32×24 and add small sprite movement later. |
+| Main menu | Six pictograms in order: radar, dowsing, connect, trainer, inventory, settings. Moving beyond either end returns to home. The lower display shows spending cost/current watts. | Prototype menu is intentionally provisional. |
+| Pedometer | A watt is earned every 20 credited steps. The original daily, hourly, lifetime and watt counters cap at 99,999; 9,999; 9,999,999; and 9,999 respectively. | Initial arithmetic verified; original cap model and session lifecycle next. |
+| Calendar | Daily rollover retains a rolling seven-day step history and restarts today's count; watt remainder and balance are independent of rollover. The original configured rollover hour establishes the activity day. | Pending injectable day/hour source and history. |
+| Sleep | Screen blanks while step accounting continues. Wake uses a held button; platform-specific input/display power policy should not interrupt the core session. | Pending. |
+| Dowsing | Six positions; one fixed hidden location per play, two attempts. First failed position is disabled; hint is near if the locations are directly adjacent, otherwise far (not circular). Each eligible item gets a fresh chance draw in the ordered route list; last item is fallback. At most 3 items, offer replacement on fourth. | Next minigame milestone. |
+| Radar | One roll shared across three selected route encounter thresholds, taking first eligible success and falling back to group C. Groups A/B/C require 3–4/2–3/1–2 correct grass positions respectively. Four positions, response time gets shorter after succeeding; first-round mistaken choice can be retried, later error or timeout ends search. | Pending. |
+| Battle | Four health units each, attack/evade/catch, response weights depend on previous outcome. Catch needs three successful checks; per-check rates for remaining opponent HP 1–4 are 97%, 79%, 66%, 56%. Defeat prevents capture. Carry three caught creatures; offer replacement on fourth. | Pending. |
+
+Sources for specific details:
+- [Home renderer and movement](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_home.c)
+- [Menu entries and charging](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_pictogram_menu.c)
+- [Original caps and configuration](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/include/save.h), [day/hour rollover](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_rtc.c)
+- [Dowsing state machine and hint](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_dowsing.c)
+- [Radar chance gates and timing](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_pokeradar.c)
+- [Battle probability tables](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_battle.c)
+
+**Source discrepancy:** the English HeartGold manual and matching firmware both label Radar as 10 W and Dowsing as 3 W. Some secondary guide pages claim the inverse. Verify directly on physical hardware if possible; record the discrepancy rather than silently adopting secondary guide numbers.
+
+Route data belongs to a content layer: represent species, items, threshold, chance, favorable types and course unlock requirement in data; use an independently tested random provider and avoid embedding HGSS save-format assumptions in gameplay. A route's initial six candidate species and the three received walk-session encounter entries are distinct concepts; investigate the host game selection logic before implementing route selection. The eventual transfer adapter can supply route data. Do not misrepresent placeholder route content or RNG sequence as exact until verified.
