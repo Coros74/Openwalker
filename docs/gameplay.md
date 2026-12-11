@@ -58,7 +58,7 @@ Trainer Card uses Left/Right to view today and up to seven preceding days; left 
 - Sources: [Dowsing behavior and random selection](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_dowsing.c), [overflow picker](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_carry_overflow.c), [quarter-second LCD refresh](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_rtc.c), [course #0 item table research](https://bulbapedia.bulbagarden.net/wiki/User:Nescientist/Pok%C3%A9walker_research), [HGSS item identifier definitions](https://github.com/pret/pokeheartgold/blob/master/include/constants/items.h).
 - Regression tests cover fee/insufficient balance, RNG consumption, chance gates and strictly exclusive thresholds, cursor wrap, hidden-target retention, near/far, reveal time, second miss, item cap, cancellation/replacement, actual menu and rendering. SDL startup smoke executes a full search through the queued button interface and stores the result.
 
-The original manual labels the mini-games as Radar 10 W and Dowsing 3 W; this matches the reconstructed firmware. Original sprite assets, exact sound cues, special event gifts, connection, and real save I/O remain intentionally outside this milestone.
+The original manual labels the mini-games as Radar 10 W and Dowsing 3 W; this matches the reconstructed firmware. Original sprite assets, exact sound cues, special event gifts, physical link transport, and real save I/O remain intentionally outside this milestone.
 
 ## Poké Radar and battle implementation
 
@@ -84,7 +84,7 @@ For development, the desktop CLI lists all 27 courses and accepts `--course ID -
 
 The portable core exports and restores a settled `WalkerCheckpoint`: all walk counters and caps, local-time high-water marks and seven-day history, partial watt progress, RNG state, active-walking flag, three item IDs and three captured session-entry indices. Restoration validates values and collection contiguity before replacing anything. It deliberately starts at Home. A paid mini-game interrupted by closing the application is abandoned; only acknowledged rewards persist, and there is no duplicate fee or reward on reopen.
 
-The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v5 is 816 bytes, reads earlier 184-byte v4 and 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
+The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v6 is 20,480 bytes, reads earlier 816-byte v5, 184-byte v4 and 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
 
 The native 3DS frontend initializes libctru's PTMU service, checks the result of `PTMU_GetTotalStepCount` about once per second, and feeds a portable `StepCounter`. The first read only establishes a baseline, later reads credit the increasing delta, and a decreased device counter rebases without awarding prior steps. Failed reads do not alter the baseline. Steps and baseline are committed together, including periodic checkpoints, minigame input/reward and clean exit. A restored baseline also credits walking during the application's absence. A new 3DS profile starts at zero instead of the illustrative desktop 367 steps.
 
@@ -220,3 +220,47 @@ no firmware structures are serialized directly and no original art is bundled.
   starts an empty diary and zero elapsed hours when no historical
   records existed. Session membership/companion metadata is validated
   transactionally when reopening.
+
+
+## Trainer-to-trainer peer encounters
+
+Nintendo's [original operations manual](https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/Pokewalker_Tri)
+describes gifts from connecting two Pokéwalkers and a once-per-day limit
+for any given peer. The matching original firmware reconstruction
+([pinned revision](https://github.com/lumirth/pw/tree/6dc7bc09950078fa3fe0dffa4dae34e9549a99da),
+`pw_friend.c`, `pw_pack.c`, `ir.c`, and `records.h`) documents the
+gift formula, ten-slot gift inventory and recent trainer history.
+
+- Each walker supplies its own day/hour steps, active companion, trainer
+  identity and optional small art/team record. After successful exchange it
+  uses its **own route's ordered items** to award a gift, rather than
+  removing an item from the other player. Neither RNG nor payment is used.
+- Gift score is capped at 20,000: both daily totals plus ten times both
+  hourly totals (preserving the original unsigned 16-bit hourly product
+  wrap). Thresholds 20,000 / 10,000 / 5,000 / 2,500 select descending
+  pairs in the ordered ten-item table. Higher daily total selects the even
+  index; lower or equal selects the odd index. Custom routes shorter than
+  ten entries clamp the index to their last item; longer tables use the
+  first ten entries. The five tiers display one to five notes.
+- Friend items occupy ten independent slots. A full bag awards
+  `clamp(score / 200, 1, 99)` watts (subject to the ordinary watt cap),
+  with no item diary event. Every successful encounter remembers the
+  peer's trainer metadata and optional opaque team in the last ten records.
+  Item diary actions 1–10 retain a peer snapshot even if the roster rotates.
+- Daily deduplication keeps up to 128 distinct peer IDs independently of the
+  last ten records, rejecting new encounters when that daily set is full.
+  This deliberate bound preserves the documented once-per-day rule even
+  after the original ten-history-entry eviction point. Forward activity-day
+  rollover clears the daily set, not gifts/history; backwards clock
+  correction does not create a new day.
+- The five automatic presentation stages use two-frame supplied or
+  placeholder artwork. Friend items have their own inventory page.
+  Actual native display/audio timing and hardware remain unverified.
+- Profile v6 (20,480 bytes) extends the v5 fields with peer identity, gift
+  slots, daily deduplication, recent trainer/team records and diary
+  snapshots. All v1–v5 exact-length CRC-checked records migrate:
+  older profiles have no invented peer identity or history.
+  In-flight exchange offers are not persisted, only settled outcomes.
+- [Peer exchange contract](peer-exchange.md) describes the transport-neutral
+  adapter boundary. Physical networking and importing Trainer House
+  records into real game saves are not implemented.

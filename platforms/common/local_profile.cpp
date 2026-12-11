@@ -11,6 +11,10 @@
 namespace pwx::platform {
 namespace {
 constexpr std::size_t kCrcOffset=kProfileBytes-4;
+constexpr std::size_t kPeerMetadataBytes=16+22+22+80+2+1+1+1+4+4;
+constexpr std::size_t kV6UsedBytes=800+16+2*kFriendSlots+1+16*kDailyPeers+
+    kRecentPeers*(kPeerMetadataBytes+80+2+kTeamBytes)+kDiarySlots*kPeerMetadataBytes;
+static_assert(kV6UsedBytes<=kCrcOffset,"peer profile fields must fit before CRC");
 struct Writer {
     ProfileBytes data{};
     std::size_t i=0;
@@ -41,10 +45,31 @@ std::uint32_t crc(const ProfileBytes& data,std::size_t offset=kCrcOffset) noexce
     }
     return ~v;
 }
+template<std::size_t N> void writeLabel(Writer& w,const PeerLabel<N>& label) noexcept {
+    for(unsigned char c:label.bytes) w.put(c,1);
+}
+template<std::size_t N> void readLabel(Reader& r,PeerLabel<N>& label) noexcept {
+    for(auto& c:label.bytes) c=static_cast<char>(r.get(1));
+}
+void writeId(Writer& w,const PeerId& id) noexcept {for(auto b:id)w.put(b,1);}
+void readId(Reader& r,PeerId& id) noexcept {for(auto& b:id)b=static_cast<std::uint8_t>(r.get(1));}
+void writePeer(Writer& w,const PeerTrainer& t) noexcept {
+    writeId(w,t.id);writeLabel(w,t.trainer);writeLabel(w,t.nickname);writeLabel(w,t.speciesNamespace);
+    w.put(t.species,2);w.put(t.form,1);w.put(t.gender,1);
+    w.put((t.shiny?1:0)|(t.fixedFacing?2:0),1);w.put(t.daySteps);w.put(t.hourSteps);
+}
+bool readPeer(Reader& r,PeerTrainer& t) noexcept {
+    readId(r,t.id);readLabel(r,t.trainer);readLabel(r,t.nickname);readLabel(r,t.speciesNamespace);
+    t.species=r.get(2);t.form=r.get(1);t.gender=r.get(1);
+    const auto flags=r.get(1);if(flags>3)return false;
+    t.shiny=(flags&1)!=0;t.fixedFacing=(flags&2)!=0;
+    t.daySteps=r.get();t.hourSteps=r.get();return true;
+}
 bool valid(const LocalProfile& p) noexcept {
     // Only old prototype profiles use the HGSS demo route number/RTC seed.
     if(!p.sessionFingerprint && (p.courseId>=27 || p.seed>=86400)) return false;
     if(!validWalkState(p.walker.walk) || !p.walker.settings.valid() || !p.walker.companion.valid(p.walker.walkingPokemon) ||
+       !p.walker.peer.valid() || (p.walker.peer.metCount && !p.walker.walk.lastActivityDay) ||
        !p.walker.diary.valid(p.walker.walk.limits) || (p.walker.stepCapRewardUnlocked && p.walker.walk.totalSteps<kLifetimeStepCap)) return false;
     bool gap=false;
     for(auto id:p.walker.items) { if(!id) gap=true; else if(gap) return false; }
@@ -60,7 +85,7 @@ bool valid(const LocalProfile& p) noexcept {
 ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     Writer w;
     w.put(0x31585750u); // PWX1 little endian
-    w.put(5,2); w.put(p.generation,8); w.put(p.courseId,1);
+    w.put(6,2); w.put(p.generation,8); w.put(p.courseId,1);
     w.put(p.seed); w.put(p.type1,1); w.put(p.type2,1);
     w.put(p.systemSteps.has_value(),1); w.put(p.systemSteps.value_or(0));
     w.put(p.walker.rng); w.put(p.walker.walkingPokemon,1);
@@ -97,18 +122,30 @@ ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
         w.put(e.hourSteps); w.put(e.daySteps); w.put(e.species,2); w.put(e.item,2);
         w.put(e.form,1); w.put(e.gender,1); w.put(e.friendship,1); w.put(e.encounter,1);
     }
+    // v6 extends v5 at its first unused byte. Each peer label and
+    // opaque team is bounded, encoded explicitly, never a raw struct dump.
+    const auto& peer=p.walker.peer;
+    writeId(w,peer.identity);
+    for(auto id:peer.gifts) w.put(id,2);
+    w.put(peer.metCount,1);
+    for(const auto& id:peer.met) writeId(w,id);
+    for(const auto& record:peer.history) {
+        writePeer(w,record.trainer);writeLabel(w,record.team.format);
+        w.put(record.team.size,2);for(auto b:record.team.bytes) w.put(b,1);
+    }
+    for(const auto& entry:p.walker.diary.entries) writePeer(w,entry.peer);
     w.i=kCrcOffset; w.put(crc(w.data));
     return w.data;
 }
 std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t length) noexcept {
-    if(length!=kProfileBytes && length!=kV4ProfileBytes && length!=kLegacyProfileBytes) return std::nullopt;
+    if(length!=kProfileBytes && length!=kV5ProfileBytes && length!=kV4ProfileBytes && length!=kLegacyProfileBytes) return std::nullopt;
     const auto offset=length-4;
     Reader check{bytes,offset};
     if(check.get()!=crc(bytes,offset)) return std::nullopt;
     Reader r{bytes};
     if(r.get()!=0x31585750u) return std::nullopt;
     const auto version=r.get(2);
-    if(version<1 || version>5 || (version==5 && length!=kProfileBytes) ||
+    if(version<1 || version>6 || (version==6 && length!=kProfileBytes) || (version==5 && length!=kV5ProfileBytes) ||
         (version==4 && length!=kV4ProfileBytes) || (version<4 && length!=kLegacyProfileBytes)) return std::nullopt;
     LocalProfile p;
     p.generation=r.get(8); p.courseId=static_cast<std::uint8_t>(r.get(1)); p.seed=static_cast<std::uint32_t>(r.get());
@@ -168,6 +205,19 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t 
         // Prior versions did not record diary or elapsed-hours data. Do not
         // invent a walk-start marker or historical hours during migration.
         p.walker.diary.initialized=true;
+    }
+    if(version>=6) {
+        auto& peer=p.walker.peer;
+        readId(r,peer.identity);
+        for(auto& id:peer.gifts) id=r.get(2);
+        peer.metCount=r.get(1);
+        for(auto& id:peer.met) readId(r,id);
+        for(auto& record:peer.history) {
+            if(!readPeer(r,record.trainer)) return std::nullopt;
+            readLabel(r,record.team.format);record.team.size=r.get(2);
+            for(auto& b:record.team.bytes) b=static_cast<std::uint8_t>(r.get(1));
+        }
+        for(auto& entry:p.walker.diary.entries) if(!readPeer(r,entry.peer)) return std::nullopt;
     }
     if(!valid(p)) return std::nullopt;
     return p;

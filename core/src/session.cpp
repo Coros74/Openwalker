@@ -238,7 +238,7 @@ SessionView WalkSession::view() const noexcept {
             sprites.wildSmall[i][f]=sprite(encounterArt_[i].small[f],kSmallWidth,kSmallHeight);
         if(encounterArt_[2].hasLarge) sprites.joiningLarge[f]=sprite(encounterArt_[2].large[f],kPokemonWidth,kPokemonHeight);
     }
-    return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_};
+    return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_,speciesNamespace_};
 }
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,RouteData route,const SessionEncounters& encounters) {
     std::string s="{\"schema\":1,";

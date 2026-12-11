@@ -32,6 +32,7 @@ struct WalkerCheckpoint {
     CompanionState companion;
     WalkDiary diary;
     bool stepCapRewardUnlocked=false;
+    PeerState peer;
 };
 bool validWalkState(const WalkState& walk) noexcept;
 

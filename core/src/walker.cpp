@@ -81,7 +81,7 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     WalkerCheckpoint out;
     out.walk=walk_; out.rng=ownedRandom_.state(); out.items=inventory_.slots();
     out.walkingPokemon=walkingPokemon_; out.settings=settings_; out.companion=companionState_;
-    out.diary=diary_; out.stepCapRewardUnlocked=stepCapRewardUnlocked_;
+    out.diary=diary_; out.peer=peers_; out.stepCapRewardUnlocked=stepCapRewardUnlocked_;
     for(std::size_t i=0;i<captures_.slots().size();++i) {
         const auto& captured=captures_.slots()[i];
         if(!captured.species) continue;
@@ -97,10 +97,12 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
 }
 bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     if(injectedRandom_ || !validWalkState(saved.walk) || !saved.settings.valid() ||
+        !saved.peer.valid() || (saved.peer.metCount && !saved.walk.lastActivityDay) ||
         !saved.companion.valid(saved.walkingPokemon) || !saved.diary.valid(saved.walk.limits) ||
         (saved.stepCapRewardUnlocked && saved.walk.totalSteps<kLifetimeStepCap) ||
         (saved.companion.generated && !validEncounters(encounters_)) ||
         (saved.walkingPokemon && !initialWalking_ && !saved.companion.generated)) return false;
+    for(auto item:saved.peer.gifts) if(item && !route_.containsItem(item)) return false;
     ItemInventory items;
     CaptureInventory captures;
     bool gap=false;
@@ -123,7 +125,7 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     }
     walk_=saved.walk; ownedRandom_.seed(saved.rng); inventory_=items; captures_=captures;
     walkingPokemon_=saved.walkingPokemon; settings_=saved.settings; companionState_=saved.companion;
-    diary_=saved.diary; stepCapRewardUnlocked_=saved.stepCapRewardUnlocked; trainerPage_=TrainerPage::Card;
+    diary_=saved.diary; peers_=saved.peer; activePeer_={}; peerOffer_.reset(); peerGift_={}; peerMs_=0; friendPage_=0; stepCapRewardUnlocked_=saved.stepCapRewardUnlocked; trainerPage_=TrainerPage::Card;
     socialPending_=false; offer_=socialEvent_=SocialEvent::None; offerMs_=0; socialPage_=socialVariant_=0; socialItem_=0;
     motionMs_=0; resetHomeMotion(); wasHome_=true;
     dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
@@ -184,7 +186,13 @@ void WalkerGame::observeTime(ActivityTime time) noexcept {
     const auto seconds=static_cast<std::int64_t>(time.day)*86400+time.hour*3600+time.minute*60+time.second;
     initializeDiary(seconds);
     recordHourBoundaries(static_cast<std::int64_t>(time.day)*24+time.hour);
+    const auto oldDay=walk_.lastActivityDay;
     walk_.observeTime(time);
+    if(oldDay && walk_.lastActivityDay && *walk_.lastActivityDay>*oldDay) {
+        peers_.nextDay();
+        // The adapter must start a new exchange after a day boundary.
+        if(screen_==Screen::Pending) {peerOffer_.reset();screen_=Screen::Menu;}
+    }
     auto& state=companionState_;
     if(state.lastSecond && seconds>*state.lastSecond) {
         const auto gap=static_cast<std::uint64_t>(seconds-*state.lastSecond);
@@ -192,6 +200,70 @@ void WalkerGame::observeTime(ActivityTime time) noexcept {
         if(walkingPokemon_) state.companionSeconds=static_cast<std::uint32_t>(std::min<std::uint64_t>(kMaxCompanionSeconds,state.companionSeconds+gap));
     }
     if(!state.lastSecond || seconds>*state.lastSecond) state.lastSecond=seconds;
+}
+bool WalkerGame::setPeerIdentity(const PeerId& id) noexcept {
+    if(!validPeerId(id) || (validPeerId(peers_.identity) && peers_.identity!=id)) return false;
+    peers_.identity=id; return true;
+}
+std::optional<PeerPacket> WalkerGame::outgoingPeer(const PeerTeam& team) noexcept {
+    if(!walkingPokemon_ || !walk_.latestTime || !walk_.lastActivityDay || !validPeerId(peers_.identity) ||
+       screen_!=Screen::Pending || !awake_) return std::nullopt;
+    PeerPacket packet;
+    auto& t=packet.record.trainer;
+    const auto& own=companion();
+    t.id=peers_.identity; t.species=own.species; t.form=own.form; t.gender=own.gender;
+    t.shiny=own.shiny; t.fixedFacing=own.fixedFacing;
+    t.daySteps=walk_.steps; t.hourSteps=walk_.hourlySteps;
+    if(!t.trainer.assign(trainerName_) || !t.nickname.assign(own.name) ||
+       !t.speciesNamespace.assign(speciesNamespace_)) return std::nullopt;
+    if(peerOffer_) t=*peerOffer_;
+    packet.record.team=team;
+    packet.hasArt=true;
+    for(int f=0;f<2;++f) {
+        const auto small=smallArt(f), large=largeArt(f);
+        for(int y=0;y<24;++y) for(int x=0;x<32;++x)
+            packet.small[f][y*32+x]=small.valid()?small.pixels[y*32+x]:large.pixels[y*2*64+x*2];
+    }
+    if(!packet.valid()) return std::nullopt;
+    // Freeze the metadata actually sent. Steps earned while the device
+    // adapter exchanges messages still count toward the walk, but both
+    // participants resolve the gift from the two exchanged snapshots.
+    peerOffer_=t;
+    return packet;
+}
+PeerStatus WalkerGame::canAcceptPeer(const PeerPacket& packet) const noexcept {
+    if(!packet.valid()) return PeerStatus::Invalid;
+    if(screen_!=Screen::Pending || !awake_) return PeerStatus::NotConnecting;
+    if(!validPeerId(peers_.identity)) return PeerStatus::NoIdentity;
+    if(!walkingPokemon_ || !companion().species) return PeerStatus::NoCompanion;
+    if(!walk_.latestTime || !walk_.lastActivityDay) return PeerStatus::NoClock;
+    if(!route_.validItems()) return PeerStatus::NoRoute;
+    const auto& id=packet.record.trainer.id;
+    if(id==peers_.identity) return PeerStatus::Self;
+    if(std::find(peers_.met.begin(),peers_.met.begin()+peers_.metCount,id)!=peers_.met.begin()+peers_.metCount)
+        return PeerStatus::AlreadyMet;
+    if(peers_.metCount>=peers_.met.size()) return PeerStatus::DailyFull;
+    if(!peerOffer_) return PeerStatus::NoOffer;
+    return PeerStatus::Ready;
+}
+PeerStatus WalkerGame::completePeer(const PeerPacket& packet) noexcept {
+    const auto status=canAcceptPeer(packet);
+    if(status!=PeerStatus::Ready) return status;
+    const auto& t=packet.record.trainer;
+    const auto count=peers_.giftCount();
+    peerGift_=choosePeerGift(route_,peerOffer_->daySteps,peerOffer_->hourSteps,t.daySteps,t.hourSteps,count==kFriendSlots);
+    peers_.met[peers_.metCount++]=t.id;
+    std::move_backward(peers_.history.begin(),peers_.history.end()-1,peers_.history.end());
+    peers_.history.front()=packet.record;
+    if(peerGift_.item) {
+        peers_.gifts[count]=peerGift_.item;
+        const auto time=*walk_.latestTime;
+        auto entry=diaryEntry(static_cast<DiaryAction>(peerGift_.tier+1),
+            static_cast<std::int64_t>(time.day)*86400+time.hour*3600+time.minute*60+time.second,peerGift_.item);
+        entry.peer=t; diary_.append(entry);
+    } else walk_.awardWatts(peerGift_.watts);
+    activePeer_=packet; peerOffer_.reset(); peerMs_=0; screen_=Screen::PeerEncounter; displayMs_=kInputDisplayMs;
+    return PeerStatus::Ready;
 }
 void WalkerGame::addSteps(std::uint32_t count) noexcept {
     walk_.addSteps(count);
@@ -311,6 +383,10 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
     } else motionMs_-=std::min(motionMs_,elapsedMs);
     motionMs_-=std::min(motionMs_,asleepMs);
     wasHome_=screen_==Screen::Home;
+    if(screen_==Screen::PeerEncounter) {
+        peerMs_+=std::min(elapsedMs,10000u-peerMs_);
+        if(peerMs_>=10000) {screen_=Screen::Home;activePeer_={};}
+    }
     if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());
     if (screen_ == Screen::Radar) {
         radar_.tick(elapsedMs,random());
@@ -350,7 +426,19 @@ void WalkerGame::press(Button button) noexcept {
         sound(button); // preview using the newly chosen volume
         return;
     }
+    if(screen_==Screen::PeerEncounter) return;
     sound(button);
+    if(screen_==Screen::FriendInventory) {
+        if(button==Button::Confirm) screen_=Screen::Home;
+        else if(button==Button::Left) {
+            if(friendPage_>0) --friendPage_;
+            else if(walkingPokemon_ || inventory_.count() || captures_.count()) {
+                inventoryPage_=static_cast<int>(inventory_.count()+captures_.count());
+                screen_=Screen::Inventory;
+            }
+        } else if(friendPage_+1<static_cast<int>(peers_.giftCount())) ++friendPage_;
+        return;
+    }
     if(screen_==Screen::Social) {
         if(button==Button::Confirm) {
             const int last=socialEvent_==SocialEvent::Bored?0:socialEvent_==SocialEvent::Join?1:2;
@@ -396,9 +484,16 @@ void WalkerGame::press(Button button) noexcept {
                 break;
             }
             case kTrainer: historyPage_ = 0; trainerPage_=TrainerPage::Card; screen_ = Screen::TrainerCard; break;
-            case kInventory: inventoryPage_ = 0; screen_ = Screen::Inventory; break;
+            case kInventory:
+                inventoryPage_=0; friendPage_=0;
+                screen_=!walkingPokemon_ && !inventory_.count() && !captures_.count() && peers_.giftCount()
+                    ?Screen::FriendInventory:Screen::Inventory; break;
             case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
-            default: screen_ = Screen::Pending; break; // No fake charge or result until the game exists.
+            case kConnect:
+                if(!walkingPokemon_) menuMessage_=MenuMessage::NoPokemon;
+                else {peerOffer_.reset();screen_=Screen::Pending;}
+                break;
+            default: break;
             }
         }
         return;
@@ -431,9 +526,11 @@ void WalkerGame::press(Button button) noexcept {
         if (button == Button::Left) {
             if (inventoryPage_ == 0) screen_ = Screen::Menu;
             else --inventoryPage_;
-        } else if (button == Button::Right && inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) {
+        } else if (button==Button::Right && inventoryPage_<static_cast<int>(inventory_.count()+captures_.count())) {
             ++inventoryPage_;
-        } else if (button == Button::Confirm) screen_ = Screen::Home;
+        } else if ((button==Button::Right || button==Button::Confirm) && peers_.giftCount()) {
+            friendPage_=0;screen_=Screen::FriendInventory;
+        } else if (button==Button::Confirm) screen_=Screen::Home;
         return;
     }
     if (screen_ == Screen::TrainerCard) {
@@ -455,7 +552,7 @@ void WalkerGame::press(Button button) noexcept {
         }
         return;
     }
-    if (button == Button::Confirm || button == Button::Left) screen_ = Screen::Menu;
+    if (button == Button::Confirm || button == Button::Left) {peerOffer_.reset();screen_ = Screen::Menu;}
 }
 
 void WalkerGame::draw(Framebuffer& out) const noexcept {
@@ -557,7 +654,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     case Screen::Inventory:
         centered(out, 1, "POKEMON ITEMS");
         out.text(1,1,"<");
-        if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) out.text(92,1,">");
+        if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count()) || peers_.giftCount()) out.text(92,1,">");
         if (inventoryPage_ == 0) {
             if(walkingPokemon_) out.blit(largeArt(pokemonFrame()), 16, 7);
             centered(out,58,walkingPokemon_?(companion().name.empty()?"WALKING POKEMON":companion().name):"NO POKEMON");
@@ -647,9 +744,49 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         if(frame==0) out.text(91,57,">");
         break;
     }
+    case Screen::FriendInventory:
+        centered(out,1,"FRIEND ITEMS");
+        out.text(1,1,"<");
+        if(friendPage_+1<static_cast<int>(peers_.giftCount())) out.text(92,1,">");
+        for(int i=0;i<static_cast<int>(kFriendSlots);++i) {
+            const int x=5+(i%5)*18,y=15+(i/5)*17;
+            if(peers_.gifts[i]) drawItemIcon(out,x,y,peers_.gifts[i]);
+            if(i==friendPage_) outline(out,x-1,y-1,15,15);
+        }
+        centered(out,53,route_.itemName(peers_.gifts[friendPage_]));
+        break;
+    case Screen::PeerEncounter: {
+        const int phase=static_cast<int>(peerMs_/2000), frame=pokemonFrame();
+        const auto own=smallArt(frame), large=largeArt(frame);
+        const auto& remote=activePeer_.record.trainer;
+        centered(out,1,remote.trainer.view());
+        const int ownX=phase==0?static_cast<int>(peerMs_/125):16;
+        const int otherX=phase==0?64-static_cast<int>(peerMs_/125):48;
+        if(own.valid()) out.blit(own,ownX,16);
+        else for(int y=0;y<24;++y) for(int x=0;x<32;++x) {
+            auto pixel=large.pixels[y*2*64+x*2];
+            if(pixel!=Shade::Transparent) out.put(ownX+x,16+y,pixel);
+        }
+        if(activePeer_.hasArt) {
+            for(int y=0;y<24;++y) for(int x=0;x<32;++x) {
+                auto pixel=activePeer_.small[frame][y*32+(remote.fixedFacing?x:31-x)];
+                if(pixel!=Shade::Transparent) out.put(otherX+x,16+y,pixel);
+            }
+        } else { Encounter placeholder; placeholder.species=remote.species; drawEncounterIcon(out,otherX,16,placeholder); }
+        if(phase==4) {
+            centered(out,44,"GIFT RECEIVED!");
+            if(peerGift_.item) centered(out,54,route_.itemName(peerGift_.item));
+            else {out.text(25,54,"WATTS");number(out,72,53,peerGift_.watts,1);}
+        } else {
+            constexpr std::array<std::string_view,4> text{"ARRIVING","HELLO!","PLAYING","A PRESENT!"};
+            centered(out,47,text[phase]);
+            if(phase==2) for(int i=0;i<peerGift_.notes;++i) out.text(28+i*8,9,"*");
+        }
+        break;
+    }
     case Screen::Pending:
         centered(out,5,kMenu[static_cast<std::size_t>(selected_)]);
-        centered(out,29,selected_==kConnect?"OUT OF SCOPE":"NOT READY");
+        centered(out,29,validPeerId(peers_.identity)?"WAITING FOR PEER":"NO LINK ADAPTER");
         centered(out,58,"BACK");
         break;
     }

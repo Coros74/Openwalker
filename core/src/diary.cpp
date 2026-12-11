@@ -2,6 +2,7 @@
 namespace pwx {
 namespace {
 bool known(DiaryAction a) noexcept {
+    if(peerDiaryAction(a)) return true;
     switch(a) {
     case DiaryAction::DowsingItem: case DiaryAction::Captured:
     case DiaryAction::BattleFled: case DiaryAction::BattleDefeated:
@@ -30,7 +31,7 @@ bool WalkDiary::valid(const WalkLimits& limits) const noexcept {
     for(const auto& e:entries) {
         if(e.action==DiaryAction::Empty) {
             if(e.time || e.hourSteps || e.daySteps || e.species || e.item || e.form ||
-                e.gender || e.friendship || e.encounter!=kNoDiaryEncounter || e.shiny || e.generated) return false;
+                e.gender || e.friendship || e.encounter!=kNoDiaryEncounter || e.shiny || e.generated || !e.peer.empty()) return false;
             continue;
         }
         if(e.action==DiaryAction::WalkStarted && ++startMarkers>1) return false;
@@ -38,7 +39,8 @@ bool WalkDiary::valid(const WalkLimits& limits) const noexcept {
         if(!initialized || !known(e.action) || e.hourSteps>limits.hourlySteps || e.daySteps>limits.dailySteps) return false;
         if(e.time && (*e.time<static_cast<std::int64_t>(INT32_MIN)*86400 ||
             *e.time>static_cast<std::int64_t>(INT32_MAX)*86400+86399)) return false;
-        const bool item=e.action==DiaryAction::DowsingItem || e.action==DiaryAction::FollowerItem;
+        if(peerDiaryAction(e.action)?!e.peer.valid():!e.peer.empty()) return false;
+        const bool item=peerDiaryAction(e.action) || e.action==DiaryAction::DowsingItem || e.action==DiaryAction::FollowerItem;
         const bool encounter=e.action==DiaryAction::Captured || e.action==DiaryAction::BattleFled || e.action==DiaryAction::BattleDefeated;
         if(item!=(e.item!=0) || (encounter?e.encounter>=3:e.encounter!=kNoDiaryEncounter)) return false;
         if(e.action==DiaryAction::GeneratedCompanion && !e.generated) return false;

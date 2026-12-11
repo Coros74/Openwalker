@@ -34,9 +34,10 @@ struct SessionView {
     Encounter companion{};
     bool walkingPokemon=true;
     std::uint8_t friendship=70;
+    std::string_view speciesNamespace="demo";
 };
 
-enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending, PeerEncounter, FriendInventory };
 enum class TrainerPage { Card, StepCap, Reward };
 enum class SocialEvent { None, Item, Watts50, Watts20, Watts10, Bored, Join };
 constexpr std::uint32_t kSocialOfferMs=1500; // 48 nominal 32 Hz input updates
@@ -52,7 +53,7 @@ public:
 
     explicit WalkerGame(const SessionView& session, WalkState initial={},RandomSource* random=nullptr) noexcept
         : WalkerGame(session.sprites,initial,session.route,random,session.encounters,session.walkingPokemon) {
-        trainerName_=session.trainerName; companion_=session.companion; friendship_=session.friendship;
+        trainerName_=session.trainerName; companion_=session.companion; friendship_=session.friendship; speciesNamespace_=session.speciesNamespace;
     }
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs, bool confirmHeld=false) noexcept;
@@ -69,6 +70,15 @@ public:
     ItemId socialItem() const noexcept { return socialItem_; }
     int homePokemonX() const noexcept { return homeX_; }
     bool homePokemonSmall() const noexcept { return homeSmall_; }
+    // The adapter supplies its stable random local identity and optional
+    // host team payload. No networking, discovery or save parsing here.
+    bool setPeerIdentity(const PeerId& id) noexcept;
+    std::optional<PeerPacket> outgoingPeer(const PeerTeam& team={}) noexcept;
+    PeerStatus canAcceptPeer(const PeerPacket& packet) const noexcept;
+    // Call only after a successful bidirectional adapter exchange.
+    PeerStatus completePeer(const PeerPacket& packet) noexcept;
+    const PeerState& peers() const noexcept { return peers_; }
+    const PeerGift& lastPeerGift() const noexcept { return peerGift_; }
     void draw(Framebuffer& out) const noexcept;
 
     Screen screen() const noexcept { return screen_; }
@@ -111,6 +121,13 @@ private:
     const bool initialWalking_;
     CompanionState companionState_;
     WalkDiary diary_;
+    PeerState peers_;
+    PeerPacket activePeer_;
+    std::optional<PeerTrainer> peerOffer_;
+    PeerGift peerGift_;
+    std::uint32_t peerMs_=0;
+    int friendPage_=0;
+    std::string_view speciesNamespace_="demo";
     TrainerPage trainerPage_=TrainerPage::Card;
     bool stepCapRewardUnlocked_=false;
     DiaryEntry diaryEntry(DiaryAction action,std::optional<std::int64_t> at,ItemId item=0,int encounter=-1) const noexcept;
