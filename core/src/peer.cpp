@@ -32,7 +32,7 @@ PeerGift choosePeerGift(RouteData route,std::uint32_t ownDay,std::uint32_t ownHo
         static_cast<std::uint64_t>(ownDay)+peerDay+static_cast<std::uint16_t>((ownHour+peerHour)*10u)));
     gift.notes=gift.score>=20000?5:gift.score>=10000?4:gift.score>=5000?3:gift.score>=2500?2:1;
     gift.tier=static_cast<std::uint8_t>((5-gift.notes)*2+(ownDay<=peerDay?1:0));
-    if(full) gift.watts=static_cast<std::uint8_t>(std::clamp(gift.score/200,1u,99u));
+    if(full) gift.watts=static_cast<std::uint8_t>(std::clamp<std::uint32_t>(gift.score/200,1u,99u));
     else gift.item=route.items[std::min<std::size_t>(gift.tier,route.itemCount-1)].id;
     return gift;
 }
