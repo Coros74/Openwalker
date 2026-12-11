@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "10",
+  "name": "VOLCANO PATH",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 10000,
+  "background_id": 5,
+  "favored_types": [
+    11,
+    1,
+    5
+  ],
+  "encounters": [
+    {"species": 218, "name": "SLUGMA", "level": 31, "held_item": 0, "form": 0, "gender": 1, "moves": [52, 105, 246, 133], "minimum_steps": 5000, "chance": 70},
+    {"species": 307, "name": "MEDITITE", "level": 32, "held_item": 0, "form": 0, "gender": 0, "moves": [364, 347, 395, 136], "minimum_steps": 5000, "chance": 60},
+    {"species": 228, "name": "HOUNDOUR", "level": 27, "held_item": 0, "form": 0, "gender": 0, "moves": [46, 44, 316, 251], "minimum_steps": 2000, "chance": 85},
+    {"species": 111, "name": "RHYHORN", "level": 25, "held_item": 0, "form": 0, "gender": 0, "moves": [23, 31, 184, 350], "minimum_steps": 2000, "chance": 85},
+    {"species": 77, "name": "PONYTA", "level": 19, "held_item": 0, "form": 0, "gender": 1, "moves": [39, 52, 172, 23], "minimum_steps": 0, "chance": 100},
+    {"species": 74, "name": "GEODUDE", "level": 29, "held_item": 0, "form": 0, "gender": 0, "moves": [120, 205, 350, 89], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 205, "name": "APICOT BERRY", "minimum_steps": 8000, "chance": 5},
+    {"id": 80, "name": "SUN STONE", "minimum_steps": 5500, "chance": 5},
+    {"id": 81, "name": "MOON STONE", "minimum_steps": 5000, "chance": 20},
+    {"id": 273, "name": "FLAME ORB", "minimum_steps": 4000, "chance": 5},
+    {"id": 42, "name": "LAVA COOKIE", "minimum_steps": 3000, "chance": 5},
+    {"id": 28, "name": "REVIVE", "minimum_steps": 2000, "chance": 30},
+    {"id": 168, "name": "PINAP BERRY", "minimum_steps": 1000, "chance": 20},
+    {"id": 72, "name": "RED SHARD", "minimum_steps": 500, "chance": 20},
+    {"id": 20, "name": "ICE HEAL", "minimum_steps": 100, "chance": 50},
+    {"id": 17, "name": "POTION", "minimum_steps": 0, "chance": 100}
+  ]
+}

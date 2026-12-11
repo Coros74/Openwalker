@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "14",
+  "name": "ICY MOUNTAIN RD.",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 30000,
+  "background_id": 5,
+  "favored_types": [
+    10,
+    15,
+    4
+  ],
+  "encounters": [
+    {"species": 459, "name": "SNOVER", "level": 31, "held_item": 0, "form": 0, "gender": 0, "moves": [452, 54, 420, 275], "minimum_steps": 10000, "chance": 50},
+    {"species": 361, "name": "SNORUNT", "level": 28, "held_item": 0, "form": 0, "gender": 1, "moves": [196, 29, 182, 423], "minimum_steps": 10000, "chance": 50},
+    {"species": 215, "name": "SNEASEL", "level": 28, "held_item": 0, "form": 0, "gender": 0, "moves": [185, 306, 97, 196], "minimum_steps": 3000, "chance": 55},
+    {"species": 436, "name": "BRONZOR", "level": 20, "held_item": 0, "form": 0, "gender": 2, "moves": [95, 286, 109, 326], "minimum_steps": 3000, "chance": 75},
+    {"species": 220, "name": "SWINUB", "level": 16, "held_item": 0, "form": 0, "gender": 1, "moves": [300, 181, 189, 203], "minimum_steps": 0, "chance": 100},
+    {"species": 179, "name": "MAREEP", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [33, 45, 84, 86], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 334, "name": "TM07", "minimum_steps": 6000, "chance": 20},
+    {"id": 188, "name": "YACHE BERRY", "minimum_steps": 5000, "chance": 10},
+    {"id": 187, "name": "RINDO BERRY", "minimum_steps": 4500, "chance": 10},
+    {"id": 282, "name": "ICY ROCK", "minimum_steps": 4000, "chance": 5},
+    {"id": 283, "name": "SMOOTH ROCK", "minimum_steps": 3500, "chance": 5},
+    {"id": 284, "name": "HEAT ROCK", "minimum_steps": 3000, "chance": 5},
+    {"id": 285, "name": "DAMP ROCK", "minimum_steps": 2500, "chance": 5},
+    {"id": 77, "name": "MAX REPEL", "minimum_steps": 1000, "chance": 30},
+    {"id": 27, "name": "FULL HEAL", "minimum_steps": 100, "chance": 40},
+    {"id": 58, "name": "X DEFENSE", "minimum_steps": 0, "chance": 100}
+  ]
+}

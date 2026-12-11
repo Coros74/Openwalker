@@ -24,6 +24,7 @@ struct RouteData {
     std::size_t itemCount = 0;
 
     bool validItems() const noexcept;
+    bool containsItem(ItemId id) const noexcept;
     std::string_view itemName(ItemId id) const noexcept;
 };
 

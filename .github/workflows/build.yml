@@ -13,6 +13,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Validate canonical course files and session importer
+        run: |
+          python3 tools/generate_demo_catalog.py --check
+          python3 -m unittest discover -s tests -p test_host_content.py
       - name: Install SDL2
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: Configure, build, test
@@ -20,6 +24,11 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
+      - name: Verify session-only desktop (no HGSS linkage)
+        run: |
+          cmake -S . -B build-session -DCMAKE_BUILD_TYPE=Release -DPWX_WITH_HGSS_DEMO=OFF -DPWX_BUILD_TESTS=OFF
+          cmake --build build-session --parallel
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-session/PokewalkerX --session examples/custom-session.json --snapshot build-session/custom.bmp
       - name: Save prototype
         uses: actions/upload-artifact@v4
         with:
@@ -98,5 +107,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: PokewalkerX-3DS
+          path: platforms/3ds/PokewalkerX.3dsx
+          if-no-files-found: error
+      - name: Verify native session-only 3DS (no HGSS linkage)
+        run: |
+          make -C platforms/3ds clean
+          make -C platforms/3ds DEMO=0 -j2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokewalkerX-3DS-session-only
           path: platforms/3ds/PokewalkerX.3dsx
           if-no-files-found: error

@@ -5,6 +5,7 @@
 namespace pwx {
 void drawRadar(Framebuffer& out, const RadarGame& game) noexcept;
 void drawBattle(Framebuffer& out, const BattleGame& game, SpriteView player,
-                const CaptureInventory& inventory) noexcept;
+                const CaptureInventory& inventory, SpriteView playerSmall={},
+                const std::array<SpriteView,3>& wild={},const SessionEncounters& entries={}) noexcept;
 void drawEncounterIcon(Framebuffer& out, int x, int y, const Encounter& e) noexcept;
 }

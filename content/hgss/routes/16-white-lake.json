@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "16",
+  "name": "WHITE LAKE",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 50000,
+  "background_id": 7,
+  "favored_types": [
+    12,
+    13,
+    16
+  ],
+  "encounters": [
+    {"species": 433, "name": "CHINGLING", "level": 22, "held_item": 0, "form": 0, "gender": 0, "moves": [310, 105, 253, 387], "minimum_steps": 5000, "chance": 50},
+    {"species": 200, "name": "MISDREAVUS", "level": 32, "held_item": 0, "form": 0, "gender": 1, "moves": [194, 60, 220, 371], "minimum_steps": 6000, "chance": 50},
+    {"species": 93, "name": "HAUNTER", "level": 25, "held_item": 0, "form": 0, "gender": 0, "moves": [101, 109, 389, 325], "minimum_steps": 500, "chance": 55},
+    {"species": 418, "name": "BUIZEL", "level": 28, "held_item": 0, "form": 0, "gender": 0, "moves": [228, 129, 453, 226], "minimum_steps": 1000, "chance": 65},
+    {"species": 223, "name": "REMORAID", "level": 19, "held_item": 0, "form": 0, "gender": 1, "moves": [199, 60, 62, 61], "minimum_steps": 0, "chance": 100},
+    {"species": 170, "name": "CHINCHOU", "level": 17, "held_item": 0, "form": 0, "gender": 1, "moves": [86, 175, 55, 109], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 395, "name": "TM68", "minimum_steps": 10000, "chance": 1},
+    {"id": 190, "name": "KEBIA BERRY", "minimum_steps": 5000, "chance": 10},
+    {"id": 189, "name": "CHOPLE BERRY", "minimum_steps": 4500, "chance": 10},
+    {"id": 181, "name": "WATMEL BERRY", "minimum_steps": 4000, "chance": 20},
+    {"id": 180, "name": "PAMTRE BERRY", "minimum_steps": 3500, "chance": 20},
+    {"id": 179, "name": "SPELON BERRY", "minimum_steps": 3000, "chance": 20},
+    {"id": 178, "name": "NOMEL BERRY", "minimum_steps": 2500, "chance": 20},
+    {"id": 177, "name": "RABUTA BERRY", "minimum_steps": 2000, "chance": 20},
+    {"id": 176, "name": "MAGOST BERRY", "minimum_steps": 1000, "chance": 20},
+    {"id": 175, "name": "CORNN BERRY", "minimum_steps": 0, "chance": 100}
+  ]
+}

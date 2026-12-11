@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "catalog": "example.custom",
+  "species_namespace": "example.creatures",
+  "id": "moonlit-meadow",
+  "name": "MOONLIT MEADOW",
+  "favored_types": [
+    42,
+    43,
+    44
+  ],
+  "unlock_kind": "External",
+  "encounters": [
+    {
+      "species": 50000,
+      "name": "MEADOW 1",
+      "level": 5,
+      "moves": [
+        60000,
+        0,
+        0,
+        0
+      ],
+      "minimum_steps": 3000,
+      "chance": 60
+    },
+    {
+      "species": 50001,
+      "name": "MEADOW 2",
+      "level": 6,
+      "moves": [
+        60001,
+        0,
+        0,
+        0
+      ],
+      "minimum_steps": 3000,
+      "chance": 60
+    },
+    {
+      "species": 50002,
+      "name": "MEADOW 3",
+      "level": 7,
+      "moves": [
+        60002,
+        0,
+        0,
+        0
+      ],
+      "minimum_steps": 500,
+      "chance": 60
+    },
+    {
+      "species": 50003,
+      "name": "MEADOW 4",
+      "level": 8,
+      "moves": [
+        60003,
+        0,
+        0,
+        0
+      ],
+      "minimum_steps": 500,
+      "chance": 60
+    },
+    {
+      "species": 50004,
+      "name": "MEADOW 5",
+      "level": 9,
+      "moves": [
+        60004,
+        0,
+        0,
+        0
+      ],
+      "minimum_steps": 0,
+      "chance": 100
+    },
+    {
+      "species": 50005,
+      "name": "MEADOW 6",
+      "level": 10,
+      "moves": [
+        60005,
+        0,
+        0,
+        0
+      ],
+      "minimum_steps": 0,
+      "chance": 100
+    }
+  ],
+  "items": [
+    {
+      "id": 60000,
+      "name": "MOONSTONE TOKEN",
+      "minimum_steps": 1000,
+      "chance": 35
+    },
+    {
+      "id": 60001,
+      "name": "MEADOW TOKEN",
+      "minimum_steps": 0,
+      "chance": 100
+    }
+  ]
+}

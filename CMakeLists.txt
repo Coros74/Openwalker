@@ -3,6 +3,7 @@ project(PokewalkerX VERSION 0.1.0 LANGUAGES CXX)
 
 option(PWX_BUILD_DESKTOP "Build the SDL2 desktop prototype" ON)
 option(PWX_BUILD_TESTS "Build the portable core tests" ON)
+option(PWX_WITH_HGSS_DEMO "Include the optional built-in HGSS demo catalog" ON)
 
 add_library(pwx_core
     core/src/framebuffer.cpp
@@ -14,6 +15,7 @@ add_library(pwx_core
     core/src/route.cpp
     core/src/inventory.cpp
     core/src/checkpoint.cpp
+    core/src/session.cpp
     core/src/encounter.cpp
     core/src/radar.cpp
     core/src/battle.cpp
@@ -28,18 +30,26 @@ else()
     target_compile_options(pwx_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-add_library(pwx_hgss_content content/hgss/src/refreshing_field.cpp content/hgss/src/courses.cpp)
-target_include_directories(pwx_hgss_content PUBLIC content/hgss/include)
-target_link_libraries(pwx_hgss_content PUBLIC pwx_core)
+if(PWX_WITH_HGSS_DEMO OR PWX_BUILD_TESTS)
+    add_library(pwx_hgss_content content/hgss/src/refreshing_field.cpp content/hgss/src/courses.cpp)
+    target_include_directories(pwx_hgss_content PUBLIC content/hgss/include)
+    target_link_libraries(pwx_hgss_content PUBLIC pwx_core)
+endif()
 
 add_library(pwx_local_profile platforms/common/local_profile.cpp)
 target_include_directories(pwx_local_profile PUBLIC platforms/common)
-target_link_libraries(pwx_local_profile PUBLIC pwx_core pwx_hgss_content)
+target_link_libraries(pwx_local_profile PUBLIC pwx_core)
 
 if(PWX_BUILD_DESKTOP)
     find_package(SDL2 2.0.18 REQUIRED)
     add_executable(PokewalkerX platforms/desktop/main.cpp)
-    target_link_libraries(PokewalkerX PRIVATE pwx_core pwx_hgss_content pwx_local_profile)
+    target_link_libraries(PokewalkerX PRIVATE pwx_core pwx_local_profile)
+    if(PWX_WITH_HGSS_DEMO)
+        target_link_libraries(PokewalkerX PRIVATE pwx_hgss_content)
+        target_compile_definitions(PokewalkerX PRIVATE PWX_WITH_HGSS_DEMO=1)
+    else()
+        target_compile_definitions(PokewalkerX PRIVATE PWX_WITH_HGSS_DEMO=0)
+    endif()
     target_compile_definitions(PokewalkerX PRIVATE SDL_MAIN_HANDLED)
     if(TARGET SDL2::SDL2)
         target_link_libraries(PokewalkerX PRIVATE SDL2::SDL2)
@@ -64,16 +74,23 @@ if(PWX_BUILD_TESTS)
     target_link_libraries(pwx_course_tests PRIVATE pwx_core pwx_hgss_content)
     add_test(NAME pwx_courses COMMAND pwx_course_tests)
     add_executable(pwx_profile_tests tests/profile_tests.cpp)
-    target_link_libraries(pwx_profile_tests PRIVATE pwx_local_profile)
+    target_link_libraries(pwx_profile_tests PRIVATE pwx_local_profile pwx_hgss_content)
     add_test(NAME pwx_profile COMMAND pwx_profile_tests)
     add_executable(pwx_settings_tests tests/settings_tests.cpp)
     target_link_libraries(pwx_settings_tests PRIVATE pwx_core pwx_hgss_content)
     add_test(NAME pwx_settings COMMAND pwx_settings_tests)
+    add_executable(pwx_session_tests tests/session_tests.cpp)
+    target_link_libraries(pwx_session_tests PRIVATE pwx_local_profile)
+    add_test(NAME pwx_session COMMAND pwx_session_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json)
     if(PWX_BUILD_DESKTOP)
-        add_test(NAME pwx_desktop_smoke COMMAND PokewalkerX --smoke-test)
-        add_test(NAME pwx_desktop_course_smoke COMMAND PokewalkerX --course 22 --steps 10000 --snapshot-dowsing yellow-forest.bmp)
-        add_test(NAME pwx_desktop_course_invalid COMMAND PokewalkerX --course 27)
-        set_tests_properties(pwx_desktop_course_invalid PROPERTIES WILL_FAIL TRUE)
-        set_tests_properties(pwx_desktop_smoke pwx_desktop_course_smoke PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+        add_test(NAME pwx_desktop_session_smoke COMMAND PokewalkerX --session ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json --steps 1000 --snapshot custom-session.bmp)
+        set_tests_properties(pwx_desktop_session_smoke PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+        if(PWX_WITH_HGSS_DEMO)
+            add_test(NAME pwx_desktop_smoke COMMAND PokewalkerX --smoke-test)
+            add_test(NAME pwx_desktop_course_smoke COMMAND PokewalkerX --course 22 --steps 10000 --snapshot-dowsing yellow-forest.bmp)
+            add_test(NAME pwx_desktop_course_invalid COMMAND PokewalkerX --course 27)
+            set_tests_properties(pwx_desktop_course_invalid PROPERTIES WILL_FAIL TRUE)
+            set_tests_properties(pwx_desktop_smoke pwx_desktop_course_smoke PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+        endif()
     endif()
 endif()

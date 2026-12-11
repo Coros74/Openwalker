@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "22",
+  "name": "YELLOW FOREST",
+  "unlock_kind": "External",
+  "unlock_watts": 0,
+  "background_id": 2,
+  "favored_types": [
+    4,
+    13,
+    12
+  ],
+  "encounters": [
+    {"species": 25, "name": "PIKACHU", "level": 15, "held_item": 191, "form": 0, "gender": 0, "moves": [19, 87, 45, 39], "minimum_steps": 10000, "chance": 2},
+    {"species": 25, "name": "PIKACHU", "level": 14, "held_item": 157, "form": 0, "gender": 1, "moves": [57, 85, 86, 98], "minimum_steps": 9500, "chance": 3},
+    {"species": 25, "name": "PIKACHU", "level": 13, "held_item": 154, "form": 0, "gender": 0, "moves": [175, 270, 351, 86], "minimum_steps": 2000, "chance": 35},
+    {"species": 25, "name": "PIKACHU", "level": 12, "held_item": 158, "form": 0, "gender": 1, "moves": [344, 252, 84, 45], "minimum_steps": 5000, "chance": 8},
+    {"species": 25, "name": "PIKACHU", "level": 10, "held_item": 86, "form": 0, "gender": 0, "moves": [84, 45, 39, 86], "minimum_steps": 0, "chance": 100},
+    {"species": 25, "name": "PIKACHU", "level": 10, "held_item": 155, "form": 0, "gender": 1, "moves": [84, 45, 39, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 236, "name": "LIGHT BALL", "minimum_steps": 7000, "chance": 3},
+    {"id": 83, "name": "THUNDERSTONE", "minimum_steps": 6000, "chance": 5},
+    {"id": 239, "name": "MIRACLE SEED", "minimum_steps": 5000, "chance": 10},
+    {"id": 296, "name": "BIG ROOT", "minimum_steps": 4000, "chance": 10},
+    {"id": 153, "name": "ASPEAR BERRY", "minimum_steps": 1000, "chance": 40},
+    {"id": 152, "name": "RAWST BERRY", "minimum_steps": 900, "chance": 40},
+    {"id": 151, "name": "PECHA BERRY", "minimum_steps": 800, "chance": 50},
+    {"id": 150, "name": "CHESTO BERRY", "minimum_steps": 700, "chance": 50},
+    {"id": 149, "name": "CHERI BERRY", "minimum_steps": 600, "chance": 50},
+    {"id": 87, "name": "BIG MUSHROOM", "minimum_steps": 0, "chance": 100}
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "23",
+  "name": "RALLY",
+  "unlock_kind": "External",
+  "unlock_watts": 0,
+  "background_id": 3,
+  "favored_types": [
+    4,
+    14,
+    15
+  ],
+  "encounters": [
+    {"species": 441, "name": "CHATOT", "level": 15, "held_item": 0, "form": 0, "gender": 0, "moves": [64, 45, 119, 47], "minimum_steps": 1000, "chance": 25},
+    {"species": 302, "name": "SABLEYE", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [193, 101, 310, 154], "minimum_steps": 1000, "chance": 25},
+    {"species": 25, "name": "PIKACHU", "level": 10, "held_item": 0, "form": 0, "gender": 1, "moves": [84, 45, 39, 86], "minimum_steps": 500, "chance": 55},
+    {"species": 453, "name": "CROAGUNK", "level": 10, "held_item": 0, "form": 0, "gender": 0, "moves": [310, 189, 40, 269], "minimum_steps": 500, "chance": 55},
+    {"species": 427, "name": "BUNEARY", "level": 5, "held_item": 0, "form": 0, "gender": 1, "moves": [150, 1, 111, 193], "minimum_steps": 0, "chance": 100},
+    {"species": 417, "name": "PACHIRISU", "level": 5, "held_item": 0, "form": 0, "gender": 0, "moves": [45, 117, 98, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 66, "name": "YELLOW FLUTE", "minimum_steps": 1000, "chance": 5},
+    {"id": 29, "name": "MAX REVIVE", "minimum_steps": 900, "chance": 10},
+    {"id": 40, "name": "ELIXIR", "minimum_steps": 800, "chance": 5},
+    {"id": 88, "name": "PEARL", "minimum_steps": 700, "chance": 20},
+    {"id": 77, "name": "MAX REPEL", "minimum_steps": 500, "chance": 30},
+    {"id": 26, "name": "SUPER POTION", "minimum_steps": 300, "chance": 70},
+    {"id": 78, "name": "ESCAPE ROPE", "minimum_steps": 200, "chance": 40},
+    {"id": 22, "name": "PARLYZ HEAL", "minimum_steps": 150, "chance": 40},
+    {"id": 18, "name": "ANTIDOTE", "minimum_steps": 100, "chance": 40},
+    {"id": 17, "name": "POTION", "minimum_steps": 0, "chance": 100}
+  ]
+}

@@ -66,16 +66,16 @@ bool WalkerSprites::valid() const noexcept {
         if (!sprite.valid() || sprite.width != kPokemonWidth || sprite.height != kPokemonHeight)
             return false;
     }
+    const auto checkPair=[](const auto& pair,int w,int h) {
+        if(!pair[0].pixels && !pair[1].pixels) return true;
+        for(const auto& image:pair) if(!image.valid() || image.width!=w || image.height!=h) return false;
+        return true;
+    };
+    if(!checkPair(small,32,24) || !checkPair(joiningLarge,64,48)) return false;
+    for(const auto& pair:wildSmall) if(!checkPair(pair,32,24)) return false;
     return route.valid() && route.width == kRouteWidth && route.height == kRouteHeight;
 }
 
-namespace {
-bool sameEncounter(const Encounter& a,const Encounter& b) noexcept {
-    return a.species==b.species && a.level==b.level && a.heldItem==b.heldItem &&
-        a.form==b.form && a.gender==b.gender && a.moves==b.moves &&
-        a.minimumSteps==b.minimumSteps && a.chance==b.chance;
-}
-}
 std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     if (injectedRandom_) return std::nullopt; // externally owned RNG cannot be serialized
     WalkerCheckpoint out;
@@ -101,7 +101,7 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     bool gap=false;
     for(auto item:saved.items) {
         if(!item) { gap=true; continue; }
-        if(gap || route_.itemName(item)=="UNKNOWN ITEM" || !items.add(item)) return false;
+        if(gap || !route_.containsItem(item) || !items.add(item)) return false;
     }
     gap=false;
     for(auto id:saved.captures) {
@@ -289,9 +289,10 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         out.text(1,3,"<");
         if(historyPage_<static_cast<int>(walk_.history.size())) out.text(92,3,">");
         if (historyPage_ == 0) {
-            out.text(4,17,"TRAINER: DEMO");
-            out.text(4,27,"ROUTE:");
-            out.text(4,35,route_.name.empty()?"DEMO":route_.name);
+            out.text(4,12,"TRAINER:");
+            out.text(4,20,trainerName_);
+            out.text(4,29,"ROUTE:");
+            out.text(4,37,route_.name.empty()?"DEMO":route_.name);
             if (walk_.latestTime) {
                 char buffer[8]{};
                 std::snprintf(buffer,sizeof(buffer),"%02u:%02u",
@@ -315,10 +316,13 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) out.text(92,1,">");
         if (inventoryPage_ == 0) {
             if(walkingPokemon_) out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
-            centered(out, 58, walkingPokemon_?"WALKING POKEMON":"NO POKEMON");
+            centered(out,58,walkingPokemon_?(companion_.name.empty()?"WALKING POKEMON":companion_.name):"NO POKEMON");
         } else if (inventoryPage_<=static_cast<int>(captures_.count())) {
             for(int i=0;i<3;++i) {
-                drawEncounterIcon(out,i*32,18,captures_.slots()[i]);
+                const auto group=encounterIndex(encounters_,captures_.slots()[i]);
+                const auto art=group<0?SpriteView{}:sprites_.wildSmall[group][pokemonFrame()];
+                if(art.valid()) out.blit(art,i*32,18);
+                else drawEncounterIcon(out,i*32,18,captures_.slots()[i]);
                 if(i==inventoryPage_-1) out.fill(i*32+8,42,16,2,Shade::Ink);
             }
             centered(out,53,captures_.slots()[inventoryPage_-1].name);
@@ -338,7 +342,13 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     case Screen::Radar:
         drawRadar(out,radar_); break;
     case Screen::Battle:
-        drawBattle(out,battle_,sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())],captures_); break;
+        {
+            const auto frame=static_cast<std::size_t>(pokemonFrame());
+            std::array<SpriteView,3> wild{};
+            for(std::size_t i=0;i<wild.size();++i) wild[i]=sprites_.wildSmall[i][frame];
+            drawBattle(out,battle_,sprites_.pokemon[frame],captures_,sprites_.small[frame],wild,encounters_);
+        }
+        break;
     case Screen::Settings:
         centered(out,5,"SETTINGS");
         out.text(1,5,"<");

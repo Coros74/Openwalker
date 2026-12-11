@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "1",
+  "name": "NOISY FOREST",
+  "unlock_kind": "Initial",
+  "unlock_watts": 0,
+  "background_id": 2,
+  "favored_types": [
+    10,
+    15,
+    2
+  ],
+  "encounters": [
+    {"species": 202, "name": "WOBBUFFET", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [68, 243, 219, 194], "minimum_steps": 4000, "chance": 30},
+    {"species": 69, "name": "BELLSPROUT", "level": 8, "held_item": 0, "form": 0, "gender": 1, "moves": [22, 74, 0, 0], "minimum_steps": 3000, "chance": 70},
+    {"species": 48, "name": "VENONAT", "level": 6, "held_item": 0, "form": 0, "gender": 0, "moves": [33, 50, 193, 48], "minimum_steps": 700, "chance": 89},
+    {"species": 46, "name": "PARAS", "level": 6, "held_item": 0, "form": 0, "gender": 1, "moves": [10, 78, 77, 0], "minimum_steps": 700, "chance": 89},
+    {"species": 43, "name": "ODDISH", "level": 5, "held_item": 0, "form": 0, "gender": 1, "moves": [71, 230, 0, 0], "minimum_steps": 0, "chance": 100},
+    {"species": 21, "name": "SPEAROW", "level": 5, "held_item": 0, "form": 0, "gender": 0, "moves": [64, 45, 43, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 6, "name": "NET BALL", "minimum_steps": 5000, "chance": 30},
+    {"id": 28, "name": "REVIVE", "minimum_steps": 2500, "chance": 20},
+    {"id": 75, "name": "GREEN SHARD", "minimum_steps": 2000, "chance": 20},
+    {"id": 38, "name": "ETHER", "minimum_steps": 1000, "chance": 5},
+    {"id": 35, "name": "ENERGY ROOT", "minimum_steps": 900, "chance": 10},
+    {"id": 34, "name": "ENERGYPOWDER", "minimum_steps": 800, "chance": 50},
+    {"id": 87, "name": "BIG MUSHROOM", "minimum_steps": 700, "chance": 10},
+    {"id": 151, "name": "PECHA BERRY", "minimum_steps": 500, "chance": 50},
+    {"id": 86, "name": "TINYMUSHROOM", "minimum_steps": 200, "chance": 50},
+    {"id": 149, "name": "CHERI BERRY", "minimum_steps": 0, "chance": 100}
+  ]
+}

@@ -1,6 +1,11 @@
 #include <3ds.h>
 #include "pwx/walker.hpp"
+#ifndef PWX_WITH_HGSS_DEMO
+#define PWX_WITH_HGSS_DEMO 1
+#endif
+#if PWX_WITH_HGSS_DEMO
 #include "pwx/hgss/routes.hpp"
+#endif
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
 #include "../common/tone.hpp"
@@ -141,16 +146,29 @@ int main() {
     };
     if(mkdir("sdmc:/3ds/PokewalkerX",0777)!=0 && errno!=EEXIST)
         return quitWithError("Cannot create local walker folder.");
-    pwx::platform::ProfileStore store("sdmc:/3ds/PokewalkerX/walker");
+    constexpr const char* profileBase="sdmc:/3ds/PokewalkerX/walker";
+    pwx::platform::ProfileStore store(profileBase);
     pwx::platform::LocalProfile profile;
     profile.seed=pwx::platform::localSeconds();
     profile.walker.rng=static_cast<std::uint32_t>(svcGetSystemTick());
     const auto loaded=store.load(profile);
     if(loaded==pwx::platform::LoadProfile::Invalid)
         return quitWithError("Walker profile damaged; files preserved.");
-    const auto& course=*pwx::hgss::course(profile.courseId);
-    pwx::WalkerGame game(pwx::demoSprites(),{},course.route(),nullptr,
-        pwx::hgss::selectEncounters(course,profile.seed,profile.type1,profile.type2));
+    std::string demo;
+#if PWX_WITH_HGSS_DEMO
+    if(!profile.sessionFingerprint) {
+        const auto* course=pwx::hgss::course(profile.courseId);
+        if(!course) return quitWithError("Invalid legacy demo course.");
+        demo=pwx::makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
+            pwx::hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2));
+    }
+#endif
+    std::string error;
+    const bool hasProfile=loaded==pwx::platform::LoadProfile::Loaded;
+    auto session=pwx::platform::prepareSession(profile,hasProfile,profileBase,
+        hasProfile?nullptr:"sdmc:/3ds/PokewalkerX/incoming-session.json",true,demo,error);
+    if(!session) return quitWithError(error.c_str());
+    pwx::WalkerGame game(session->view());
     if(!game.restore(profile.walker)) return quitWithError("Invalid walker profile.");
     ThreeDSStepSource steps(profile.systemSteps);
     ThreeDSAudio audio;

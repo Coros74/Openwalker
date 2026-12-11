@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "21",
+  "name": "NIGHT SKY'S EDGE",
+  "unlock_kind": "External",
+  "unlock_watts": 0,
+  "background_id": 5,
+  "favored_types": [
+    11,
+    1,
+    4
+  ],
+  "encounters": [
+    {"species": 35, "name": "CLEFAIRY", "level": 8, "held_item": 0, "form": 0, "gender": 0, "moves": [1, 227, 47, 236], "minimum_steps": 5000, "chance": 55},
+    {"species": 39, "name": "JIGGLYPUFF", "level": 10, "held_item": 0, "form": 0, "gender": 0, "moves": [47, 111, 1, 0], "minimum_steps": 5000, "chance": 55},
+    {"species": 41, "name": "ZUBAT", "level": 9, "held_item": 0, "form": 0, "gender": 0, "moves": [141, 48, 310, 0], "minimum_steps": 2500, "chance": 75},
+    {"species": 163, "name": "HOOTHOOT", "level": 6, "held_item": 0, "form": 0, "gender": 1, "moves": [33, 45, 193, 95], "minimum_steps": 2500, "chance": 75},
+    {"species": 74, "name": "GEODUDE", "level": 5, "held_item": 0, "form": 0, "gender": 0, "moves": [33, 111, 300, 0], "minimum_steps": 0, "chance": 100},
+    {"species": 95, "name": "ONIX", "level": 5, "held_item": 0, "form": 0, "gender": 1, "moves": [300, 33, 106, 88], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 356, "name": "TM29", "minimum_steps": 10000, "chance": 1},
+    {"id": 81, "name": "MOON STONE", "minimum_steps": 5000, "chance": 30},
+    {"id": 106, "name": "RARE BONE", "minimum_steps": 4000, "chance": 20},
+    {"id": 91, "name": "STAR PIECE", "minimum_steps": 3500, "chance": 20},
+    {"id": 75, "name": "GREEN SHARD", "minimum_steps": 3000, "chance": 20},
+    {"id": 74, "name": "YELLOW SHARD", "minimum_steps": 2500, "chance": 20},
+    {"id": 72, "name": "RED SHARD", "minimum_steps": 2000, "chance": 20},
+    {"id": 73, "name": "BLUE SHARD", "minimum_steps": 1500, "chance": 20},
+    {"id": 88, "name": "PEARL", "minimum_steps": 1000, "chance": 10},
+    {"id": 90, "name": "STARDUST", "minimum_steps": 0, "chance": 100}
+  ]
+}

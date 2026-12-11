@@ -1,0 +1,155 @@
+# Host content and walker session format (v1)
+
+The walker is a generation-independent consumer of a self-contained session.
+The host (future save selector/adapter) owns the route catalog, unlocked routes,
+sprite packs and game compatibility. The walker owns steps, watts and gameplay.
+It neither reads a Pokémon game save nor queries a Pokédex.
+
+## Host files
+
+- `content/hgss/routes/`: one canonical JSON file per original route. The 27
+  original records and their factual probabilities have not changed.
+- `tools/generate_demo_catalog.py`: generates the checked-in demo compatibility
+  table from those files. CI verifies it is up to date. This table is optional;
+  it only makes standalone demo launches and legacy prototype migration convenient.
+- `tools/build_session.py`: validate any route file, choose one of each of its
+  three encounter pairs, apply the route's favored-type step reduction, resolve
+  optional user-supplied artwork and create a complete session. No rebuild
+  required for custom data. A future save adapter may choose the three entries
+  itself and produce the session directly.
+
+A route file includes `schema: 1`, opaque `catalog`, `species_namespace`, string
+`id`, LCD `name`, `favored_types` (three numeric types), six `encounters` in
+A/B/C pair order and one to 64 ordered `items`. Optional host metadata includes
+`unlock_kind`, `unlock_watts`, `background_id`, and a relative `background` image
+path. Neither the unlock metadata nor six-candidate host selection is required
+by the walker.
+
+See [custom route example](../examples/custom-route.json). Arbitrary content
+IDs (including the fictional species 50000–50005) are valid. Species, item and
+move IDs are 16-bit values scoped to the catalog's ID namespace, not interpreted
+as any particular generation by the engine. The host decides how to map them
+back to the originating game.
+
+## Sprite pack
+
+A manifest is a host-side JSON file with `schema: 1`, `species_namespace` and
+`entries`. An entry contains species ID, optional form/gender/shiny selectors,
+and one or both image pairs:
+
+```json
+{
+  "schema": 1,
+  "species_namespace": "national",
+  "entries": [
+    {
+      "species": 25,
+      "form": 0,
+      "large": ["pikachu-large-0.png", "pikachu-large-1.png"],
+      "small": ["pikachu-small-0.png", "pikachu-small-1.png"]
+    }
+  ]
+}
+```
+
+Paths are relative to, and must remain inside, the pack directory. More-specific
+matching entries take precedence; equally specific ambiguous matches are errors.
+Large frames must be 64×48, small 32×24, route image 32×24. Frames may be PNGs
+(importing PNG requires the optional Python Pillow package) or ASCII-indexed
+`.txt` files with one row per line: `0` background, `1` light, `2` mid, `3`
+ink, `.` transparent. PNGs are quantized to the four shades with transparency.
+Missing artwork is allowed and falls back to the original project placeholders.
+The walker receives only the companion's large/small frames, the three selected
+encounters' small frames, Group C's large frames (for later auto-join) and route
+art. It does not need the sprite database. No extracted Pokémon artwork is
+bundled in this repository.
+
+The [example sprite pack](../examples/sprite-pack/manifest.json) is original
+placeholder art for fictional creatures.
+
+## Self-contained session JSON
+
+Root:
+
+- `schema`: integer 1.
+- `catalog`: opaque ID namespace for game data.
+- `species_namespace`: optional sprite/species ID namespace (defaults to catalog).
+- `trainer`: object with display `name`. Host-specific metadata may be retained
+  here without being interpreted by the walker.
+- `route`: object with opaque string `id`, `name`, ordered `items`, and optional
+  `art` (32×24 flattened row-major indexed pixel string).
+- `companion`: Pokémon record with `species`, `name`, `level`, optional
+  `held_item`, `form`, `gender`, `shiny`, `moves` (four IDs), `friendship` and
+  `art`; or JSON `null` for an empty walker. The prior route and encounters
+  remain available in an empty session.
+- `encounters`: exactly three already selected records in priority order A/B/C.
+  Each uses the Pokémon record fields plus `minimum_steps` and `chance` (0–100).
+  Optional art object contains `large` and/or `small` arrays of two flattened
+  frame strings each. The final C rule must have 0 minimum steps and 100 chance.
+- Item rule: `id` (nonzero), `name`, `minimum_steps`, `chance`. The last rule is
+  the 0-step/100-chance fallback.
+
+Labels use the current LCD's printable ASCII subset (1–22 characters);
+IDs/namespaces are at most 80 characters. Integers are unsigned bounded values.
+Session documents are at most 128 KiB, parsed with depth, node, string and
+field size limits, reject duplicate keys, unknown schema versions, trailing
+data and malformed sprite sizes/pixels. Unknown fields remain in the cached
+document but are not interpreted as gameplay commands. A `WalkSession` owns
+its strings, tables and pixels; `SessionView` borrows them for a game lifetime.
+No external filesystem paths are used by the walker JSON itself.
+
+## Try it
+
+Python 3 (standard library for ASCII art):
+
+```sh
+python3 tools/build_session.py --route examples/custom-route.json \
+  --companion examples/companion.json \
+  --sprite-pack examples/sprite-pack/manifest.json \
+  --route-sprite examples/route-sprite.txt --trainer ISAAC --seed 0 \
+  --out custom-session.json
+./build/PokewalkerX --session custom-session.json --steps 1000
+```
+
+The prebuilt [sample session](../examples/custom-session.json) is identical.
+For a persistent separate walk, use:
+
+```sh
+./build/PokewalkerX --session custom-session.json --profile custom-walk --steps 1000
+./build/PokewalkerX --profile custom-walk
+```
+
+For a new 3DS local profile only, copy a session to
+`sdmc:/3ds/PokewalkerX/incoming-session.json`; it is read on first launch. An
+existing walk is never replaced by an incoming file. Future transfer/return
+operations will remain separate.
+
+For an executable without the built-in HGSS demo catalog (a host-supplied or
+previously retained session is required):
+
+```sh
+cmake -S . -B build-session -DPWX_WITH_HGSS_DEMO=OFF -DPWX_BUILD_TESTS=OFF
+cmake --build build-session
+make -C platforms/3ds clean
+make -C platforms/3ds DEMO=0
+```
+
+## Persistence and migration
+
+A persistent profile caches the entire validated session in
+`BASE.session.json` before the first checkpoint, using a temporary file and
+rename. The v3 160-byte CRC-protected profile stores a 64-bit fingerprint of
+the exact retained document, plus counters, settings, RNG, collection indices
+and optional device step baseline. The walker can restart with the original
+host file and catalog absent. Missing, unreadable or mismatched cached content
+is rejected rather than mixing a checkpoint with a different route. Use a
+new profile base for another session. The hash detects accidental mismatches,
+not a cryptographic signature; operate one process per profile.
+
+Legacy v1/v2 demo profiles are reconstructed by the optional HGSS demo host
+adapter using their existing course, seed and types, then cached and migrated
+without losing their counters or collections. A session-only build cannot
+reconstruct a legacy profile; launch the demo-enabled build once to migrate it.
+No real Pokémon save is modified. A received/generated companion after an empty
+walk and the return-to-game result package are subsequent gameplay/adapter
+milestones; keeping all the needed art in the cached session enables them.

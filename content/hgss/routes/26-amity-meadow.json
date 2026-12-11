@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "26",
+  "name": "AMITY MEADOW",
+  "unlock_kind": "External",
+  "unlock_watts": 0,
+  "background_id": 1,
+  "favored_types": [
+    1,
+    4,
+    10
+  ],
+  "encounters": [
+    {"species": 239, "name": "ELEKID", "level": 5, "held_item": 174, "form": 0, "gender": 0, "moves": [98, 43, 9, 0], "minimum_steps": 5000, "chance": 20},
+    {"species": 240, "name": "MAGBY", "level": 5, "held_item": 170, "form": 0, "gender": 0, "moves": [123, 43, 7, 0], "minimum_steps": 5000, "chance": 20},
+    {"species": 238, "name": "SMOOCHUM", "level": 5, "held_item": 172, "form": 0, "gender": 1, "moves": [1, 122, 8, 0], "minimum_steps": 2000, "chance": 55},
+    {"species": 440, "name": "HAPPINY", "level": 5, "held_item": 169, "form": 0, "gender": 1, "moves": [1, 204, 383, 215], "minimum_steps": 2000, "chance": 55},
+    {"species": 174, "name": "IGGLYBUFF", "level": 5, "held_item": 173, "form": 0, "gender": 0, "moves": [47, 204, 111, 273], "minimum_steps": 0, "chance": 100},
+    {"species": 173, "name": "CLEFFA", "level": 5, "held_item": 171, "form": 0, "gender": 1, "moves": [1, 204, 227, 118], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 322, "name": "ELECTIRIZER", "minimum_steps": 2550, "chance": 5},
+    {"id": 323, "name": "MAGMARIZER", "minimum_steps": 2500, "chance": 5},
+    {"id": 80, "name": "SUN STONE", "minimum_steps": 2050, "chance": 10},
+    {"id": 81, "name": "MOON STONE", "minimum_steps": 2000, "chance": 10},
+    {"id": 110, "name": "OVAL STONE", "minimum_steps": 1500, "chance": 10},
+    {"id": 91, "name": "STAR PIECE", "minimum_steps": 1000, "chance": 50},
+    {"id": 33, "name": "MOOMOO MILK", "minimum_steps": 700, "chance": 50},
+    {"id": 32, "name": "LEMONADE", "minimum_steps": 600, "chance": 60},
+    {"id": 31, "name": "SODA POP", "minimum_steps": 500, "chance": 70},
+    {"id": 30, "name": "FRESH WATER", "minimum_steps": 0, "chance": 100}
+  ]
+}

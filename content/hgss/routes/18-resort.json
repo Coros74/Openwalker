@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "18",
+  "name": "RESORT",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 80000,
+  "background_id": 3,
+  "favored_types": [
+    1,
+    0,
+    14
+  ],
+  "encounters": [
+    {"species": 417, "name": "PACHIRISU", "level": 33, "held_item": 0, "form": 0, "gender": 1, "moves": [175, 186, 435, 162], "minimum_steps": 8000, "chance": 45},
+    {"species": 25, "name": "PIKACHU", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [104, 21, 85, 364], "minimum_steps": 8000, "chance": 45},
+    {"species": 39, "name": "JIGGLYPUFF", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [205, 3, 156, 34], "minimum_steps": 4000, "chance": 55},
+    {"species": 35, "name": "CLEFAIRY", "level": 31, "held_item": 0, "form": 0, "gender": 1, "moves": [358, 322, 381, 118], "minimum_steps": 4000, "chance": 55},
+    {"species": 183, "name": "MARILL", "level": 25, "held_item": 0, "form": 0, "gender": 1, "moves": [55, 205, 61, 392], "minimum_steps": 0, "chance": 100},
+    {"species": 187, "name": "HOPPIP", "level": 25, "held_item": 0, "form": 0, "gender": 1, "moves": [79, 331, 73, 72], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 11, "name": "LUXURY BALL", "minimum_steps": 6000, "chance": 10},
+    {"id": 63, "name": "POKE DOLL", "minimum_steps": 5000, "chance": 10},
+    {"id": 64, "name": "FLUFFY TAIL", "minimum_steps": 3000, "chance": 20},
+    {"id": 33, "name": "MOOMOO MILK", "minimum_steps": 2500, "chance": 20},
+    {"id": 94, "name": "HONEY", "minimum_steps": 2000, "chance": 5},
+    {"id": 31, "name": "SODA POP", "minimum_steps": 1000, "chance": 20},
+    {"id": 77, "name": "MAX REPEL", "minimum_steps": 800, "chance": 5},
+    {"id": 32, "name": "LEMONADE", "minimum_steps": 500, "chance": 5},
+    {"id": 75, "name": "GREEN SHARD", "minimum_steps": 200, "chance": 20},
+    {"id": 30, "name": "FRESH WATER", "minimum_steps": 0, "chance": 100}
+  ]
+}

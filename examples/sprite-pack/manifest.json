@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "species_namespace": "example.creatures",
+  "entries": [
+    {
+      "species": 50004,
+      "small": [
+        "small-0.txt",
+        "small-1.txt"
+      ],
+      "large": [
+        "large-0.txt",
+        "large-1.txt"
+      ]
+    },
+    {
+      "species": 50005,
+      "small": [
+        "small-0.txt",
+        "small-1.txt"
+      ],
+      "large": [
+        "large-0.txt",
+        "large-1.txt"
+      ]
+    }
+  ]
+}

@@ -11,10 +11,14 @@ TARGET := PokewalkerX
 BUILD := build
 CORE := ../../core
 CONTENT := ../../content/hgss
+DEMO ?= 1
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -I$(CORE)/include -I$(CONTENT)/include -I$(CTRULIB)/include
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -DPWX_WITH_HGSS_DEMO=$(DEMO) -I$(CORE)/include -I$(CONTENT)/include -I$(CTRULIB)/include
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib
-OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o $(BUILD)/refreshing_field.o $(BUILD)/courses.o
+OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/session.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o
+ifeq ($(DEMO),1)
+OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o
+endif
 
 .PHONY: all clean
 all: $(TARGET).3dsx

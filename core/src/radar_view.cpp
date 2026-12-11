@@ -71,13 +71,16 @@ void drawRadar(Framebuffer& out,const RadarGame& game) noexcept {
     }
 }
 void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
-                const CaptureInventory& inventory) noexcept {
+                const CaptureInventory& inventory,SpriteView playerSmall,
+                const std::array<SpriteView,3>& wild,const SessionEncounters& entries) noexcept {
     out.clear();
     if(game.phase()==BattlePhase::Replace) {
         center(out,1,"REPLACE POKEMON?");
         center(out,10,game.opponent().name);
         for(int i=0;i<3;++i) {
-            drawEncounterIcon(out,i*32,20,inventory.slots()[i]);
+            const auto group=encounterIndex(entries,inventory.slots()[i]);
+            if(group>=0 && wild[group].valid()) out.blit(wild[group],i*32,20);
+            else drawEncounterIcon(out,i*32,20,inventory.slots()[i]);
             if(i==game.replacementSlot()) out.fill(i*32+8,43,16,2,Shade::Ink);
         }
         message(out,inventory.slots()[game.replacementSlot()].name,"CONFIRM OR LEFT");
@@ -85,10 +88,14 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
     }
     hp(out,56,0,game.playerHp());
     hp(out,8,24,game.opponentHp());
-    scaleHalf(out,player,56,5);
+    if(playerSmall.valid()) out.blit(playerSmall,56,5);
+    else scaleHalf(out,player,56,5);
     if(game.phase()!=BattlePhase::Shake && game.phase()!=BattlePhase::Caught &&
-       game.phase()!=BattlePhase::Escaped)
-        drawEncounterIcon(out,8,28,game.opponent());
+       game.phase()!=BattlePhase::Escaped) {
+        const int group=encounterIndex(entries,game.opponent());
+        if(group>=0 && wild[group].valid()) out.blit(wild[group],8,28);
+        else drawEncounterIcon(out,8,28,game.opponent());
+    }
     switch(game.phase()) {
     case BattlePhase::Encounter: message(out,game.opponent().name,"APPEARED!"); break;
     case BattlePhase::Choose: message(out,outcomeLabel(game.outcome()),"ATK  CATCH  EVADE"); break;

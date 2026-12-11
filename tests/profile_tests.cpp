@@ -1,4 +1,5 @@
 #include "local_profile.hpp"
+#include "pwx/hgss/routes.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>

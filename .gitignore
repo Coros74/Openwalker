@@ -5,3 +5,6 @@ platforms/3ds/*.elf
 platforms/3ds/*.3dsx
 platforms/3ds/*.smdh
 platforms/3ds/*.map
+
+__pycache__/
+*.pyc

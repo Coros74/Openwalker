@@ -1,6 +1,6 @@
 #pragma once
 #include "pwx/walker.hpp"
-#include "pwx/hgss/routes.hpp"
+#include "pwx/session.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -18,11 +18,20 @@ struct LocalProfile {
     std::uint8_t type1=255,type2=255;
     WalkerCheckpoint walker;
     std::optional<std::uint32_t> systemSteps;
+    std::uint64_t sessionFingerprint=0; // v3 binds the exact retained session document
 };
 constexpr std::size_t kProfileBytes=160;
 using ProfileBytes=std::array<std::uint8_t,kProfileBytes>;
 ProfileBytes encodeProfile(const LocalProfile& profile) noexcept;
 std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept;
+
+// Load and retain a session package independently of the host catalog.
+// New persistent profiles cache the package before committing the checkpoint.
+// Existing profiles require the cached package to match their fingerprint.
+// Legacy v1/v2 profiles may migrate using a reconstructed demo document.
+std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
+    const char* base,const char* incoming,bool incomingOptional,
+    std::string_view legacyOrDemo,std::string& error);
 
 enum class LoadProfile { Missing, Loaded, Invalid };
 class ProfileStore {

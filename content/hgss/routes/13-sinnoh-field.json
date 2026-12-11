@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "13",
+  "name": "SINNOH FIELD",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 25000,
+  "background_id": 1,
+  "favored_types": [
+    10,
+    15,
+    2
+  ],
+  "encounters": [
+    {"species": 439, "name": "MIME JR.", "level": 29, "held_item": 0, "form": 0, "gender": 0, "moves": [113, 115, 60, 164], "minimum_steps": 7000, "chance": 40},
+    {"species": 415, "name": "COMBEE", "level": 30, "held_item": 0, "form": 0, "gender": 0, "moves": [230, 16, 450, 0], "minimum_steps": 7000, "chance": 45},
+    {"species": 403, "name": "SHINX", "level": 33, "held_item": 0, "form": 0, "gender": 1, "moves": [46, 207, 422, 242], "minimum_steps": 3000, "chance": 55},
+    {"species": 406, "name": "BUDEW", "level": 30, "held_item": 0, "form": 0, "gender": 0, "moves": [346, 78, 72, 388], "minimum_steps": 3000, "chance": 55},
+    {"species": 399, "name": "BIDOOF", "level": 13, "held_item": 0, "form": 0, "gender": 1, "moves": [33, 45, 111, 205], "minimum_steps": 0, "chance": 100},
+    {"species": 401, "name": "KRICKETOT", "level": 15, "held_item": 0, "form": 0, "gender": 0, "moves": [45, 117, 450, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 50, "name": "RARE CANDY", "minimum_steps": 5000, "chance": 10},
+    {"id": 23, "name": "FULL RESTORE", "minimum_steps": 4000, "chance": 10},
+    {"id": 24, "name": "MAX POTION", "minimum_steps": 3800, "chance": 20},
+    {"id": 9, "name": "REPEAT BALL", "minimum_steps": 3000, "chance": 20},
+    {"id": 10, "name": "TIMER BALL", "minimum_steps": 2500, "chance": 20},
+    {"id": 28, "name": "REVIVE", "minimum_steps": 2000, "chance": 20},
+    {"id": 25, "name": "HYPER POTION", "minimum_steps": 1500, "chance": 20},
+    {"id": 27, "name": "FULL HEAL", "minimum_steps": 1000, "chance": 20},
+    {"id": 8, "name": "NEST BALL", "minimum_steps": 500, "chance": 20},
+    {"id": 26, "name": "SUPER POTION", "minimum_steps": 0, "chance": 100}
+  ]
+}

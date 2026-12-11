@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "17",
+  "name": "STORMY BEACH",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 65000,
+  "background_id": 8,
+  "favored_types": [
+    12,
+    13,
+    16
+  ],
+  "encounters": [
+    {"species": 456, "name": "FINNEON", "level": 26, "held_item": 0, "form": 0, "gender": 1, "moves": [240, 16, 352, 445], "minimum_steps": 4000, "chance": 30},
+    {"species": 422, "name": "SHELLOS", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [426, 243, 240, 34], "minimum_steps": 5000, "chance": 55},
+    {"species": 129, "name": "MAGIKARP", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [150, 33, 175, 340], "minimum_steps": 500, "chance": 65},
+    {"species": 86, "name": "SEEL", "level": 27, "held_item": 0, "form": 0, "gender": 1, "moves": [227, 156, 392, 62], "minimum_steps": 1500, "chance": 65},
+    {"species": 54, "name": "PSYDUCK", "level": 22, "held_item": 0, "form": 0, "gender": 1, "moves": [8, 50, 93, 281], "minimum_steps": 0, "chance": 100},
+    {"species": 90, "name": "SHELLDER", "level": 20, "held_item": 0, "form": 0, "gender": 0, "moves": [48, 333, 182, 43], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 51, "name": "PP UP", "minimum_steps": 5000, "chance": 10},
+    {"id": 193, "name": "PAYAPA BERRY", "minimum_steps": 4500, "chance": 10},
+    {"id": 192, "name": "COBA BERRY", "minimum_steps": 4000, "chance": 10},
+    {"id": 191, "name": "SHUCA BERRY", "minimum_steps": 3500, "chance": 10},
+    {"id": 194, "name": "TANGA BERRY", "minimum_steps": 3000, "chance": 10},
+    {"id": 195, "name": "CHARTI BERRY", "minimum_steps": 2500, "chance": 10},
+    {"id": 14, "name": "HEAL BALL", "minimum_steps": 2000, "chance": 20},
+    {"id": 15, "name": "QUICK BALL", "minimum_steps": 1500, "chance": 20},
+    {"id": 93, "name": "HEART SCALE", "minimum_steps": 800, "chance": 40},
+    {"id": 30, "name": "FRESH WATER", "minimum_steps": 0, "chance": 100}
+  ]
+}

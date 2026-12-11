@@ -13,7 +13,7 @@ The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames
 - **Esc**: exit the desktop window
 - **Hold Enter, Space, A or the middle onscreen button** for half a second to wake the sleeping LCD
 
-The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses supply the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings now supports volume (off/low/high) and ten contrast levels, with a virtual LCD that blanks when idle and wakes by holding Confirm for half a second. Friend inventory and special events are pending. Local walker session persistence and native 3DS pedometer sampling are implemented. Save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
+The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses are canonical JSON route files, supplying the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings now supports volume (off/low/high) and ten contrast levels, with a virtual LCD that blanks when idle and wakes by holding Confirm for half a second. Friend inventory and special events are pending. Local walker session persistence and native 3DS pedometer sampling are implemented. Save integration and wireless communication are not yet implemented. The walker accepts a self-contained session with route rules, companion/trainer data, selected encounter records and optionally supplied sprite data.
 
 ### Desktop (Windows/Linux)
 
@@ -47,7 +47,7 @@ Copy `platforms/3ds/PokewalkerX.3dsx` to the SD card and launch with the Homebre
 
 ### Local walker data
 
-Normal desktop launches retain the walker session in SDL's per-user application data folder (the files are named `walker.a` and `walker.b`). The 3DS stores the pair in `sdmc:/3ds/PokewalkerX/`. Both files belong only to this app; no Pokémon game save is opened or modified. A second file protects the previous complete checkpoint if a write is interrupted. Reopening returns to the home screen with the same route, selected encounters, steps, watts, accepted rewards, settings and RNG state. Incomplete mini-games are abandoned; previously paid fees are not refunded.
+Normal desktop launches retain the walker session in SDL's per-user application data folder (the files are named `walker.a` and `walker.b`). The 3DS stores the pair in `sdmc:/3ds/PokewalkerX/`. A companion `walker.session.json` retains the route, Pokémon and artwork independently of the original host file. All these files belong only to this app; no Pokémon game save is opened or modified. A second file protects the previous complete checkpoint if a write is interrupted. Reopening returns to the home screen with the same route, selected encounters, steps, watts, accepted rewards, settings and RNG state. Incomplete mini-games are abandoned; previously paid fees are not refunded.
 
 Desktop testing with `--course` or `--steps` is nonpersistent by default. Add `--profile PATH` to start a separate persistent test walk, e.g. `--profile yellow --course 22 --steps 10000`; reopen it using just `--profile yellow`. A profile base path names two suffixed files; use a new path for a different route. Snapshot and smoke-test runs never write profiles. Only use one running instance per profile.
 
@@ -61,10 +61,27 @@ cmake --build build-core
 ctest --test-dir build-core --output-on-failure
 ```
 
+### Custom routes and sprite packs
+
+`tools/build_session.py` imports a route JSON and optional sprite-pack manifest,
+selects three encounters, and exports a compact self-contained session. The
+walker reads it without knowing the Pokémon generation or needing the original
+catalog. Try the included fictional sample:
+
+```sh
+./build/PokewalkerX --session examples/custom-session.json --steps 1000
+```
+
+See [session format and import instructions](docs/session-format.md) for custom
+routes, PNG/indexed sprite packs, persistent custom sessions, 3DS import and
+building a session-only binary with no HGSS demo data linked.
+
 ## Architecture
 
 - `core/`: platform-independent C++17 walker state, sprite/framebuffer rendering, clock and three-button controller contracts, and placeholder assets.
-- `content/hgss/`: original-course gameplay data, kept separate from the portable engine.
+- `content/hgss/routes/`: host-owned canonical route JSON; optional generated demo table for convenience/migration.
+- `tools/`: host-side route and sprite-pack importer; no game save access.
+- `WalkSession`: validated, owned route/encounter/art data consumed by the portable walker, independent of the content catalog.
 - `platforms/desktop/`: SDL2 window, keyboard/mouse/gamepad mapping, and simulated step source.
 - `platforms/3ds/`: libctru display and D-pad/Circle Pad/A controller implementation.
 - `tests/`: deterministic core regression tests and desktop startup/input/render smoke test.

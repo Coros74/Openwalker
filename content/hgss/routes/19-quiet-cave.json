@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "19",
+  "name": "QUIET CAVE",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 100000,
+  "background_id": 6,
+  "favored_types": [
+    17,
+    14,
+    7
+  ],
+  "encounters": [
+    {"species": 442, "name": "SPIRITOMB", "level": 31, "held_item": 0, "form": 0, "gender": 0, "moves": [95, 138, 466, 389], "minimum_steps": 10000, "chance": 5},
+    {"species": 446, "name": "MUNCHLAX", "level": 33, "held_item": 0, "form": 0, "gender": 0, "moves": [103, 254, 256, 34], "minimum_steps": 10000, "chance": 15},
+    {"species": 433, "name": "CHINGLING", "level": 26, "held_item": 0, "form": 0, "gender": 1, "moves": [310, 93, 253, 387], "minimum_steps": 500, "chance": 45},
+    {"species": 349, "name": "FEEBAS", "level": 30, "held_item": 0, "form": 0, "gender": 0, "moves": [150, 33, 175, 0], "minimum_steps": 500, "chance": 20},
+    {"species": 164, "name": "NOCTOWL", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [95, 115, 93, 36], "minimum_steps": 0, "chance": 100},
+    {"species": 42, "name": "GOLBAT", "level": 33, "held_item": 0, "form": 0, "gender": 0, "moves": [17, 109, 314, 212], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 342, "name": "TM15", "minimum_steps": 10000, "chance": 1},
+    {"id": 92, "name": "NUGGET", "minimum_steps": 5500, "chance": 5},
+    {"id": 337, "name": "TM10", "minimum_steps": 5000, "chance": 20},
+    {"id": 41, "name": "MAX ELIXIR", "minimum_steps": 4500, "chance": 5},
+    {"id": 89, "name": "BIG PEARL", "minimum_steps": 3000, "chance": 10},
+    {"id": 93, "name": "HEART SCALE", "minimum_steps": 2500, "chance": 30},
+    {"id": 13, "name": "DUSK BALL", "minimum_steps": 2000, "chance": 20},
+    {"id": 90, "name": "STARDUST", "minimum_steps": 1000, "chance": 20},
+    {"id": 88, "name": "PEARL", "minimum_steps": 500, "chance": 20},
+    {"id": 40, "name": "ELIXIR", "minimum_steps": 0, "chance": 100}
+  ]
+}

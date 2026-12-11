@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "8",
+  "name": "HOENN FIELD",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 5000,
+  "background_id": 1,
+  "favored_types": [
+    10,
+    6,
+    2
+  ],
+  "encounters": [
+    {"species": 300, "name": "SKITTY", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [213, 274, 204, 185], "minimum_steps": 7500, "chance": 50},
+    {"species": 264, "name": "LINOONE", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [28, 316, 300, 154], "minimum_steps": 5000, "chance": 75},
+    {"species": 314, "name": "ILLUMISE", "level": 25, "held_item": 0, "form": 0, "gender": 1, "moves": [204, 236, 273, 227], "minimum_steps": 2000, "chance": 84},
+    {"species": 313, "name": "VOLBEAT", "level": 25, "held_item": 0, "form": 0, "gender": 0, "moves": [236, 98, 294, 324], "minimum_steps": 2000, "chance": 84},
+    {"species": 263, "name": "ZIGZAGOON", "level": 17, "held_item": 0, "form": 0, "gender": 1, "moves": [39, 29, 28, 316], "minimum_steps": 0, "chance": 100},
+    {"species": 265, "name": "WURMPLE", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [33, 81, 40, 450], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 202, "name": "GANLON BERRY", "minimum_steps": 8000, "chance": 5},
+    {"id": 186, "name": "WACAN BERRY", "minimum_steps": 3500, "chance": 10},
+    {"id": 185, "name": "PASSHO BERRY", "minimum_steps": 3000, "chance": 10},
+    {"id": 184, "name": "OCCA BERRY", "minimum_steps": 2500, "chance": 20},
+    {"id": 171, "name": "QUALOT BERRY", "minimum_steps": 2000, "chance": 20},
+    {"id": 170, "name": "KELPSY BERRY", "minimum_steps": 1500, "chance": 20},
+    {"id": 169, "name": "POMEG BERRY", "minimum_steps": 1000, "chance": 20},
+    {"id": 166, "name": "NANAB BERRY", "minimum_steps": 500, "chance": 20},
+    {"id": 165, "name": "BLUK BERRY", "minimum_steps": 250, "chance": 20},
+    {"id": 164, "name": "RAZZ BERRY", "minimum_steps": 0, "chance": 100}
+  ]
+}

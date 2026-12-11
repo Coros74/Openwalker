@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "7",
+  "name": "TOWN OUTSKIRTS",
+  "unlock_kind": "Watts",
+  "unlock_watts": 3000,
+  "background_id": 4,
+  "favored_types": [
+    1,
+    7,
+    0
+  ],
+  "encounters": [
+    {"species": 63, "name": "ABRA", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [100, 0, 0, 0], "minimum_steps": 5000, "chance": 40},
+    {"species": 100, "name": "VOLTORB", "level": 15, "held_item": 0, "form": 0, "gender": 2, "moves": [33, 49, 209, 205], "minimum_steps": 3000, "chance": 60},
+    {"species": 109, "name": "KOFFING", "level": 13, "held_item": 0, "form": 0, "gender": 1, "moves": [33, 123, 108, 120], "minimum_steps": 1500, "chance": 75},
+    {"species": 88, "name": "GRIMER", "level": 13, "held_item": 0, "form": 0, "gender": 0, "moves": [1, 106, 189, 50], "minimum_steps": 1500, "chance": 92},
+    {"species": 19, "name": "RATTATA", "level": 16, "held_item": 0, "form": 0, "gender": 1, "moves": [116, 44, 228, 158], "minimum_steps": 0, "chance": 100},
+    {"species": 162, "name": "FURRET", "level": 15, "held_item": 0, "form": 0, "gender": 0, "moves": [193, 111, 98, 154], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 364, "name": "TM37", "minimum_steps": 5000, "chance": 20},
+    {"id": 55, "name": "GUARD SPEC.", "minimum_steps": 3000, "chance": 20},
+    {"id": 62, "name": "X SP. DEF", "minimum_steps": 2500, "chance": 10},
+    {"id": 2, "name": "ULTRA BALL", "minimum_steps": 2000, "chance": 20},
+    {"id": 157, "name": "LUM BERRY", "minimum_steps": 1500, "chance": 20},
+    {"id": 57, "name": "X ATTACK", "minimum_steps": 1000, "chance": 20},
+    {"id": 3, "name": "GREAT BALL", "minimum_steps": 750, "chance": 10},
+    {"id": 60, "name": "X ACCURACY", "minimum_steps": 500, "chance": 20},
+    {"id": 56, "name": "DIRE HIT", "minimum_steps": 100, "chance": 20},
+    {"id": 4, "name": "POKE BALL", "minimum_steps": 0, "chance": 100}
+  ]
+}

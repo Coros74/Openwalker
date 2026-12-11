@@ -20,7 +20,20 @@ constexpr int kRouteHeight = 24;
 struct WalkerSprites {
     std::array<SpriteView, 2> pokemon;
     SpriteView route;
+    std::array<SpriteView,2> small{};
+    std::array<std::array<SpriteView,2>,3> wildSmall{};
+    std::array<SpriteView,2> joiningLarge{};
     bool valid() const noexcept;
+};
+
+struct SessionView {
+    WalkerSprites sprites;
+    RouteData route;
+    SessionEncounters encounters;
+    std::string_view trainerName="DEMO";
+    Encounter companion{};
+    bool walkingPokemon=true;
+    std::uint8_t friendship=70;
 };
 
 enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Pending };
@@ -34,6 +47,10 @@ public:
                         bool walkingPokemon = true) noexcept
         : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random), encounters_(encounters), walkingPokemon_(walkingPokemon) {}
 
+    explicit WalkerGame(const SessionView& session, WalkState initial={},RandomSource* random=nullptr) noexcept
+        : WalkerGame(session.sprites,initial,session.route,random,session.encounters,session.walkingPokemon) {
+        trainerName_=session.trainerName; companion_=session.companion; friendship_=session.friendship;
+    }
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs, bool confirmHeld=false) noexcept;
     void addSteps(std::uint32_t count) noexcept { walk_.addSteps(count); }
@@ -41,6 +58,9 @@ public:
     void draw(Framebuffer& out) const noexcept;
 
     Screen screen() const noexcept { return screen_; }
+    std::string_view trainerName() const noexcept { return trainerName_; }
+    const Encounter& companion() const noexcept { return companion_; }
+    std::uint8_t friendship() const noexcept { return friendship_; }
     bool awake() const noexcept { return awake_; }
     const WalkerSettings& settings() const noexcept { return settings_; }
     SettingsPage settingsPage() const noexcept { return settingsPage_; }
@@ -74,6 +94,9 @@ private:
     ItemInventory inventory_;
     SessionEncounters encounters_;
     bool walkingPokemon_;
+    std::string_view trainerName_="DEMO";
+    Encounter companion_{};
+    std::uint8_t friendship_=70;
     RadarGame radar_;
     BattleGame battle_;
     CaptureInventory captures_;

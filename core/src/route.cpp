@@ -10,6 +10,11 @@ bool RouteData::validItems() const noexcept {
     return true;
 }
 
+bool RouteData::containsItem(ItemId id) const noexcept {
+    if(!id || !items) return false;
+    for(std::size_t i=0;i<itemCount;++i) if(items[i].id==id) return true;
+    return false;
+}
 std::string_view RouteData::itemName(ItemId id) const noexcept {
     if (id == 0) return "EMPTY";
     if (items) for (std::size_t i = 0; i < itemCount; ++i)

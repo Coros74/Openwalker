@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "9",
+  "name": "WARM BEACH",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 7500,
+  "background_id": 8,
+  "favored_types": [
+    12,
+    13,
+    16
+  ],
+  "encounters": [
+    {"species": 320, "name": "WAILMER", "level": 31, "held_item": 0, "form": 0, "gender": 1, "moves": [352, 54, 156, 362], "minimum_steps": 7000, "chance": 50},
+    {"species": 298, "name": "AZURILL", "level": 20, "held_item": 0, "form": 0, "gender": 1, "moves": [39, 145, 21, 55], "minimum_steps": 5000, "chance": 50},
+    {"species": 116, "name": "HORSEA", "level": 20, "held_item": 0, "form": 0, "gender": 1, "moves": [43, 55, 116, 61], "minimum_steps": 1500, "chance": 84},
+    {"species": 318, "name": "CARVANHA", "level": 26, "held_item": 0, "form": 0, "gender": 1, "moves": [423, 103, 207, 372], "minimum_steps": 1500, "chance": 84},
+    {"species": 118, "name": "GOLDEEN", "level": 22, "held_item": 0, "form": 0, "gender": 1, "moves": [346, 48, 30, 401], "minimum_steps": 0, "chance": 100},
+    {"species": 129, "name": "MAGIKARP", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [150, 33, 0, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 201, "name": "LIECHI BERRY", "minimum_steps": 8000, "chance": 5},
+    {"id": 82, "name": "FIRE STONE", "minimum_steps": 5000, "chance": 5},
+    {"id": 74, "name": "YELLOW SHARD", "minimum_steps": 4900, "chance": 20},
+    {"id": 73, "name": "BLUE SHARD", "minimum_steps": 4000, "chance": 20},
+    {"id": 93, "name": "HEART SCALE", "minimum_steps": 3000, "chance": 5},
+    {"id": 89, "name": "BIG PEARL", "minimum_steps": 2500, "chance": 5},
+    {"id": 28, "name": "REVIVE", "minimum_steps": 2000, "chance": 40},
+    {"id": 88, "name": "PEARL", "minimum_steps": 1000, "chance": 10},
+    {"id": 167, "name": "WEPEAR BERRY", "minimum_steps": 100, "chance": 20},
+    {"id": 30, "name": "FRESH WATER", "minimum_steps": 0, "chance": 100}
+  ]
+}

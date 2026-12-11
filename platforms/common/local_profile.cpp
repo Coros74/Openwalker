@@ -42,17 +42,24 @@ std::uint32_t crc(const ProfileBytes& data) noexcept {
     return ~v;
 }
 bool valid(const LocalProfile& p) noexcept {
-    const auto* course=hgss::course(p.courseId);
-    if(!course || p.seed>=86400 || !validWalkState(p.walker.walk)) return false;
-    WalkerGame game(demoSprites(),{},course->route(),nullptr,
-        hgss::selectEncounters(*course,p.seed,p.type1,p.type2));
-    return game.restore(p.walker);
+    // Only old prototype profiles use the HGSS demo route number/RTC seed.
+    if(!p.sessionFingerprint && (p.courseId>=27 || p.seed>=86400)) return false;
+    if(!validWalkState(p.walker.walk) || !p.walker.settings.valid()) return false;
+    bool gap=false;
+    for(auto id:p.walker.items) { if(!id) gap=true; else if(gap) return false; }
+    gap=false;
+    for(auto id:p.walker.captures) {
+        if(id==kEmptyCapture) gap=true; else if(gap || id>=3) return false;
+    }
+    // Membership in the route and encounter records is checked transactionally
+    // by WalkerGame::restore after the matching session file has been loaded.
+    return true;
 }
 }
 ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     Writer w;
     w.put(0x31585750u); // PWX1 little endian
-    w.put(2,2); w.put(p.generation,8); w.put(p.courseId,1);
+    w.put(3,2); w.put(p.generation,8); w.put(p.courseId,1);
     w.put(p.seed); w.put(p.type1,1); w.put(p.type2,1);
     w.put(p.systemSteps.has_value(),1); w.put(p.systemSteps.value_or(0));
     w.put(p.walker.rng); w.put(p.walker.walkingPokemon,1);
@@ -71,6 +78,7 @@ ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     for(auto id:p.walker.items) w.put(id,2);
     for(auto id:p.walker.captures) w.put(id,1);
     w.put(p.walker.settings.volume,1); w.put(p.walker.settings.contrast,1);
+    w.put(p.sessionFingerprint,8);
     w.i=kCrcOffset; w.put(crc(w.data));
     return w.data;
 }
@@ -80,7 +88,7 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept {
     Reader r{bytes};
     if(r.get()!=0x31585750u) return std::nullopt;
     const auto version=r.get(2);
-    if(version!=1 && version!=2) return std::nullopt;
+    if(version<1 || version>3) return std::nullopt;
     LocalProfile p;
     p.generation=r.get(8); p.courseId=static_cast<std::uint8_t>(r.get(1)); p.seed=static_cast<std::uint32_t>(r.get());
     p.type1=static_cast<std::uint8_t>(r.get(1)); p.type2=static_cast<std::uint8_t>(r.get(1));
@@ -105,6 +113,7 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes) noexcept {
     for(auto& id:p.walker.items) id=r.get(2);
     for(auto& id:p.walker.captures) id=r.get(1);
     if(version>=2) { p.walker.settings.volume=r.get(1); p.walker.settings.contrast=r.get(1); }
+    if(version>=3) p.sessionFingerprint=r.get(8);
     if(!valid(p)) return std::nullopt;
     return p;
 }
@@ -152,5 +161,82 @@ bool ProfileStore::save(LocalProfile& profile) {
     if(!ok) return false;
     active_=destination; profile=next; last_=data;
     return true;
+}
+namespace {
+enum class ReadStatus { Missing,Read,Invalid };
+ReadStatus readDocument(const std::string& path,std::string& data) {
+    auto* file=std::fopen(path.c_str(),"rb");
+    if(!file) return errno==ENOENT?ReadStatus::Missing:ReadStatus::Invalid;
+    data.clear();
+    char block[4096];
+    bool ok=true;
+    while(true) {
+        const auto n=std::fread(block,1,sizeof(block),file);
+        if(data.size()+n>kMaxSessionBytes) { ok=false;break; }
+        data.append(block,n);
+        if(n<sizeof(block)) { if(std::ferror(file)) ok=false; break; }
+    }
+    std::fclose(file);
+    return ok?ReadStatus::Read:ReadStatus::Invalid;
+}
+bool retainDocument(const std::string& path,std::string_view document) {
+    const auto temp=path+".tmp";
+    auto* file=std::fopen(temp.c_str(),"wb");
+    if(!file) return false;
+    bool ok=std::fwrite(document.data(),1,document.size(),file)==document.size() && std::fflush(file)==0;
+#if defined(_WIN32)
+    if(ok) ok=_commit(_fileno(file))==0;
+#elif !defined(__3DS__)
+    if(ok) ok=fsync(fileno(file))==0;
+#endif
+    if(std::fclose(file)!=0) ok=false;
+    std::string existing;
+    // Single profile writer is supported; never replace an existing cache.
+    if(ok && readDocument(path,existing)==ReadStatus::Missing) ok=std::rename(temp.c_str(),path.c_str())==0;
+    else ok=false;
+    if(!ok) std::remove(temp.c_str());
+    return ok;
+}
+}
+std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
+    const char* base,const char* incoming,bool incomingOptional,
+    std::string_view demo,std::string& error) {
+    error.clear();
+    const auto fail=[&](const char* why)->std::unique_ptr<WalkSession>{error=why;return {};};
+    std::string cached,provided;
+    std::string cachePath;
+    ReadStatus cache=ReadStatus::Missing;
+    if(base) {cachePath=std::string(base)+".session.json"; cache=readDocument(cachePath,cached);}
+    if(cache==ReadStatus::Invalid) return fail("cached walk session is unreadable");
+    ReadStatus input=ReadStatus::Missing;
+    if(incoming) {
+        input=readDocument(incoming,provided);
+        if(input==ReadStatus::Invalid || (input==ReadStatus::Missing && !incomingOptional))
+            return fail("incoming session missing or unreadable");
+    }
+    if(profile.sessionFingerprint && cache!=ReadStatus::Read)
+        return fail("retained session file is missing; checkpoint preserved");
+    if(cache==ReadStatus::Read) {
+        auto session=parseWalkSession(cached,error);
+        if(!session) return {};
+        if(profile.sessionFingerprint && profile.sessionFingerprint!=session->fingerprint())
+            return fail("cached session does not match checkpoint; files preserved");
+        if(loaded && !profile.sessionFingerprint && cached!=demo)
+            return fail("legacy checkpoint and cached session differ; files preserved");
+        if(input==ReadStatus::Read && provided!=cached)
+            return fail("profile already belongs to a different session");
+        profile.sessionFingerprint=session->fingerprint();
+        if(!loaded) profile.walker.walkingPokemon=session->view().walkingPokemon;
+        return session;
+    }
+    if(loaded && input==ReadStatus::Read) return fail("existing profile cannot change session");
+    const std::string_view source=input==ReadStatus::Read?std::string_view(provided):demo;
+    auto session=parseWalkSession(source,error);
+    if(!session) return {};
+    if(base && !retainDocument(cachePath,session->document()))
+        return fail("unable to retain session; checkpoint preserved");
+    profile.sessionFingerprint=session->fingerprint();
+    if(!loaded) profile.walker.walkingPokemon=session->view().walkingPokemon;
+    return session;
 }
 }

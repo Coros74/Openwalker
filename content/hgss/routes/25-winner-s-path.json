@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "25",
+  "name": "WINNER'S PATH",
+  "unlock_kind": "External",
+  "unlock_watts": 0,
+  "background_id": 5,
+  "favored_types": [
+    17,
+    13,
+    1
+  ],
+  "encounters": [
+    {"species": 446, "name": "MUNCHLAX", "level": 5, "held_item": 234, "form": 0, "gender": 0, "moves": [118, 33, 111, 120], "minimum_steps": 8000, "chance": 5},
+    {"species": 374, "name": "BELDUM", "level": 5, "held_item": 191, "form": 0, "gender": 2, "moves": [36, 428, 442, 334], "minimum_steps": 8000, "chance": 20},
+    {"species": 116, "name": "HORSEA", "level": 5, "held_item": 235, "form": 0, "gender": 0, "moves": [145, 108, 330, 0], "minimum_steps": 3000, "chance": 55},
+    {"species": 355, "name": "DUSKULL", "level": 5, "held_item": 325, "form": 0, "gender": 0, "moves": [43, 101, 286, 0], "minimum_steps": 3000, "chance": 55},
+    {"species": 129, "name": "MAGIKARP", "level": 5, "held_item": 186, "form": 0, "gender": 0, "moves": [150, 340, 0, 0], "minimum_steps": 0, "chance": 100},
+    {"species": 436, "name": "BRONZOR", "level": 5, "held_item": 184, "form": 0, "gender": 2, "moves": [33, 93, 433, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 275, "name": "FOCUS SASH", "minimum_steps": 10000, "chance": 3},
+    {"id": 287, "name": "CHOICE SCARF", "minimum_steps": 9000, "chance": 3},
+    {"id": 220, "name": "CHOICE BAND", "minimum_steps": 8000, "chance": 3},
+    {"id": 297, "name": "CHOICE SPECS", "minimum_steps": 7000, "chance": 3},
+    {"id": 271, "name": "POWER HERB", "minimum_steps": 6000, "chance": 3},
+    {"id": 214, "name": "WHITE HERB", "minimum_steps": 5000, "chance": 3},
+    {"id": 158, "name": "SITRUS BERRY", "minimum_steps": 2000, "chance": 20},
+    {"id": 157, "name": "LUM BERRY", "minimum_steps": 1000, "chance": 20},
+    {"id": 156, "name": "PERSIM BERRY", "minimum_steps": 500, "chance": 50},
+    {"id": 150, "name": "CHESTO BERRY", "minimum_steps": 0, "chance": 100}
+  ]
+}

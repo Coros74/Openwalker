@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "12",
+  "name": "SCARY CAVE",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 20000,
+  "background_id": 6,
+  "favored_types": [
+    17,
+    7,
+    5
+  ],
+  "encounters": [
+    {"species": 105, "name": "MAROWAK", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [155, 99, 206, 37], "minimum_steps": 5000, "chance": 45},
+    {"species": 128, "name": "TAUROS", "level": 30, "held_item": 0, "form": 0, "gender": 0, "moves": [228, 156, 371, 428], "minimum_steps": 5000, "chance": 45},
+    {"species": 42, "name": "GOLBAT", "level": 33, "held_item": 0, "form": 0, "gender": 0, "moves": [17, 109, 314, 212], "minimum_steps": 500, "chance": 65},
+    {"species": 177, "name": "NATU", "level": 24, "held_item": 0, "form": 0, "gender": 1, "moves": [100, 357, 382, 109], "minimum_steps": 1000, "chance": 55},
+    {"species": 66, "name": "MACHOP", "level": 13, "held_item": 0, "form": 0, "gender": 0, "moves": [43, 116, 2, 418], "minimum_steps": 0, "chance": 100},
+    {"species": 92, "name": "GASTLY", "level": 15, "held_item": 0, "form": 0, "gender": 1, "moves": [212, 174, 101, 180], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 204, "name": "PETAYA BERRY", "minimum_steps": 8000, "chance": 5},
+    {"id": 47, "name": "IRON", "minimum_steps": 4900, "chance": 5},
+    {"id": 258, "name": "THICK CLUB", "minimum_steps": 4500, "chance": 5},
+    {"id": 13, "name": "DUSK BALL", "minimum_steps": 4000, "chance": 20},
+    {"id": 73, "name": "BLUE SHARD", "minimum_steps": 3900, "chance": 20},
+    {"id": 54, "name": "OLD GATEAU", "minimum_steps": 3500, "chance": 5},
+    {"id": 75, "name": "GREEN SHARD", "minimum_steps": 2000, "chance": 20},
+    {"id": 74, "name": "YELLOW SHARD", "minimum_steps": 1500, "chance": 20},
+    {"id": 72, "name": "RED SHARD", "minimum_steps": 1000, "chance": 20},
+    {"id": 79, "name": "REPEL", "minimum_steps": 0, "chance": 100}
+  ]
+}

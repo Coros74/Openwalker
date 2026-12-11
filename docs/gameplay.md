@@ -98,3 +98,24 @@ Regression tests round-trip every checkpoint field and verify persisted session/
 - [Power timers](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/include/application/pw_power.h) and [held input](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_player_input.c): display starts interactive for 60 seconds, later input edges renew for 90 seconds. After timeout the LCD is blank, game rendering and interactive minigame timers stop, but the real step/clock providers continue. Hold Confirm for nominal 500 ms (per accessory manual); short presses or directional buttons cannot wake, and waking does not also select the current option. A continuously held center across timeout must first be released. Both desktop and 3DS report held level separately from press events. Virtual screen blanking is implemented, not actual platform power-off.
 - `StepSource::pollSteps()` is a separate platform-neutral delta interface: desktop debug injection and 3DS PTMU are independent implementations; the game only receives credited steps. `Controller` supplies logical edges and held center, `AudioOutput` receives cues/volume, and clock/display remain independent. Future Android NDK/JNI frontend can use the [Android hardware step counter](https://developer.android.com/reference/android/hardware/Sensor#TYPE_STEP_COUNTER) while registered with activity recognition permission; Wear OS can use [Health Services passive background monitoring](https://developer.android.com/health-and-fitness/health-services/monitor-background). Android background services, reboot and watch daily resets belong in those adapters, not the walker game. No transport, phone or watch frontend is implemented in this milestone.
 - Regression tests cover volume wrap, contrast clamps, audio preview, palette, exact inactivity/hold boundaries, released holds, step/time changes while asleep, screen retention, settings persistence and legacy profile migration. SDL smoke drives held center from actual queued key transitions.
+
+## Host-supplied route and sprite data
+
+The original [reverse-engineered memory map](https://dmitry.gr/?proj=28.+pokewalker&r=05.Projects)
+shows the transferred course record, route tile, companion large/small animation,
+three selected wild small animations and Group C large animation retained in
+the device's EEPROM. Independent [transfer research](https://github.com/Pusty/PokewalkerUtils)
+confirmed that the DS sends the asset memory. PokewalkerX now follows the same
+separation: host catalogs and importable sprite packs produce the selected
+session, and the portable walker consumes only the owned selected data.
+
+The 27 original course records are individual canonical JSON files. A generated
+demo table remains available as an optional host convenience and for migrating
+earlier test profiles; a session-only build does not link it. The C++ core and
+local profile codec do not depend on the HGSS content library. The same engine
+can play an entirely fictional catalog with unknown species and item IDs, and
+renders imported indexed sprite frames in Home and battles/capture screens.
+The full validated session document is retained with the version 3 local
+checkpoint; its fingerprint prevents accidental mismatches on restart. See
+[session format and import examples](session-format.md). No save handler,
+transport or real game modification has been added.

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "11",
+  "name": "TREEHOUSE",
+  "unlock_kind": "NationalDexWatts",
+  "unlock_watts": 15000,
+  "background_id": 2,
+  "favored_types": [
+    10,
+    15,
+    2
+  ],
+  "encounters": [
+    {"species": 352, "name": "KECLEON", "level": 30, "held_item": 0, "form": 0, "gender": 0, "moves": [364, 60, 425, 163], "minimum_steps": 5000, "chance": 30},
+    {"species": 351, "name": "CASTFORM", "level": 30, "held_item": 0, "form": 0, "gender": 1, "moves": [240, 241, 258, 311], "minimum_steps": 5000, "chance": 30},
+    {"species": 203, "name": "GIRAFARIG", "level": 28, "held_item": 0, "form": 0, "gender": 1, "moves": [97, 60, 226, 372], "minimum_steps": 1000, "chance": 85},
+    {"species": 234, "name": "STANTLER", "level": 28, "held_item": 0, "form": 0, "gender": 1, "moves": [95, 23, 109, 347], "minimum_steps": 1000, "chance": 85},
+    {"species": 44, "name": "GLOOM", "level": 14, "held_item": 0, "form": 0, "gender": 1, "moves": [71, 230, 51, 77], "minimum_steps": 0, "chance": 100},
+    {"species": 70, "name": "WEEPINBELL", "level": 13, "held_item": 0, "form": 0, "gender": 0, "moves": [22, 74, 35, 79], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 203, "name": "SALAC BERRY", "minimum_steps": 8000, "chance": 5},
+    {"id": 49, "name": "CALCIUM", "minimum_steps": 4500, "chance": 10},
+    {"id": 41, "name": "MAX ELIXIR", "minimum_steps": 4000, "chance": 3},
+    {"id": 39, "name": "MAX ETHER", "minimum_steps": 3000, "chance": 5},
+    {"id": 24, "name": "MAX POTION", "minimum_steps": 3500, "chance": 20},
+    {"id": 38, "name": "ETHER", "minimum_steps": 2000, "chance": 5},
+    {"id": 37, "name": "REVIVAL HERB", "minimum_steps": 1000, "chance": 20},
+    {"id": 36, "name": "HEAL POWDER", "minimum_steps": 500, "chance": 20},
+    {"id": 35, "name": "ENERGY ROOT", "minimum_steps": 100, "chance": 20},
+    {"id": 34, "name": "ENERGYPOWDER", "minimum_steps": 0, "chance": 100}
+  ]
+}

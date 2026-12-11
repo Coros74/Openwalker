@@ -14,9 +14,12 @@ struct Encounter {
     std::array<std::uint16_t,4> moves{};
     std::uint32_t minimumSteps = 0;
     std::uint8_t chance = 0;
+    bool shiny = false;
 };
 using SessionEncounters = std::array<Encounter,3>;
 using EncounterPairs = std::array<Encounter,6>;
+bool sameEncounter(const Encounter& a,const Encounter& b) noexcept;
+int encounterIndex(const SessionEncounters& entries,const Encounter& entry) noexcept;
 bool validEncounters(const SessionEncounters& entries) noexcept;
 int chooseEncounter(const SessionEncounters& entries, std::uint32_t steps,
                     RandomSource& random) noexcept;

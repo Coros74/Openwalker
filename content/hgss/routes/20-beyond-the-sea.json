@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "20",
+  "name": "BEYOND THE SEA",
+  "unlock_kind": "External",
+  "unlock_watts": 0,
+  "background_id": 8,
+  "favored_types": [
+    12,
+    13,
+    16
+  ],
+  "encounters": [
+    {"species": 120, "name": "STARYU", "level": 18, "held_item": 84, "form": 0, "gender": 0, "moves": [55, 229, 105, 113], "minimum_steps": 5000, "chance": 20},
+    {"species": 224, "name": "OCTILLERY", "level": 19, "held_item": 230, "form": 0, "gender": 1, "moves": [60, 62, 61, 324], "minimum_steps": 5000, "chance": 5},
+    {"species": 116, "name": "HORSEA", "level": 15, "held_item": 0, "form": 0, "gender": 0, "moves": [108, 43, 55, 116], "minimum_steps": 2500, "chance": 55},
+    {"species": 222, "name": "CORSOLA", "level": 16, "held_item": 0, "form": 0, "gender": 1, "moves": [106, 145, 105, 287], "minimum_steps": 2500, "chance": 55},
+    {"species": 223, "name": "REMORAID", "level": 14, "held_item": 0, "form": 0, "gender": 0, "moves": [55, 199, 60, 62], "minimum_steps": 0, "chance": 100},
+    {"species": 170, "name": "CHINCHOU", "level": 12, "held_item": 0, "form": 0, "gender": 1, "moves": [48, 86, 175, 55], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 200, "name": "CHILAN BERRY", "minimum_steps": 5000, "chance": 20},
+    {"id": 199, "name": "BABIRI BERRY", "minimum_steps": 4500, "chance": 20},
+    {"id": 198, "name": "COLBUR BERRY", "minimum_steps": 4000, "chance": 20},
+    {"id": 197, "name": "HABAN BERRY", "minimum_steps": 3500, "chance": 20},
+    {"id": 196, "name": "KASIB BERRY", "minimum_steps": 3000, "chance": 20},
+    {"id": 170, "name": "KELPSY BERRY", "minimum_steps": 2500, "chance": 20},
+    {"id": 180, "name": "PAMTRE BERRY", "minimum_steps": 2000, "chance": 20},
+    {"id": 179, "name": "SPELON BERRY", "minimum_steps": 1500, "chance": 20},
+    {"id": 169, "name": "POMEG BERRY", "minimum_steps": 1000, "chance": 20},
+    {"id": 90, "name": "STARDUST", "minimum_steps": 0, "chance": 100}
+  ]
+}

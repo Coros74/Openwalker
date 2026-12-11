@@ -1,6 +1,11 @@
 #include <SDL.h>
 #include "pwx/walker.hpp"
+#ifndef PWX_WITH_HGSS_DEMO
+#define PWX_WITH_HGSS_DEMO 1
+#endif
+#if PWX_WITH_HGSS_DEMO
 #include "pwx/hgss/routes.hpp"
+#endif
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
 #include "../common/tone.hpp"
@@ -198,20 +203,22 @@ bool pushKey(SDL_Keycode key, bool down=true) {
     return SDL_PushEvent(&event) == 1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, const pwx::hgss::Course& course, std::uint32_t steps, const char* profilePath, bool demoOverride) {
+int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession) {
     SimulatedSteps stepSource;
     SDLController controller(stepSource);
     SDLAudio audio;
     controller.setRenderer(renderer);
     pwx::platform::LocalProfile profile;
-    profile.courseId=course.id;
+    profile.courseId=courseId;
     profile.seed=pwx::platform::localSeconds();
     profile.walker.walk.addSteps(steps); // demo step source, not a real save
     profile.walker.rng=static_cast<std::uint32_t>(SDL_GetPerformanceCounter());
     std::optional<pwx::platform::ProfileStore> store;
+    bool loadedProfile=false;
     if(profilePath) {
         store.emplace(profilePath);
         const auto loaded=store->load(profile);
+        loadedProfile=loaded==pwx::platform::LoadProfile::Loaded;
         if(loaded==pwx::platform::LoadProfile::Invalid ||
            (loaded==pwx::platform::LoadProfile::Loaded && demoOverride)) {
             const char* error=loaded==pwx::platform::LoadProfile::Invalid?
@@ -222,9 +229,23 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
             return 1;
         }
     }
-    const auto& activeCourse=*pwx::hgss::course(profile.courseId);
-    pwx::WalkerGame game(pwx::demoSprites(),{},activeCourse.route(),nullptr,
-        pwx::hgss::selectEncounters(activeCourse,profile.seed,profile.type1,profile.type2));
+    std::string demo;
+#if PWX_WITH_HGSS_DEMO
+    if(!profile.sessionFingerprint) {
+        const auto* activeCourse=pwx::hgss::course(profile.courseId);
+        if(!activeCourse) return 1;
+        demo=pwx::makeDemoSessionJson("hgss",std::to_string(activeCourse->id),activeCourse->route(),
+            pwx::hgss::selectEncounters(*activeCourse,profile.seed,profile.type1,profile.type2));
+    }
+#endif
+    std::string error;
+    auto session=pwx::platform::prepareSession(profile,loadedProfile,profilePath,incomingSession,false,demo,error);
+    if(!session) {
+        std::fprintf(stderr,"Session error: %s\n",error.c_str());
+        if(!smoke && !snapshot) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"PokewalkerX session",error.c_str(),nullptr);
+        return 1;
+    }
+    pwx::WalkerGame game(session->view());
     if(!game.restore(profile.walker)) return 1;
     game.setAudioOutput(&audio);
     pwx::Framebuffer framebuffer;
@@ -334,20 +355,26 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
 int main(int argc, char** argv) {
     bool smoke=false, dowsingSnapshot=false, demoOverride=false;
     const char* explicitProfile=nullptr;
+    const char* incomingSession=nullptr;
+    bool explicitCourse=false;
     const char* snapshot=nullptr;
-    const auto* selected=pwx::hgss::course(0);
+    std::uint8_t selected=0;
     std::uint32_t steps=367;
     const auto usage=[] {
-        std::fprintf(stderr,"Usage: PokewalkerX [--profile BASE] [--course 0-26] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+        std::fprintf(stderr,"Usage: PokewalkerX [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
                             "       PokewalkerX --list-courses\n");
         return 2;
     };
     if(argc==2 && std::string_view(argv[1])=="--list-courses") {
+#if PWX_WITH_HGSS_DEMO
         for(const auto& course:pwx::hgss::courses()) {
             std::printf("%2u  %.*s\n",static_cast<unsigned>(course.id),
                 static_cast<int>(course.name.size()),course.name.data());
         }
         return 0;
+#else
+        std::fprintf(stderr,"Demo catalog disabled. Supply --session FILE.\n"); return 2;
+#endif
     }
     for(int i=1;i<argc;++i) {
         const std::string_view arg=argv[i];
@@ -355,6 +382,10 @@ int main(int argc, char** argv) {
         if(arg=="--snapshot" || arg=="--snapshot-dowsing") {
             if(snapshot || i+1>=argc) return usage();
             snapshot=argv[++i]; dowsingSnapshot=arg=="--snapshot-dowsing"; continue;
+        }
+        if(arg=="--session") {
+            if(incomingSession || i+1>=argc) return usage();
+            incomingSession=argv[++i]; if(!*incomingSession) return usage(); demoOverride=true; continue;
         }
         if(arg=="--profile") {
             if(explicitProfile || i+1>=argc) return usage();
@@ -367,13 +398,21 @@ int main(int argc, char** argv) {
             std::uint32_t number=0;
             const auto parsed=std::from_chars(value.data(),value.data()+value.size(),number);
             if(parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size()) return usage();
-            if(arg=="--course") { selected=pwx::hgss::course(number); if(!selected) return usage(); }
+            if(arg=="--course") {
+#if PWX_WITH_HGSS_DEMO
+                explicitCourse=true;
+                if(!pwx::hgss::course(number)) return usage();
+                selected=static_cast<std::uint8_t>(number);
+#else
+                return usage();
+#endif
+            }
             else { if(number>99999) return usage(); steps=number; }
             continue;
         }
         return usage();
     }
-    if((smoke && (snapshot || demoOverride || explicitProfile)) || (snapshot && explicitProfile)) return usage();
+    if((smoke && (snapshot || demoOverride || explicitProfile)) || (snapshot && explicitProfile) || (explicitCourse && incomingSession)) return usage();
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL init failed: %s\n", SDL_GetError()); return 1;
@@ -398,7 +437,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"Unable to locate local profile directory.\n");
     } else if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
         SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, *selected, steps,profilePath,demoOverride);
+        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession);
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());
     }

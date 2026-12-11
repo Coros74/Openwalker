@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "catalog": "hgss",
+  "species_namespace": "national",
+  "id": "3",
+  "name": "BEAUTIFUL BEACH",
+  "unlock_kind": "Watts",
+  "unlock_watts": 200,
+  "background_id": 8,
+  "favored_types": [
+    12,
+    13,
+    16
+  ],
+  "encounters": [
+    {"species": 54, "name": "PSYDUCK", "level": 10, "held_item": 0, "form": 0, "gender": 1, "moves": [346, 10, 39, 55], "minimum_steps": 4000, "chance": 70},
+    {"species": 120, "name": "STARYU", "level": 10, "held_item": 0, "form": 0, "gender": 2, "moves": [33, 106, 55, 229], "minimum_steps": 5000, "chance": 60},
+    {"species": 79, "name": "SLOWPOKE", "level": 8, "held_item": 0, "form": 0, "gender": 0, "moves": [174, 281, 33, 45], "minimum_steps": 1000, "chance": 87},
+    {"species": 60, "name": "POLIWAG", "level": 8, "held_item": 0, "form": 0, "gender": 0, "moves": [346, 145, 95, 0], "minimum_steps": 1500, "chance": 87},
+    {"species": 191, "name": "SUNKERN", "level": 6, "held_item": 0, "form": 0, "gender": 1, "moves": [71, 74, 72, 0], "minimum_steps": 0, "chance": 100},
+    {"species": 194, "name": "WOOPER", "level": 6, "held_item": 0, "form": 0, "gender": 0, "moves": [55, 39, 300, 0], "minimum_steps": 0, "chance": 100}
+  ],
+  "items": [
+    {"id": 7, "name": "DIVE BALL", "minimum_steps": 5000, "chance": 30},
+    {"id": 89, "name": "BIG PEARL", "minimum_steps": 4000, "chance": 20},
+    {"id": 73, "name": "BLUE SHARD", "minimum_steps": 3000, "chance": 20},
+    {"id": 93, "name": "HEART SCALE", "minimum_steps": 2000, "chance": 20},
+    {"id": 154, "name": "LEPPA BERRY", "minimum_steps": 1800, "chance": 20},
+    {"id": 27, "name": "FULL HEAL", "minimum_steps": 1500, "chance": 30},
+    {"id": 153, "name": "ASPEAR BERRY", "minimum_steps": 1000, "chance": 20},
+    {"id": 31, "name": "SODA POP", "minimum_steps": 800, "chance": 50},
+    {"id": 152, "name": "RAWST BERRY", "minimum_steps": 100, "chance": 40},
+    {"id": 30, "name": "FRESH WATER", "minimum_steps": 0, "chance": 100}
+  ]
+}
