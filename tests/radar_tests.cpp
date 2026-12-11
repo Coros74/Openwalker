@@ -1,0 +1,143 @@
+#include "pwx/walker.hpp"
+#include "pwx/hgss/routes.hpp"
+#include <cstdlib>
+#include <iostream>
+#include <vector>
+namespace {
+void check(bool yes,const char* reason) { if(!yes) { std::cerr<<"FAIL: "<<reason<<'\n'; std::exit(1); } }
+class Sequence final : public pwx::RandomSource {
+public:
+    Sequence(std::initializer_list<std::uint32_t> v):values(v){}
+    std::uint32_t next() noexcept override {
+        check(index<values.size(),"unexpected RNG draw");
+        return values[index++];
+    }
+    std::vector<std::uint32_t> values;
+    std::size_t index=0;
+};
+}
+int main() {
+    using namespace pwx;
+    const auto entries=hgss::refreshingFieldEncounters(0);
+    auto favored=hgss::refreshingFieldEncounters(0,255,6);
+    check(validEncounters(entries),"valid three-session encounter records");
+    for(int i=0;i<3;++i) {
+        check(entries[i].species==hgss::refreshingFieldPairs()[2*i].species ||
+              entries[i].species==hgss::refreshingFieldPairs()[2*i+1].species,"one per pair");
+        check(favored[i].species==entries[i].species &&
+              favored[i].minimumSteps==entries[i].minimumSteps*75/100,"type modifier without reroll");
+    }
+    Sequence gates{0,0,0,99};
+    check(chooseEncounter(entries,0,gates)==2,"step gate C");
+    check(chooseEncounter(entries,500,gates)==1,"step gate B");
+    check(chooseEncounter(entries,3000,gates)==0,"step gate A");
+    check(chooseEncounter(entries,3000,gates)==2 && gates.index==4,"shared roll and fallback");
+
+    RadarGame radar;
+    WalkState walk;
+    Sequence r{0,0,64,0,96};
+    check(radar.begin(walk,entries,false,r)==RadarStart::NoPokemon,"no walking Pokemon");
+    check(radar.begin(walk,{},true,r)==RadarStart::NoRoute,"missing route");
+    check(radar.begin(walk,entries,true,r)==RadarStart::NotEnoughWatts && r.index==0,"no fee or draw on admission failure");
+    walk.steps=500; walk.watts=15;
+    check(radar.begin(walk,entries,true,r)==RadarStart::Started && walk.watts==5 &&
+          radar.group()==1 && radar.rounds()==2,"one fee and B requires two correct patches");
+    check(radar.visiblePatch()==-1 && radar.cursor()==0,"hidden initial patch");
+    radar.press(Button::Confirm);
+    check(radar.phase()==RadarPhase::Searching,"wrong initial guess may retry");
+    radar.tick(156,r); check(radar.visiblePatch()==-1,"five poll delay");
+    radar.tick(1,r); check(radar.visiblePatch()==2,"visible after five polls");
+    radar.press(Button::Left); radar.press(Button::Left);
+    check(radar.cursor()==2,"cursor wraps");
+    radar.press(Button::Confirm); check(radar.phase()==RadarPhase::Reveal,"correct guess");
+    radar.tick(499,r); check(radar.phase()==RadarPhase::Reveal,"16 polls for reveal");
+    radar.tick(1,r); check(radar.phase()==RadarPhase::Searching && radar.round()==1 &&
+                           radar.visiblePatch()==-1,"next round hidden");
+    radar.tick(500,r); check(radar.visiblePatch()==3,"next random patch");
+    radar.press(Button::Confirm);
+    check(radar.phase()==RadarPhase::Escaped,"wrong later guess ends radar");
+    radar.press(Button::Left); check(radar.phase()==RadarPhase::Complete,"ack ends search");
+    Sequence timeout{0,0,0};
+    walk.watts=10; walk.steps=0;
+    radar.begin(walk,entries,true,timeout);
+    radar.tick(2156,timeout); check(radar.phase()==RadarPhase::Searching,"first response window lasts 64 polls");
+    radar.tick(1,timeout); check(radar.phase()==RadarPhase::Escaped,"timeout at exact boundary");
+    Sequence win{0,0,32};
+    walk.watts=10;
+    radar.begin(walk,entries,true,win);
+    radar.press(Button::Right); radar.press(Button::Confirm);
+    radar.tick(500,win);
+    check(radar.phase()==RadarPhase::Battle && radar.encounter().species==entries[2].species,"hidden confirm and battle transition");
+
+    BattleGame battle; CaptureInventory captured;
+    const auto opponent=entries[2];
+    auto open=[&](Sequence& random){battle.begin(opponent);battle.press(Button::Confirm,walk,captured,random);};
+    Sequence fight{80u*8,0,20u*8,60u*8};
+    open(fight);
+    battle.press(Button::Left,walk,captured,fight); battle.tick(1000,walk,fight);
+    check(battle.playerHp()==3 && battle.opponentHp()==3 && battle.outcome()==BattleOutcome::Hit,"ordinary hit and enemy response");
+    battle.press(Button::Left,walk,captured,fight); battle.tick(1000,walk,fight);
+    check(battle.playerHp()==2 && battle.opponentHp()==1 && battle.outcome()==BattleOutcome::Critical,"critical and reply");
+    battle.press(Button::Right,walk,captured,fight); battle.tick(1000,walk,fight);
+    check(battle.outcome()==BattleOutcome::Stare && battle.playerHp()==2 && battle.opponentHp()==1,"stare after critical");
+    battle.press(Button::Right,walk,captured,fight); battle.tick(1000,walk,fight);
+    check(battle.outcome()==BattleOutcome::Stare,"stare row changes probability");
+
+    Sequence counter{99u*8,99u*8,99u*8,99u*8};
+    open(counter);
+    for(int i=0;i<4;++i){battle.press(Button::Right,walk,captured,counter);battle.tick(1000,walk,counter);}
+    check(battle.phase()==BattlePhase::Escaped && battle.outcome()==BattleOutcome::Fainted &&
+          battle.playerHp()==4 && battle.opponentHp()==0,"counter avoids damage, cannot catch fainted opponent");
+
+    Sequence loss{30u*8,30u*8,30u*8,30u*8};
+    open(loss); walk.watts=6;
+    for(int i=0;i<4;++i){battle.press(Button::Left,walk,captured,loss);battle.tick(1000,walk,loss);}
+    check(battle.phase()==BattlePhase::Lost && battle.playerHp()==0 && walk.watts==0 && battle.wattsLost()==6,"defeat loss bounded by watts");
+
+    Sequence flee{0};
+    open(flee); battle.press(Button::Right,walk,captured,flee); battle.tick(1000,walk,flee);
+    check(battle.phase()==BattlePhase::Escaped && battle.outcome()==BattleOutcome::Fled,"evading can cause escape");
+
+    Sequence failed{0,55u*8,56u*8};
+    open(failed); battle.press(Button::Confirm,walk,captured,failed);
+    battle.tick(1500,walk,failed);
+    check(battle.phase()==BattlePhase::Escaped && battle.shakes()==1 && captured.count()==0,"capture threshold exclusive, fail flees");
+
+    for(int i=0;i<4;++i) {
+        Sequence success{99u*8,55u*8,55u*8,55u*8};
+        open(success); battle.press(Button::Confirm,walk,captured,success);
+        battle.tick(2250,walk,success);
+        check(battle.phase()==BattlePhase::Caught && battle.shakes()==3,"all three shakes pass");
+        battle.press(Button::Confirm,walk,captured,success);
+        if(i<3) check(battle.phase()==BattlePhase::Complete && captured.count()==static_cast<unsigned>(i+1),"store capture exactly once");
+        else {
+            check(battle.phase()==BattlePhase::Replace && battle.replacementSlot()==1,"fourth capture replacement");
+            battle.press(Button::Left,walk,captured,success); battle.press(Button::Left,walk,captured,success);
+            check(battle.phase()==BattlePhase::Complete && captured.count()==3,"decline fourth capture");
+        }
+    }
+    Sequence replace{0,0,0,0};
+    battle.begin(entries[0]); battle.press(Button::Confirm,walk,captured,replace);
+    battle.press(Button::Confirm,walk,captured,replace); battle.tick(2250,walk,replace);
+    battle.press(Button::Confirm,walk,captured,replace);
+    battle.press(Button::Right,walk,captured,replace); battle.press(Button::Right,walk,captured,replace);
+    battle.press(Button::Confirm,walk,captured,replace);
+    check(captured.slots()[2].species==entries[0].species && captured.slots()[0].species==opponent.species,"replace only selected slot");
+
+    Sequence integrated{0,0,0,0,0,0,0};
+    WalkState initial; initial.watts=10;
+    WalkerGame game(demoSprites(),initial,hgss::refreshingField(),&integrated,entries);
+    game.press(Button::Right); game.press(Button::Confirm);
+    check(game.screen()==Screen::Radar && game.walkState().watts==0,"radar opened through menu");
+    Framebuffer fb; game.draw(fb);
+    game.press(Button::Confirm); game.tick(500);
+    check(game.screen()==Screen::Battle,"battle automatically opens");
+    game.draw(fb);
+    game.press(Button::Confirm); game.press(Button::Confirm); game.tick(2250); game.draw(fb);
+    game.press(Button::Confirm);
+    check(game.screen()==Screen::Home && game.captures().count()==1 && game.inventory().count()==0,"capture separate from items");
+    game.press(Button::Left); game.press(Button::Left); game.press(Button::Confirm);
+    game.press(Button::Right); game.draw(fb);
+    check(game.screen()==Screen::Inventory && game.inventoryPage()==1,"captured Pokemon view");
+    std::cout<<"All Radar, battle and encounter tests passed\n";
+}

@@ -4,6 +4,7 @@
 #include "../common/system_clock.hpp"
 #include <array>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <optional>
 
@@ -154,7 +155,8 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     controller.setRenderer(renderer);
     pwx::WalkState initial{};
     initial.addSteps(367); // Illustrative count from the reference, not a real save.
-    pwx::WalkerGame game(pwx::demoSprites(), initial, pwx::hgss::refreshingField());
+    pwx::WalkerGame game(pwx::demoSprites(), initial, pwx::hgss::refreshingField(), nullptr,
+                         pwx::hgss::refreshingFieldEncounters(static_cast<std::uint32_t>(std::time(nullptr))%86400u));
     game.seedRandom(static_cast<std::uint32_t>(SDL_GetPerformanceCounter()));
     pwx::Framebuffer framebuffer;
     if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
@@ -200,7 +202,30 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
             ok = ok && pushKey(SDLK_RETURN);
             while (const auto button = controller.poll()) game.press(*button);
             ok = ok && game.screen()==pwx::Screen::Home && game.inventory().count()==1;
-            std::printf("Desktop input/render and Dowsing smoke: %s\n", ok ? "passed" : "failed");
+            // A deterministic C-group encounter, one grass round, then three
+            // successful catch checks. Use the same queued input as the UI.
+            game.seedRandom(9);
+            ok = ok && pushKey(SDLK_RIGHT) && pushKey(SDLK_RETURN);
+            while (const auto button=controller.poll()) game.press(*button);
+            game.tick(157);
+            ok = ok && game.screen()==pwx::Screen::Radar && game.radar().visiblePatch()==1 && game.walkState().watts==6;
+            game.draw(framebuffer);
+            ok = ok && render(renderer,texture,framebuffer);
+            ok = ok && pushKey(SDLK_RIGHT) && pushKey(SDLK_RETURN);
+            while (const auto button=controller.poll()) game.press(*button);
+            game.tick(500);
+            ok = ok && game.screen()==pwx::Screen::Battle;
+            game.draw(framebuffer);
+            ok = ok && render(renderer,texture,framebuffer);
+            ok = ok && pushKey(SDLK_RETURN) && pushKey(SDLK_RETURN);
+            while (const auto button=controller.poll()) game.press(*button);
+            game.tick(2250);
+            game.draw(framebuffer);
+            ok = ok && game.battle().phase()==pwx::BattlePhase::Caught && render(renderer,texture,framebuffer);
+            ok = ok && pushKey(SDLK_RETURN);
+            while (const auto button=controller.poll()) game.press(*button);
+            ok = ok && game.screen()==pwx::Screen::Home && game.captures().count()==1 && game.inventory().count()==1;
+            std::printf("Desktop input/render, Dowsing and Radar smoke: %s\n", ok ? "passed" : "failed");
             return ok ? 0 : 1;
         }
         SDL_Delay(16);

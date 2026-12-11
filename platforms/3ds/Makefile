@@ -14,7 +14,7 @@ CONTENT := ../../content/hgss
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -I$(CORE)/include -I$(CONTENT)/include -I$(CTRULIB)/include
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib
-OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/refreshing_field.o
+OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o $(BUILD)/refreshing_field.o
 
 .PHONY: all clean
 all: $(TARGET).3dsx

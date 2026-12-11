@@ -13,6 +13,10 @@ add_library(pwx_core
     core/src/dowsing_view.cpp
     core/src/route.cpp
     core/src/inventory.cpp
+    core/src/encounter.cpp
+    core/src/radar.cpp
+    core/src/battle.cpp
+    core/src/radar_view.cpp
 )
 target_include_directories(pwx_core PUBLIC core/include)
 target_compile_features(pwx_core PUBLIC cxx_std_17)
@@ -48,6 +52,9 @@ if(PWX_BUILD_TESTS)
     add_executable(pwx_dowsing_tests tests/dowsing_tests.cpp)
     target_link_libraries(pwx_dowsing_tests PRIVATE pwx_core pwx_hgss_content)
     add_test(NAME pwx_dowsing COMMAND pwx_dowsing_tests)
+    add_executable(pwx_radar_tests tests/radar_tests.cpp)
+    target_link_libraries(pwx_radar_tests PRIVATE pwx_core pwx_hgss_content)
+    add_test(NAME pwx_radar COMMAND pwx_radar_tests)
     if(PWX_BUILD_DESKTOP)
         add_test(NAME pwx_desktop_smoke COMMAND PokewalkerX --smoke-test)
         set_tests_properties(pwx_desktop_smoke PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")

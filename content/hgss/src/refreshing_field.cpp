@@ -18,9 +18,28 @@ constexpr std::array<ItemRule, 10> kItems{{
     {155,"ORAN BERRY",    300, 50},
     {17, "POTION",          0,100},
 }};
+constexpr EncounterPairs kPairs{{
+    {115,"KANGASKHAN",8,0,0,1,{4,43,252,0},3000,50},
+    {84,"DODUO",8,0,0,1,{64,45,98,0},2000,70},
+    {29,"NIDORAN F",5,0,0,1,{45,10,0,0},500,75},
+    {32,"NIDORAN M",5,0,0,0,{43,64,0,0},500,75},
+    {16,"PIDGEY",5,0,0,0,{33,28,0,0},0,100},
+    {161,"SENTRET",5,0,0,1,{10,193,111,0},0,100}
+}};
 } // namespace
 
 RouteData refreshingField() noexcept {
     return {"REFRESHING FIELD",kItems.data(),kItems.size()};
+}
+const EncounterPairs& refreshingFieldPairs() noexcept { return kPairs; }
+SessionEncounters refreshingFieldEncounters(std::uint32_t seed,std::uint8_t type1,std::uint8_t type2) noexcept {
+    SessionEncounters selected{};
+    const auto favored=[](std::uint8_t t) { return t==10 || t==6 || t==2; };
+    for(std::size_t i=0;i<selected.size();++i) {
+        seed=seed*UINT32_C(0x41C64E6D)+UINT32_C(0x6073);
+        selected[i]=kPairs[2*i+((seed>>16)&1u)];
+        if(favored(type1)||favored(type2)) selected[i].minimumSteps=selected[i].minimumSteps*75/100;
+    }
+    return selected;
 }
 } // namespace pwx::hgss

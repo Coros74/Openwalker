@@ -4,6 +4,8 @@
 #include "pwx/framebuffer.hpp"
 #include "pwx/walk_state.hpp"
 #include "pwx/dowsing.hpp"
+#include "pwx/radar.hpp"
+#include "pwx/battle.hpp"
 #include <array>
 #include <cstdint>
 
@@ -20,15 +22,16 @@ struct WalkerSprites {
     bool valid() const noexcept;
 };
 
-enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Pending };
-enum class MenuMessage { None, NotEnoughWatts, NoRoute };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Pending };
+enum class MenuMessage { None, NotEnoughWatts, NoRoute, NoPokemon };
 
 // Presentation state, not a save parser or a communication implementation.
 class WalkerGame {
 public:
     explicit WalkerGame(WalkerSprites sprites, WalkState initial = {}, RouteData route = {},
-                        RandomSource* random = nullptr) noexcept
-        : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random) {}
+                        RandomSource* random = nullptr, SessionEncounters encounters = {},
+                        bool walkingPokemon = true) noexcept
+        : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random), encounters_(encounters), walkingPokemon_(walkingPokemon) {}
 
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs) noexcept;
@@ -43,6 +46,9 @@ public:
     const WalkState& walkState() const noexcept { return walk_; }
     const DowsingGame& dowsing() const noexcept { return dowsing_; }
     const ItemInventory& inventory() const noexcept { return inventory_; }
+    const RadarGame& radar() const noexcept { return radar_; }
+    const BattleGame& battle() const noexcept { return battle_; }
+    const CaptureInventory& captures() const noexcept { return captures_; }
     MenuMessage menuMessage() const noexcept { return menuMessage_; }
     int inventoryPage() const noexcept { return inventoryPage_; }
     void seedRandom(std::uint32_t seed) noexcept { ownedRandom_.seed(seed); }
@@ -56,6 +62,11 @@ private:
     RandomSource& random() noexcept { return injectedRandom_ ? *injectedRandom_ : ownedRandom_; }
     DowsingGame dowsing_;
     ItemInventory inventory_;
+    SessionEncounters encounters_;
+    bool walkingPokemon_;
+    RadarGame radar_;
+    BattleGame battle_;
+    CaptureInventory captures_;
     MenuMessage menuMessage_ = MenuMessage::None;
     Screen screen_ = Screen::Home;
     int selected_ = 0;

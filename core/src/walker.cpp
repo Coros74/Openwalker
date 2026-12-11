@@ -1,5 +1,6 @@
 #include "pwx/walker.hpp"
 #include "pwx/dowsing_view.hpp"
+#include "pwx/radar_view.hpp"
 #include <cstdio>
 #include <array>
 
@@ -70,6 +71,12 @@ bool WalkerSprites::valid() const noexcept {
 void WalkerGame::tick(std::uint32_t elapsedMs) noexcept {
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
     if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());
+    if (screen_ == Screen::Radar) {
+        radar_.tick(elapsedMs,random());
+        if (radar_.phase()==RadarPhase::Battle) {
+            battle_.begin(radar_.encounter()); screen_=Screen::Battle;
+        }
+    } else if (screen_ == Screen::Battle) battle_.tick(elapsedMs,walk_,random());
 }
 
 void WalkerGame::press(Button button) noexcept {
@@ -91,6 +98,14 @@ void WalkerGame::press(Button button) noexcept {
             else ++selected_;
         } else {
             switch (selected_) {
+            case kRadar: {
+                const auto result=radar_.begin(walk_,encounters_,walkingPokemon_,random());
+                if(result==RadarStart::Started) screen_=Screen::Radar;
+                else if(result==RadarStart::NotEnoughWatts) menuMessage_=MenuMessage::NotEnoughWatts;
+                else if(result==RadarStart::NoPokemon) menuMessage_=MenuMessage::NoPokemon;
+                else menuMessage_=MenuMessage::NoRoute;
+                break;
+            }
             case kDowsing: {
                 const auto result = dowsing_.begin(walk_, route_, random());
                 if (result == DowsingStart::Started) screen_ = Screen::Dowsing;
@@ -111,11 +126,21 @@ void WalkerGame::press(Button button) noexcept {
         if (dowsing_.phase() == DowsingPhase::Complete) screen_ = Screen::Home;
         return;
     }
+    if (screen_ == Screen::Radar) {
+        radar_.press(button);
+        if(radar_.phase()==RadarPhase::Complete) screen_=Screen::Home;
+        return;
+    }
+    if (screen_ == Screen::Battle) {
+        battle_.press(button,walk_,captures_,random());
+        if(battle_.phase()==BattlePhase::Complete) screen_=Screen::Home;
+        return;
+    }
     if (screen_ == Screen::Inventory) {
         if (button == Button::Left) {
             if (inventoryPage_ == 0) screen_ = Screen::Menu;
             else --inventoryPage_;
-        } else if (button == Button::Right && inventoryPage_ < static_cast<int>(inventory_.count())) {
+        } else if (button == Button::Right && inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) {
             ++inventoryPage_;
         } else if (button == Button::Confirm) screen_ = Screen::Home;
         return;
@@ -167,7 +192,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         if (menuMessage_ != MenuMessage::None) {
             out.fill(0,48,96,16,Shade::Background);
             outline(out,0,48,96,16);
-            centered(out,53,menuMessage_==MenuMessage::NotEnoughWatts?"NOT ENOUGH WATTS":"NO ROUTE DATA");
+            centered(out,53,menuMessage_==MenuMessage::NotEnoughWatts?"NOT ENOUGH WATTS":menuMessage_==MenuMessage::NoPokemon?"NO POKEMON":"NO ROUTE DATA");
         }
         break;
     case Screen::TrainerCard:
@@ -198,22 +223,33 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     case Screen::Inventory:
         centered(out, 1, "POKEMON ITEMS");
         out.text(1,1,"<");
-        if (inventoryPage_ < static_cast<int>(inventory_.count())) out.text(92,1,">");
+        if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count())) out.text(92,1,">");
         if (inventoryPage_ == 0) {
             out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
             centered(out, 58, "WALKING POKEMON");
+        } else if (inventoryPage_<=static_cast<int>(captures_.count())) {
+            for(int i=0;i<3;++i) {
+                drawEncounterIcon(out,i*32,18,captures_.slots()[i]);
+                if(i==inventoryPage_-1) out.fill(i*32+8,42,16,2,Shade::Ink);
+            }
+            centered(out,53,captures_.slots()[inventoryPage_-1].name);
         } else {
+            const int itemPage=inventoryPage_-static_cast<int>(captures_.count())-1;
             for (int i=0; i<static_cast<int>(kCarrySlots); ++i) {
                 const int x=16+i*28;
                 drawItemIcon(out,x,25,inventory_.at(static_cast<std::size_t>(i)));
-                if (i==inventoryPage_-1) out.fill(x,40,12,2,Shade::Ink);
+                if (i==itemPage) out.fill(x,40,12,2,Shade::Ink);
             }
-            centered(out,53,route_.itemName(inventory_.at(static_cast<std::size_t>(inventoryPage_-1))));
+            centered(out,53,route_.itemName(inventory_.at(static_cast<std::size_t>(itemPage))));
         }
         break;
     case Screen::Dowsing:
         drawDowsing(out,dowsing_,route_,sprites_.route,inventory_);
         break;
+    case Screen::Radar:
+        drawRadar(out,radar_); break;
+    case Screen::Battle:
+        drawBattle(out,battle_,sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())],captures_); break;
     case Screen::Settings:
         centered(out,5,"SETTINGS");
         centered(out,29,"SOUND SHADE");

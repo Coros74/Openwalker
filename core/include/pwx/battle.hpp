@@ -1,0 +1,30 @@
+#pragma once
+#include "pwx/controller.hpp"
+#include "pwx/encounter.hpp"
+#include "pwx/walk_state.hpp"
+namespace pwx {
+enum class BattlePhase { Idle, Encounter, Choose, Action, Shake, Caught, Escaped, Lost, Replace, Complete };
+enum class BattleOutcome { None, Hit, Critical, Dodged, Counter, Stare, Fled, Fainted, Defeated, Caught };
+class BattleGame {
+public:
+    void begin(Encounter opponent) noexcept;
+    void press(Button button, WalkState& walk, CaptureInventory& inventory, RandomSource& random) noexcept;
+    void tick(std::uint32_t elapsedMs, WalkState& walk, RandomSource& random) noexcept;
+    BattlePhase phase() const noexcept { return phase_; }
+    BattleOutcome outcome() const noexcept { return outcome_; }
+    const Encounter& opponent() const noexcept { return opponent_; }
+    int playerHp() const noexcept { return playerHp_; }
+    int opponentHp() const noexcept { return opponentHp_; }
+    int shakes() const noexcept { return shakes_; }
+    int replacementSlot() const noexcept { return replacement_; }
+    std::uint32_t wattsLost() const noexcept { return lost_; }
+private:
+    void finishAction(WalkState& walk) noexcept;
+    void advanceShake(RandomSource& rng) noexcept;
+    BattlePhase phase_=BattlePhase::Idle;
+    BattleOutcome outcome_=BattleOutcome::None;
+    Encounter opponent_{};
+    int playerHp_=4, opponentHp_=4, row_=0, shakes_=0, replacement_=1;
+    std::uint32_t remaining_=0, idleFraction_=0, lost_=0;
+};
+}
