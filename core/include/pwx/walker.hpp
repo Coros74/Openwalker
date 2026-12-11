@@ -72,9 +72,9 @@ public:
     int homePokemonX() const noexcept { return homeX_; }
     bool homePokemonSmall() const noexcept { return homeSmall_; }
     // The adapter supplies its stable random local identity and optional
-    // host team payload. No networking, discovery or save parsing here.
+    // host extension records. No networking, discovery or save parsing here.
     bool setPeerIdentity(const PeerId& id) noexcept;
-    std::optional<PeerPacket> outgoingPeer(const PeerTeam& team={}) noexcept;
+    std::optional<PeerPacket> outgoingPeer(const PeerExtensions& extensions={}) noexcept;
     PeerStatus canAcceptPeer(const PeerPacket& packet) const noexcept;
     // Call only after a successful bidirectional adapter exchange.
     PeerStatus completePeer(const PeerPacket& packet) noexcept;

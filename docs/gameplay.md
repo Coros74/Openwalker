@@ -84,7 +84,7 @@ For development, the desktop CLI lists all 27 courses and accepts `--course ID -
 
 The portable core exports and restores a settled `WalkerCheckpoint`: all walk counters and caps, local-time high-water marks and seven-day history, partial watt progress, RNG state, active-walking flag, three item IDs and three captured session-entry indices. Restoration validates values and collection contiguity before replacing anything. It deliberately starts at Home. A paid mini-game interrupted by closing the application is abandoned; only acknowledged rewards persist, and there is no duplicate fee or reward on reopen.
 
-The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v6 is 20,480 bytes, reads earlier 816-byte v5, 184-byte v4 and 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
+The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v7 is 57,344 bytes, reads earlier 20,480-byte v6, 816-byte v5, 184-byte v4 and 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
 
 The native 3DS frontend initializes libctru's PTMU service, checks the result of `PTMU_GetTotalStepCount` about once per second, and feeds a portable `StepCounter`. The first read only establishes a baseline, later reads credit the increasing delta, and a decreased device counter rebases without awarding prior steps. Failed reads do not alter the baseline. Steps and baseline are committed together, including periodic checkpoints, minigame input/reward and clean exit. A restored baseline also credits walking during the application's absence. A new 3DS profile starts at zero instead of the illustrative desktop 367 steps.
 
@@ -232,7 +232,7 @@ for any given peer. The matching original firmware reconstruction
 gift formula, ten-slot gift inventory and recent trainer history.
 
 - Each walker supplies its own day/hour steps, active companion, trainer
-  identity and optional small art/team record. After successful exchange it
+  identity and optional small art and extension records. After successful exchange it
   uses its **own route's ordered items** to award a gift, rather than
   removing an item from the other player. Neither RNG nor payment is used.
 - Gift score is capped at 20,000: both daily totals plus ten times both
@@ -245,7 +245,7 @@ gift formula, ten-slot gift inventory and recent trainer history.
 - Friend items occupy ten independent slots. A full bag awards
   `clamp(score / 200, 1, 99)` watts (subject to the ordinary watt cap),
   with no item diary event. Every successful encounter remembers the
-  peer's trainer metadata and optional opaque team in the last ten records.
+  peer's trainer metadata and optional opaque extensions in the last ten records.
   Item diary actions 1–10 retain a peer snapshot even if the roster rotates.
 - Daily deduplication keeps up to 128 distinct peer IDs independently of the
   last ten records, rejecting new encounters when that daily set is full.
@@ -256,10 +256,11 @@ gift formula, ten-slot gift inventory and recent trainer history.
 - The five automatic presentation stages use two-frame supplied or
   placeholder artwork. Friend items have their own inventory page.
   Actual native display/audio timing and hardware remain unverified.
-- Profile v6 (20,480 bytes) extends the v5 fields with peer identity, gift
-  slots, daily deduplication, recent trainer/team records and diary
-  snapshots. All v1–v5 exact-length CRC-checked records migrate:
-  older profiles have no invented peer identity or history.
+- Profile v7 (57,344 bytes) preserves peer identity, gifts, daily deduplication,
+  recent trainer records with independently versioned extension lists and diary
+  snapshots. All v1–v6 exact-length CRC-checked records migrate; the old
+  v6 team payload becomes one tagged extension, and
+  pre-v6 profiles have no invented peer identity or history.
   In-flight exchange offers are not persisted, only settled outcomes.
 - [Peer exchange contract](peer-exchange.md) describes the transport-neutral
   adapter boundary. Physical networking and importing Trainer House

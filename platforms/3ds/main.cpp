@@ -140,7 +140,7 @@ void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake) {
 
 // The bounded peer roster/team and dual-slot profile serialization use
 // value snapshots. Reserve enough stack for nested codec/save calls.
-extern "C" { unsigned int __stacksize__=512*1024; }
+extern "C" { unsigned int __stacksize__=1024*1024; }
 
 int main() {
     gfxInitDefault();

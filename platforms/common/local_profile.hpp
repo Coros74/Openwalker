@@ -20,7 +20,8 @@ struct LocalProfile {
     std::optional<std::uint32_t> systemSteps;
     std::uint64_t sessionFingerprint=0; // v3 binds the exact retained session document
 };
-constexpr std::size_t kProfileBytes=20480;
+constexpr std::size_t kProfileBytes=57344;
+constexpr std::size_t kV6ProfileBytes=20480;
 constexpr std::size_t kV5ProfileBytes=816;
 constexpr std::size_t kV4ProfileBytes=184;
 constexpr std::size_t kLegacyProfileBytes=160;

@@ -5,10 +5,12 @@
 #include <array>
 #include <algorithm>
 #include <string_view>
+#include <optional>
 
 namespace pwx {
 constexpr std::uint16_t kPeerVersion=1;
-constexpr std::size_t kFriendSlots=10, kRecentPeers=10, kDailyPeers=128, kTeamBytes=1024;
+constexpr std::size_t kFriendSlots=10, kRecentPeers=10, kDailyPeers=128;
+constexpr std::size_t kPeerRecordLimit=8, kPeerPayloadLimit=4096;
 using PeerId=std::array<std::uint8_t,16>;
 
 // Bounded owned printable labels, zero-padded; no borrowed transport buffers.
@@ -43,15 +45,31 @@ struct PeerTrainer {
     bool valid() const noexcept;
     bool empty() const noexcept;
 };
-struct PeerTeam {
-    PeerLabel<80> format;
-    std::uint16_t size=0;
-    std::array<std::uint8_t,kTeamBytes> bytes{};
+// Each optional record has its own namespaced type and schema version.
+// A consumer understands only the types/versions it chooses to interpret.
+struct PeerExtension {
+    PeerLabel<80> type;
+    std::uint16_t version=0, size=0;
+};
+struct PeerExtensionView {
+    std::string_view type;
+    std::uint16_t version=0;
+    const std::uint8_t* bytes=nullptr;
+    std::size_t size=0;
+    explicit operator bool() const noexcept {return bytes!=nullptr;}
+};
+struct PeerExtensions {
+    std::array<PeerExtension,kPeerRecordLimit> records{};
+    std::array<std::uint8_t,kPeerPayloadLimit> payload{};
+    std::uint8_t count=0;
+    bool append(std::string_view type,std::uint16_t version,const std::uint8_t* bytes,std::size_t size) noexcept;
+    PeerExtensionView at(std::size_t i) const noexcept;
+    PeerExtensionView find(std::string_view type,std::uint16_t version) const noexcept;
     bool valid() const noexcept;
 };
 struct PeerRecord {
     PeerTrainer trainer;
-    PeerTeam team;
+    PeerExtensions extensions;
     bool valid() const noexcept;
 };
 struct PeerPacket {
@@ -61,6 +79,16 @@ struct PeerPacket {
     std::array<std::array<Shade,32*24>,2> small{};
     bool valid() const noexcept;
 };
+// Transport-neutral canonical wire encoding. Version is the incompatible
+// envelope major; optional extension schema versions do not change it.
+constexpr std::size_t kPeerWireLimit=4+2+153+1+2*32*24+1+
+    kPeerRecordLimit*(1+80+2+2)+kPeerPayloadLimit;
+struct PeerWire {
+    std::array<std::uint8_t,kPeerWireLimit> bytes{};
+    std::size_t size=0;
+};
+std::optional<PeerWire> encodePeer(const PeerPacket& packet) noexcept;
+std::optional<PeerPacket> decodePeer(const std::uint8_t* bytes,std::size_t size) noexcept;
 struct PeerGift {
     ItemId item=0;
     std::uint8_t watts=0,notes=0,tier=0; // tier is zero-based item index in original

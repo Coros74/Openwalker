@@ -230,7 +230,7 @@ bool WalkerGame::setPeerIdentity(const PeerId& id) noexcept {
     if(!validPeerId(id) || (validPeerId(peers_.identity) && peers_.identity!=id)) return false;
     peers_.identity=id; return true;
 }
-std::optional<PeerPacket> WalkerGame::outgoingPeer(const PeerTeam& team) noexcept {
+std::optional<PeerPacket> WalkerGame::outgoingPeer(const PeerExtensions& extensions) noexcept {
     if(!walkingPokemon_ || !walk_.latestTime || !walk_.lastActivityDay || !validPeerId(peers_.identity) ||
        screen_!=Screen::Pending || !awake_) return std::nullopt;
     PeerPacket packet;
@@ -242,7 +242,7 @@ std::optional<PeerPacket> WalkerGame::outgoingPeer(const PeerTeam& team) noexcep
     if(!t.trainer.assign(trainerName_) || !t.nickname.assign(own.name) ||
        !t.speciesNamespace.assign(speciesNamespace_)) return std::nullopt;
     if(peerOffer_) t=*peerOffer_;
-    packet.record.team=team;
+    packet.record.extensions=extensions;
     packet.hasArt=true;
     for(int f=0;f<2;++f) {
         const auto small=smallArt(f), large=largeArt(f);

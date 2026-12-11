@@ -43,10 +43,15 @@ int main() {
     a.observeTime({100,9,0}); b.observeTime({100,9,0});
     a.addSteps(1500);b.addSteps(500);
     connect(a);connect(b);
-    PeerTeam team;
-    check(team.format.assign("future-game:team-v1"),"team format tag");
-    team.size=3; team.bytes[0]=32;team.bytes[1]=45;team.bytes[2]=99;
-    auto bb=b.outgoingPeer(team);
+    const std::uint8_t team[]={32,45,99}, base[]={17,18,19,20};
+    PeerExtensions extensions;
+    check(extensions.append("hgss:trainer-house",1,team,sizeof(team)) &&
+          extensions.append("emerald:secret-base",1,base,sizeof(base)) &&
+          extensions.append("hgss:trainer-house",2,base,sizeof(base)),"independent type and schema records");
+    check(!extensions.append("hgss:trainer-house",1,team,sizeof(team)) &&
+          !extensions.append("future:record",0,team,sizeof(team)) &&
+          !extensions.append("future:record",1,team,kPeerPayloadLimit),"reject duplicate, zero version, excess total");
+    auto bb=b.outgoingPeer(extensions);
     check(bb && a.canAcceptPeer(*bb)==PeerStatus::NoOffer,"must prepare own outgoing snapshot before accepting");
     auto aa=a.outgoingPeer();
     check(aa && bb && bb->record.trainer.speciesNamespace.view()=="game-b" &&
@@ -55,8 +60,38 @@ int main() {
     check(a.canAcceptPeer(malformed)==PeerStatus::Invalid,"reject unsupported protocol");
     malformed=*bb; malformed.small[0][0]=static_cast<Shade>(7);
     check(a.completePeer(malformed)==PeerStatus::Invalid,"reject malformed pixels");
-    malformed=*bb; malformed.record.team.size=1025;
-    check(a.completePeer(malformed)==PeerStatus::Invalid,"reject oversized team");
+    malformed=*bb; malformed.record.extensions.records[0].size=kPeerPayloadLimit+1;
+    check(a.completePeer(malformed)==PeerStatus::Invalid,"reject oversized extension");
+    const auto wire=encodePeer(*bb);
+    check(wire.has_value(),"canonical wire encoding");
+    auto received=decodePeer(wire->bytes.data(),wire->size);
+    check(received && received->record.extensions.find("hgss:trainer-house",1).bytes[2]==99 &&
+          received->record.extensions.find("emerald:secret-base",1).bytes[3]==20 &&
+          received->record.extensions.find("hgss:trainer-house",2).size==4 &&
+          !received->record.extensions.find("hgss:trainer-house",3),"old host selects only recognized schema, ignores others");
+    check(encodePeer(*received)->bytes==wire->bytes && encodePeer(*received)->size==wire->size,
+          "wire roundtrip preserves unfamiliar bytes");
+    for(std::size_t n=0;n<wire->size;++n)check(!decodePeer(wire->bytes.data(),n),"truncated packets rejected");
+    auto broken=*wire;broken.bytes[4]=2;
+    check(!decodePeer(broken.bytes.data(),broken.size),"breaking envelope major rejected");
+    broken=*wire;broken.bytes[broken.size++]=0;
+    check(!decodePeer(broken.bytes.data(),broken.size),"trailing data rejected");
+    auto maxPacket=*bb;maxPacket.record.extensions={};maxPacket.hasArt=false;maxPacket.small={};
+    std::array<std::uint8_t,kPeerPayloadLimit> maxPayload{};maxPayload.back()=197;
+    for(unsigned i=0;i<kPeerRecordLimit;++i) {
+        const auto slice=kPeerPayloadLimit/kPeerRecordLimit;
+        check(maxPacket.record.extensions.append("future:large",static_cast<std::uint16_t>(i+1),
+              maxPayload.data()+i*slice,slice),"fill maximum records and bytes");
+    }
+    check(!maxPacket.record.extensions.append("one-more",1,team,1),"reject ninth record");
+    const auto maxWire=encodePeer(maxPacket);
+    check(maxWire.has_value(),"maximum payload encodes");
+    const auto maxRead=decodePeer(maxWire->bytes.data(),maxWire->size);
+    check(maxRead && !maxRead->hasArt && maxRead->record.extensions.count==kPeerRecordLimit &&
+          maxRead->record.extensions.at(kPeerRecordLimit-1).bytes[kPeerPayloadLimit/kPeerRecordLimit-1]==197,
+          "maximum payload and absent artwork roundtrip");
+    // The other walker supports the base protocol without any extension.
+    bb=received;
     malformed=*bb; malformed.record.trainer.trainer.bytes[0]=0;
     check(a.completePeer(malformed)==PeerStatus::Invalid,"reject noncanonical label");
     check(a.completePeer(*aa)==PeerStatus::Self && a.peers().giftCount()==0,"self and invalid do not settle");
@@ -65,7 +100,7 @@ int main() {
     check(a.canAcceptPeer(*bb)==PeerStatus::Ready && b.canAcceptPeer(*aa)==PeerStatus::Ready,"two independent preflights");
     check(a.completePeer(*bb)==PeerStatus::Ready && b.completePeer(*aa)==PeerStatus::Ready,"two independent successful completions");
     check(a.peers().gifts[0]==100 && b.peers().gifts[0]==201 && a.inventory().count()==0 &&
-          a.peers().history[0].team.bytes[2]==99 && a.peers().history[0].trainer.trainer.view()=="BOB","own-route gifts, opaque team and separate inventory");
+          a.peers().history[0].extensions.find("hgss:trainer-house",1).bytes[2]==99 && a.peers().history[0].trainer.trainer.view()=="BOB","own-route gifts, opaque team and separate inventory");
     check(a.completePeer(*bb)==PeerStatus::NotConnecting,"in-flight replay rejected");
     finish(a); finish(b);
     // Friend gifts navigable from ordinary inventory.
@@ -92,10 +127,42 @@ int main() {
     local.walker=*a.checkpoint();local.sessionFingerprint=1;
     const auto bytes=platform::encodeProfile(local);
     auto decoded=platform::decodeProfile(bytes);
-    check(decoded && platform::encodeProfile(*decoded)==bytes,"v6 roundtrip");
+    check(decoded && platform::encodeProfile(*decoded)==bytes,"v7 roundtrip");
+    // Build an exact legacy v6 checkpoint from this v7 snapshot:
+    // v6 had one tag + 1024-byte payload per roster entry. Preserve
+    // one record per peer, including diary and daily replay state.
+    constexpr std::size_t historyAt=800+16+20+1+16*kDailyPeers;
+    constexpr std::size_t metadata=153,v6Record=153+80+2+1024;
+    constexpr std::size_t v7Record=153+1+84*kPeerRecordLimit+kPeerPayloadLimit;
+    platform::ProfileBytes legacy{};
+    std::copy_n(bytes.begin(),historyAt,legacy.begin());legacy[4]=6;
+    for(std::size_t i=0;i<kRecentPeers;++i) {
+        const auto from=historyAt+i*v7Record,to=historyAt+i*v6Record;
+        std::copy_n(bytes.begin()+from,metadata,legacy.begin()+to);
+        const auto e=a.peers().history[i].extensions.at(0);
+        if(e) {
+            std::copy(e.type.begin(),e.type.end(),legacy.begin()+to+metadata);
+            legacy[to+metadata+80]=static_cast<std::uint8_t>(e.size);
+            legacy[to+metadata+81]=static_cast<std::uint8_t>(e.size>>8);
+            std::copy_n(e.bytes,e.size,legacy.begin()+to+metadata+82);
+        }
+    }
+    std::copy_n(bytes.begin()+historyAt+kRecentPeers*v7Record,kDiarySlots*metadata,
+                legacy.begin()+historyAt+kRecentPeers*v6Record);
+    std::uint32_t crc=0xffffffffu;
+    for(std::size_t i=0;i<platform::kV6ProfileBytes-4;++i) {
+        crc^=legacy[i];for(int j=0;j<8;++j)crc=(crc>>1)^((crc&1)?0xedb88320u:0u);
+    }
+    crc=~crc;
+    for(unsigned i=0;i<4;++i)legacy[platform::kV6ProfileBytes-4+i]=static_cast<std::uint8_t>(crc>>(8*i));
+    auto migrated=platform::decodeProfile(legacy,platform::kV6ProfileBytes);
+    check(migrated && migrated->walker.peer.history[0].extensions.count==1 &&
+          migrated->walker.peer.history[0].extensions.find("hgss:trainer-house",1).bytes[2]==99 &&
+          migrated->walker.peer.metCount==local.walker.peer.metCount &&
+          migrated->walker.peer.gifts==local.walker.peer.gifts,"v6 migration retains peer data and replay");
     WalkerGame restarted(av);
     check(restarted.restore(decoded->walker) && restarted.peers().giftCount()==10 &&
-          restarted.peers().history[0].team.format.view()=="future-game:team-v1","restore saved roster and bag");
+          restarted.peers().history[0].extensions.find("emerald:secret-base",1).size==4,"restore saved roster and bag");
     connect(restarted);
     check(restarted.completePeer(*bb)==PeerStatus::AlreadyMet,"restart replay rejected");
     restarted.observeTime({99,10,0});

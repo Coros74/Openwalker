@@ -138,7 +138,7 @@ make -C platforms/3ds DEMO=0
 
 A persistent profile caches the entire validated session in
 `BASE.session.json` before the first checkpoint, using a temporary file and
-rename. The v6 20,480-byte CRC-protected profile (also reads 816-byte v5, 184-byte v4 and 160-byte v1–v3) stores a 64-bit fingerprint of
+rename. The v7 57,344-byte CRC-protected profile (also reads 20,480-byte v6, 816-byte v5, 184-byte v4 and 160-byte v1–v3) stores a 64-bit fingerprint of
 the exact retained document, plus counters, settings, RNG, collection indices
 and optional device step baseline. The walker can restart with the original
 host file and catalog absent. Missing, unreadable or mismatched cached content
