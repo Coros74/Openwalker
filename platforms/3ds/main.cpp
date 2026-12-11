@@ -1,5 +1,6 @@
 #include <3ds.h>
 #include "pwx/walker.hpp"
+#include "../common/system_clock.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -72,6 +73,7 @@ int main() {
     initial.addSteps(367);
     pwx::WalkerGame game(pwx::demoSprites(), initial);
     pwx::Framebuffer screen;
+    pwx::platform::SystemClock clock;
     u64 previous = osGetTime();
     while (aptMainLoop()) {
         controller.scan();
@@ -80,6 +82,7 @@ int main() {
         const auto now = osGetTime();
         const auto delta = now >= previous ? std::min<u64>(now - previous, 1000) : 0;
         previous = now;
+        if (auto time = clock.now()) game.observeTime(*time);
         game.tick(static_cast<std::uint32_t>(delta));
         game.draw(screen);
         present(screen);

@@ -3,16 +3,16 @@ An independent, open-source reimplementation of the Pokéwalker experience, desi
 
 ## First prototype: the walker screen
 
-The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames), a separate route sprite, status marks and a step counter. The menu is navigated with just three logical buttons. Every sprite is a replaceable, indexed-pixel view; the included demo artwork is original placeholder art, not extracted game assets.
+The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames), a separate 32×24 route sprite, status marks and a step counter. The menu is navigated with just three logical buttons. Every sprite is a replaceable, indexed-pixel view; the included demo artwork is original placeholder art, not extracted game assets.
 
-- **Left / Right**: navigate menus
-- **Enter, Space or A**: confirm (opens the menu from the walk screen)
+- **Left / Right**: navigate menus (from home, enter at Settings / Poké Radar)
+- **Enter, Space or A**: confirm (from home, opens the menu at Connect)
 - Desktop gamepad: D-pad or left joystick, A
 - Desktop mouse: click one of the three onscreen buttons
 - **S**: simulate 20 steps in the desktop demo; not a game control
 - **Esc**: exit the desktop window
 
-The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and has basic screens for the Pokémon, route, and status. Gameplay, real step tracking, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
+The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. The radar, dowsing, settings and full inventory screens are still pending. Real step tracking, session persistence, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
 
 ### Desktop (Windows/Linux)
 
@@ -47,7 +47,7 @@ ctest --test-dir build-core --output-on-failure
 
 ## Architecture
 
-- `core/`: platform-independent C++17 walker state, sprite/framebuffer rendering, three-button controller contract, and placeholder assets.
+- `core/`: platform-independent C++17 walker state, sprite/framebuffer rendering, clock and three-button controller contracts, and placeholder assets.
 - `platforms/desktop/`: SDL2 window, keyboard/mouse/gamepad mapping, and simulated step source.
 - `platforms/3ds/`: libctru display and D-pad/Circle Pad/A controller implementation.
 - `tests/`: deterministic core regression tests and desktop startup/input/render smoke test.

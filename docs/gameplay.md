@@ -11,8 +11,8 @@ The goal is a faithful standalone recreation of the walker component first, not 
 
 ## Milestones
 
-1. **Screen and input**: 96×64 framebuffer, two 64×48 Pokémon frames, replaceable route sprite, basic home/menu, abstract Left/Confirm/Right input, desktop and native 3DS frontends. First prototype implemented, original art and full menu still pending.
-2. **Walking and session**: exact step/watt accounting, daily rollover, wake/sleep semantics, caps, spontaneous events and session persistence. One watt per 20 steps implemented; more detailed original behavior needs research.
+1. **Screen and input**: 96×64 framebuffer, two 64×48 Pokémon frames, replaceable route sprite, basic home/menu, abstract Left/Confirm/Right input, desktop and native 3DS frontends. Implemented the original menu order and navigation with original placeholder pictograms; full feature screens and art still pending.
+2. **Walking and session**: exact step/watt accounting, daily rollover, wake/sleep semantics, caps, spontaneous events and session persistence. Implemented original counter caps, batch accounting, configurable day boundary, clock provider and seven-day history; persistence, pedometer and sleep/events pending.
 3. **Route data**: route tables, step thresholds, type bonuses, weighted encounter groups and item selection; inject data rather than hard-coding HGSS into the core.
 4. **Poké Radar**: cost, grass selection/timing, battle actions and outcomes, probability and catch limits. Verify state transitions and RNG behavior.
 5. **Dowsing**: cost, six patches, hint and second attempt, item rewards and inventory limits.
@@ -26,10 +26,10 @@ These are behavioral findings for an independent implementation, not source code
 
 | Area | Reference behavior | Implementation status |
 | --- | --- | --- |
-| Home display | 96×64 logical screen. Large creature 64×48 at x=32, y=0; actual route art is 32×24 at x=0, y=24. Small strolling sprite has horizontal motion, alternating facing where allowed. | Initial large sprite and route composition works with placeholder art; tighten route view to actual 32×24 and add small sprite movement later. |
-| Main menu | Six pictograms in order: radar, dowsing, connect, trainer, inventory, settings. Moving beyond either end returns to home. The lower display shows spending cost/current watts. | Prototype menu is intentionally provisional. |
-| Pedometer | A watt is earned every 20 credited steps. The original daily, hourly, lifetime and watt counters cap at 99,999; 9,999; 9,999,999; and 9,999 respectively. | Initial arithmetic verified; original cap model and session lifecycle next. |
-| Calendar | Daily rollover retains a rolling seven-day step history and restarts today's count; watt remainder and balance are independent of rollover. The original configured rollover hour establishes the activity day. | Pending injectable day/hour source and history. |
+| Home display | 96×64 logical screen. Large creature 64×48 at x=32, y=0; actual route art is 32×24 at x=0, y=24. Small strolling sprite has horizontal motion, alternating facing where allowed. | Large sprite and true 32×24 route composition work with placeholder art; small sprite movement pending. |
+| Main menu | Six pictograms in order: radar, dowsing, connect, trainer, inventory, settings. Moving beyond either end returns to home. From home, Left opens at Settings, Right at Radar, Confirm at Connect. The lower display shows spending cost/current watts. | Implemented order, quick-entry buttons and non-wrapping end behavior; game screens still in progress. |
+| Pedometer | A watt is earned every 20 credited steps. The original daily, hourly, lifetime and watt counters cap at 99,999; 9,999; 9,999,999; and 9,999 respectively. | Original counter caps and step carry tested. |
+| Calendar | Daily rollover retains a rolling seven-day step history and restarts today's count; watt remainder and balance are independent of rollover. The original configured rollover hour establishes the activity day. | Implemented injectable local clock, day/hour rollover, seven-day history and backward clock protection. |
 | Sleep | Screen blanks while step accounting continues. Wake uses a held button; platform-specific input/display power policy should not interrupt the core session. | Pending. |
 | Dowsing | Six positions; one fixed hidden location per play, two attempts. First failed position is disabled; hint is near if the locations are directly adjacent, otherwise far (not circular). Each eligible item gets a fresh chance draw in the ordered route list; last item is fallback. At most 3 items, offer replacement on fourth. | Next minigame milestone. |
 | Radar | One roll shared across three selected route encounter thresholds, taking first eligible success and falling back to group C. Groups A/B/C require 3–4/2–3/1–2 correct grass positions respectively. Four positions, response time gets shorter after succeeding; first-round mistaken choice can be retried, later error or timeout ends search. | Pending. |
@@ -46,3 +46,5 @@ Sources for specific details:
 **Source discrepancy:** the English HeartGold manual and matching firmware both label Radar as 10 W and Dowsing as 3 W. Some secondary guide pages claim the inverse. Verify directly on physical hardware if possible; record the discrepancy rather than silently adopting secondary guide numbers.
 
 Route data belongs to a content layer: represent species, items, threshold, chance, favorable types and course unlock requirement in data; use an independently tested random provider and avoid embedding HGSS save-format assumptions in gameplay. A route's initial six candidate species and the three received walk-session encounter entries are distinct concepts; investigate the host game selection logic before implementing route selection. The eventual transfer adapter can supply route data. Do not misrepresent placeholder route content or RNG sequence as exact until verified.
+
+Trainer Card uses Left/Right to view today and up to seven preceding days; left at the current card returns to the menu and Confirm exits to the home screen. The special total-step-cap reward is not implemented yet. The firmware RNG uses a 32-bit linear-congruential sequence (multiplier 1664525, increment 1013904223); preserve deterministic injection for tests as the minigames are developed.

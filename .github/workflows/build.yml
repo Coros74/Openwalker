@@ -54,6 +54,8 @@ jobs:
           cp build/PokewalkerX.exe dist/
           cp LICENSE dist/
           cp /ucrt64/bin/SDL2.dll /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll dist/
+          # MSYS2 uses SDL2-compat, which dynamically loads SDL3.dll (not a PE import).
+          if [ -f /ucrt64/bin/SDL3.dll ]; then cp /ucrt64/bin/SDL3.dll dist/; fi
           # Follow PE imports recursively; system DLLs are provided by Windows.
           while :; do
             changed=0
@@ -67,6 +69,17 @@ jobs:
               done < <(objdump -p "$f" | tr -d '\r' | sed -n 's/^[[:space:]]*DLL Name: //p')
             done
             [ "$changed" -eq 0 ] && break
+          done
+          mkdir -p dist/third-party-licenses
+          for f in dist/*.dll; do
+            pkg=$(pacman -Qoq "/ucrt64/bin/${f##*/}" 2>/dev/null || true)
+            [ -n "$pkg" ] || continue
+            while IFS= read -r notice; do
+              if [ -f "$notice" ]; then
+                mkdir -p "dist/third-party-licenses/$pkg"
+                cp "$notice" "dist/third-party-licenses/$pkg/"
+              fi
+            done < <(pacman -Qlq "$pkg" | grep '/share/licenses/' || true)
           done
           # Launch using only the packaged runtime, not the original MSYS2 PATH.
           (cd dist; ls -l; PATH="/c/Windows/System32:/c/Windows" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy /usr/bin/timeout 45s ./PokewalkerX.exe --smoke-test)

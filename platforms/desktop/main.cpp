@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include "pwx/walker.hpp"
+#include "../common/system_clock.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -154,15 +155,17 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     initial.addSteps(367); // Illustrative count from the reference, not a real save.
     pwx::WalkerGame game(pwx::demoSprites(), initial);
     pwx::Framebuffer framebuffer;
+    pwx::platform::SystemClock clock;
 
     auto previous = SDL_GetTicks();
     bool tested = false;
     while (!controller.quit()) {
         if (smoke && !tested) {
-            if (!pushKey(SDLK_RETURN) || !pushKey(SDLK_LEFT) || !pushKey(SDLK_RETURN) || !pushKey(SDLK_s))
+            if (!pushKey(SDLK_RETURN) || !pushKey(SDLK_RIGHT) || !pushKey(SDLK_RETURN) || !pushKey(SDLK_s))
                 return 1;
         }
         while (const auto button = controller.poll()) game.press(*button);
+        if (auto time = clock.now()) game.observeTime(*time);
         game.addSteps(controller.takeSteps());
         const auto now = SDL_GetTicks();
         game.tick(now - previous);
@@ -177,7 +180,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         if (snapshot) return 0;
         if (smoke) {
             tested = true;
-            const bool ok = game.screen() == pwx::Screen::Status &&
+            const bool ok = game.screen() == pwx::Screen::TrainerCard &&
                             game.walkState().steps == 387 && game.walkState().watts == 19;
             std::printf("Desktop input/render smoke: %s\n", ok ? "passed" : "failed");
             return ok ? 0 : 1;

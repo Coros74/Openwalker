@@ -66,15 +66,15 @@ constexpr RoutePixels routePixels() {
     for (int y = 0; y < kRouteHeight; ++y) {
         for (int x = 0; x < kRouteWidth; ++x) {
             Shade shade = Shade::Transparent;
-            if (y >= 43) shade = y == 43 ? Shade::Mid : Shade::Light;
-            if (y == 42 && (x % 4 == 1 || x % 4 == 2)) shade = Shade::Mid;
+            if (y >= 19) shade = y == 19 ? Shade::Mid : Shade::Light;
+            if (y == 18 && (x % 4 == 1 || x % 4 == 2)) shade = Shade::Mid;
             for (const int center : {5,17,26}) {
-                const int top = center == 17 ? 30 : 33;
+                const int top = center == 17 ? 6 : 9;
                 const int dx = x > center ? x - center : center - x;
                 const int crownBottom = top + 7;
                 if (y >= top && y < crownBottom && dx <= (y == top || y == crownBottom-1 ? 1 : 2))
                     shade = Shade::Ink;
-                if (x == center && y >= crownBottom && y < 43) shade = Shade::Ink;
+                if (x == center && y >= crownBottom && y < 19) shade = Shade::Ink;
             }
             result[static_cast<std::size_t>(y * kRouteWidth + x)] = shade;
         }

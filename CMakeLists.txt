@@ -7,6 +7,7 @@ option(PWX_BUILD_TESTS "Build the portable core tests" ON)
 add_library(pwx_core
     core/src/framebuffer.cpp
     core/src/walker.cpp
+    core/src/walk_state.cpp
     core/src/demo_assets.cpp
 )
 target_include_directories(pwx_core PUBLIC core/include)

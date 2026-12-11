@@ -1,31 +1,29 @@
 #include "pwx/walker.hpp"
-#include <algorithm>
 #include <cstdio>
-#include <limits>
+#include <array>
 
 namespace pwx {
 namespace {
 
-constexpr std::array<std::string_view, 4> kMenu{"WALK", "POKEMON", "ROUTE", "STATUS"};
+constexpr std::array<std::string_view, 6> kMenu{
+    "POKE RADAR", "DOWSING", "CONNECT", "TRAINER CARD", "POKEMON ITEMS", "SETTINGS"
+};
+constexpr int kRadar = 0, kDowsing = 1, kConnect = 2, kTrainer = 3, kInventory = 4, kSettings = 5;
+constexpr std::array<std::uint32_t, 6> kMenuCost{10,3,0,0,0,0};
+
 void centered(Framebuffer& fb, int y, std::string_view text, int scale = 1) noexcept {
     fb.text((kScreenWidth - Framebuffer::textWidth(text, scale)) / 2, y, text, scale);
 }
 void number(Framebuffer& fb, int right, int y, std::uint32_t value, int scale = 2) noexcept {
     char buffer[11]{};
     std::snprintf(buffer, sizeof(buffer), "%lu", static_cast<unsigned long>(value));
-    if (Framebuffer::textWidth(buffer, scale) > right - 20) scale = 1;
     fb.text(right - Framebuffer::textWidth(buffer, scale), y, buffer, scale);
-}
-std::uint32_t saturated(std::uint32_t old, std::uint64_t amount) noexcept {
-    const auto sum = static_cast<std::uint64_t>(old) + amount;
-    return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
 }
 void outline(Framebuffer& fb, int x, int y, int w, int h) noexcept {
     fb.fill(x, y, w, 1, Shade::Ink); fb.fill(x, y+h-1, w, 1, Shade::Ink);
     fb.fill(x, y, 1, h, Shade::Ink); fb.fill(x+w-1, y, 1, h, Shade::Ink);
 }
 void homeIcons(Framebuffer& fb) noexcept {
-    // A tiny original music-note icon and two placeholder status marks.
     outline(fb, 6, 5, 15, 12);
     fb.fill(15, 8, 1, 6, Shade::Ink);
     fb.fill(12, 12, 4, 2, Shade::Ink);
@@ -35,6 +33,28 @@ void homeIcons(Framebuffer& fb) noexcept {
     fb.fill(6, 57, 1, 3, Shade::Ink);
     outline(fb, 15, 55, 6, 7);
     fb.fill(17, 53, 2, 2, Shade::Ink);
+}
+// Original 16x16 placeholder pictograms, each in its own 16px menu slot.
+void pictogram(Framebuffer& fb, int index, int x, int y) noexcept {
+    switch (index) {
+    case kRadar:
+        outline(fb,x+2,y+3,12,10); fb.fill(x+7,y+2,2,12,Shade::Ink);
+        fb.fill(x+1,y+7,14,2,Shade::Ink); break;
+    case kDowsing:
+        fb.fill(x+2,y+10,12,3,Shade::Ink); fb.fill(x+5,y+7,8,3,Shade::Mid);
+        fb.fill(x+8,y+2,2,5,Shade::Ink); break;
+    case kConnect:
+        outline(fb,x+1,y+5,6,8); outline(fb,x+9,y+5,6,8);
+        fb.fill(x+7,y+7,2,2,Shade::Mid); break;
+    case kTrainer:
+        outline(fb,x+1,y+3,14,11); fb.fill(x+3,y+5,3,5,Shade::Ink);
+        fb.fill(x+8,y+5,5,1,Shade::Mid); fb.fill(x+8,y+8,5,1,Shade::Mid); break;
+    case kInventory:
+        outline(fb,x+3,y+5,10,10); outline(fb,x+6,y+2,4,5); fb.fill(x+4,y+9,8,2,Shade::Mid); break;
+    case kSettings:
+        outline(fb,x+4,y+4,8,8); fb.fill(x+7,y+1,2,14,Shade::Ink);
+        fb.fill(x+1,y+7,14,2,Shade::Ink); fb.fill(x+6,y+6,4,4,Shade::Background); break;
+    }
 }
 } // namespace
 
@@ -46,73 +66,119 @@ bool WalkerSprites::valid() const noexcept {
     return route.valid() && route.width == kRouteWidth && route.height == kRouteHeight;
 }
 
-void WalkState::addSteps(std::uint32_t count) noexcept {
-    steps = saturated(steps, count);
-    const auto total = static_cast<std::uint64_t>(stepRemainder % kStepsPerWatt) + count;
-    watts = saturated(watts, total / kStepsPerWatt);
-    stepRemainder = static_cast<std::uint32_t>(total % kStepsPerWatt);
-}
-
 void WalkerGame::tick(std::uint32_t elapsedMs) noexcept {
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
 }
 
 void WalkerGame::press(Button button) noexcept {
     if (screen_ == Screen::Home) {
-        if (button == Button::Confirm) {
-            screen_ = Screen::Menu;
-            selected_ = 0;
-        }
+        // The original assigns quick menu entry points to all three buttons.
+        selected_ = button == Button::Left ? kSettings :
+                    button == Button::Right ? kRadar : kConnect;
+        screen_ = Screen::Menu;
         return;
     }
     if (screen_ == Screen::Menu) {
-        const int n = static_cast<int>(kMenu.size());
-        if (button == Button::Left) selected_ = (selected_ + n - 1) % n;
-        if (button == Button::Right) selected_ = (selected_ + 1) % n;
-        if (button == Button::Confirm) {
-            constexpr std::array<Screen, 4> targets{Screen::Home, Screen::Pokemon, Screen::Route, Screen::Status};
-            screen_ = targets[static_cast<std::size_t>(selected_)];
+        if (button == Button::Left) {
+            if (selected_ == kRadar) screen_ = Screen::Home;
+            else --selected_;
+        } else if (button == Button::Right) {
+            if (selected_ == kSettings) screen_ = Screen::Home;
+            else ++selected_;
+        } else {
+            switch (selected_) {
+            case kTrainer: historyPage_ = 0; screen_ = Screen::TrainerCard; break;
+            case kInventory: screen_ = Screen::Inventory; break;
+            case kSettings: screen_ = Screen::Settings; break;
+            default: screen_ = Screen::Pending; break; // No fake charge or result until the game exists.
+            }
         }
         return;
     }
-    if (button == Button::Confirm) screen_ = Screen::Menu;
+    if (screen_ == Screen::TrainerCard) {
+        if (button == Button::Left) {
+            if (historyPage_ == 0) screen_ = Screen::Menu;
+            else --historyPage_;
+        } else if (button == Button::Right && historyPage_ < static_cast<int>(walk_.history.size())) {
+            ++historyPage_;
+        } else if (button == Button::Confirm) {
+            screen_ = Screen::Home;
+        }
+        return;
+    }
+    if (button == Button::Confirm || button == Button::Left) screen_ = Screen::Menu;
 }
 
 void WalkerGame::draw(Framebuffer& out) const noexcept {
     out.clear();
     switch (screen_) {
     case Screen::Home:
-        out.blit(sprites_.route, 0, 0);
+        out.blit(sprites_.route, 0, kPokemonHeight - kRouteHeight);
         out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], kRouteWidth, 0);
         out.fill(2, 48, kScreenWidth - 4, 1, Shade::Ink);
         homeIcons(out);
         number(out, 93, 52, walk_.steps);
         break;
     case Screen::Menu:
-        centered(out, 5, "MENU", 2);
-        outline(out, 10, 20, 76, 24);
-        centered(out, 28, kMenu[static_cast<std::size_t>(selected_)], 2);
-        out.text(2, 29, "<");
-        out.text(91, 29, ">");
-        centered(out, 54, "CONFIRM", 1);
+        centered(out, 4, kMenu[static_cast<std::size_t>(selected_)]);
+        out.text(1, 4, "<");
+        out.text(92, 4, ">");
+        for (int i=0; i<6; ++i) {
+            const int x=i*16;
+            const int y=21+(i==2||i==3?4:i==1||i==4?2:0);
+            if (i==selected_) {
+                out.fill(x+7,y-6,3,2,Shade::Ink);
+                out.fill(x+8,y-4,1,2,Shade::Ink);
+                out.fill(x+1,y+17,14,1,Shade::Ink);
+            }
+            pictogram(out,i,x,y);
+        }
+        if (kMenuCost[static_cast<std::size_t>(selected_)] > 0) {
+            number(out, 24, 50, kMenuCost[static_cast<std::size_t>(selected_)], 1);
+            out.text(26,50,"W");
+        }
+        number(out, 87, 50, walk_.watts, 2);
+        out.text(89,52,"W");
         break;
-    case Screen::Pokemon:
-        centered(out, 1, "POKEMON");
+    case Screen::TrainerCard:
+        centered(out, 3, "TRAINER CARD");
+        out.text(1,3,"<");
+        if(historyPage_<static_cast<int>(walk_.history.size())) out.text(92,3,">");
+        if (historyPage_ == 0) {
+            out.text(4,17,"TRAINER: DEMO");
+            out.text(4,31,"ROUTE: DEMO");
+            if (walk_.latestTime) {
+                char buffer[8]{};
+                std::snprintf(buffer,sizeof(buffer),"%02u:%02u",
+                    static_cast<unsigned>(walk_.latestTime->hour),static_cast<unsigned>(walk_.latestTime->minute));
+                centered(out,49,buffer,2);
+            } else centered(out,49,"--:--",2);
+        } else {
+            char age[12]{};
+            std::snprintf(age,sizeof(age),"%d DAYS AGO",historyPage_);
+            centered(out,16,age);
+            number(out,93,23,walk_.history[static_cast<std::size_t>(historyPage_-1)],2);
+            out.text(3,37,"DAYS");
+            number(out,93,37,walk_.days,1);
+            out.text(3,50,"TOTAL");
+            number(out,93,49,walk_.totalSteps,2);
+        }
+        break;
+    case Screen::Inventory:
+        centered(out, 1, "POKEMON ITEMS");
         out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
         centered(out, 58, "BACK");
         break;
-    case Screen::Route:
-        centered(out, 3, "ROUTE");
-        out.blit(sprites_.route, 32, 8);
-        centered(out, 58, "BACK");
+    case Screen::Settings:
+        centered(out,5,"SETTINGS");
+        centered(out,29,"SOUND SHADE");
+        centered(out,45,"NOT READY");
+        centered(out,58,"BACK");
         break;
-    case Screen::Status:
-        centered(out, 3, "STATUS", 2);
-        out.text(3, 22, "STEPS");
-        number(out, 93, 20, walk_.steps);
-        out.text(3, 38, "WATTS");
-        number(out, 93, 36, walk_.watts);
-        centered(out, 58, "BACK");
+    case Screen::Pending:
+        centered(out,5,kMenu[static_cast<std::size_t>(selected_)]);
+        centered(out,29,selected_==kConnect?"OUT OF SCOPE":"NOT READY");
+        centered(out,58,"BACK");
         break;
     }
 }

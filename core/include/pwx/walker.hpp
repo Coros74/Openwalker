@@ -2,6 +2,7 @@
 
 #include "pwx/controller.hpp"
 #include "pwx/framebuffer.hpp"
+#include "pwx/walk_state.hpp"
 #include <array>
 #include <cstdint>
 
@@ -10,8 +11,7 @@ namespace pwx {
 constexpr int kPokemonWidth = 64;
 constexpr int kPokemonHeight = 48;
 constexpr int kRouteWidth = 32;
-constexpr int kRouteHeight = 48;
-constexpr std::uint32_t kStepsPerWatt = 20;
+constexpr int kRouteHeight = 24;
 
 struct WalkerSprites {
     std::array<SpriteView, 2> pokemon;
@@ -19,15 +19,7 @@ struct WalkerSprites {
     bool valid() const noexcept;
 };
 
-struct WalkState {
-    std::uint32_t steps = 0;
-    std::uint32_t watts = 0;
-    // Carried independently of the displayed counters.
-    std::uint32_t stepRemainder = 0;
-    void addSteps(std::uint32_t count) noexcept;
-};
-
-enum class Screen { Home, Menu, Pokemon, Route, Status };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Pending };
 
 // Presentation state, not a save parser or a communication implementation.
 class WalkerGame {
@@ -38,10 +30,12 @@ public:
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs) noexcept;
     void addSteps(std::uint32_t count) noexcept { walk_.addSteps(count); }
+    void observeTime(ActivityTime time) noexcept { walk_.observeTime(time); }
     void draw(Framebuffer& out) const noexcept;
 
     Screen screen() const noexcept { return screen_; }
     int selection() const noexcept { return selected_; }
+    int historyPage() const noexcept { return historyPage_; }
     int pokemonFrame() const noexcept { return static_cast<int>(phaseMs_ / 500); }
     const WalkState& walkState() const noexcept { return walk_; }
 
@@ -50,6 +44,7 @@ private:
     WalkState walk_;
     Screen screen_ = Screen::Home;
     int selected_ = 0;
+    int historyPage_ = 0;
     std::uint32_t phaseMs_ = 0;
 };
 
