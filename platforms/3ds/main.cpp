@@ -33,6 +33,12 @@ public:
         if(!reported_) { std::printf("\nStep counter read failed; will retry.\n"); reported_=true; }
         return std::nullopt;
     }
+    pwx::BatteryStatus battery() const noexcept {
+        u8 level=0;
+        if(!active_ || R_FAILED(PTMU_GetBatteryLevel(&level)) || level>5)
+            return pwx::BatteryStatus::Unknown;
+        return level<=1?pwx::BatteryStatus::Low:pwx::BatteryStatus::Normal;
+    }
     std::optional<std::uint32_t> baseline() const noexcept { return counter_.baseline(); }
 private:
     pwx::StepCounter counter_;
@@ -183,6 +189,7 @@ int main() {
     const auto readSteps=[&] {
         if(auto time=clock.now()) game.observeTime(*time);
         if(auto count=steps.pollSteps()) game.addSteps(*count);
+        game.setBatteryStatus(steps.battery());
     };
     const auto save=[&] {
         const auto saved=game.checkpoint();

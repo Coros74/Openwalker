@@ -5,6 +5,7 @@ namespace pwx {
 DowsingStart DowsingGame::begin(WalkState& walk, RouteData route, RandomSource& random) noexcept {
     if (phase_ != DowsingPhase::Idle && phase_ != DowsingPhase::Complete)
         return DowsingStart::AlreadyPlaying;
+    if (walk.watts<kDowsingCost) return DowsingStart::NotEnoughWatts;
     if (!route.validItems()) return DowsingStart::NoRoute;
     if (!walk.spendWatts(kDowsingCost)) return DowsingStart::NotEnoughWatts;
     route_ = route;

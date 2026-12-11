@@ -262,7 +262,20 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     if(!save()) { std::fprintf(stderr,"Unable to save walker profile.\n"); return 1; }
     auto lastSaved=SDL_GetTicks();
 
+    // SDL also supports battery-equipped handheld PCs. Unknown or
+    // desktop/no-battery machines do not show a warning.
+    const auto sampleBattery=[&] {
+        int percent=-1;
+        const auto power=SDL_GetPowerInfo(nullptr,&percent);
+        const auto status=power==SDL_POWERSTATE_ON_BATTERY && percent>=0
+            ? (percent<=10?pwx::BatteryStatus::Low:pwx::BatteryStatus::Normal)
+            : (power==SDL_POWERSTATE_CHARGING || power==SDL_POWERSTATE_CHARGED
+                ?pwx::BatteryStatus::Normal:pwx::BatteryStatus::Unknown);
+        game.setBatteryStatus(status);
+    };
+    if(!smoke && !snapshot) sampleBattery();
     auto previous = SDL_GetTicks();
+    auto lastBattery=previous;
     bool tested = false;
     while (!controller.quit()) {
         if (smoke && !tested) {
@@ -276,6 +289,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         const auto newSteps=stepSource.pollSteps().value_or(0);
         game.addSteps(newSteps);
         const auto now = SDL_GetTicks();
+        if(!smoke && !snapshot && now-lastBattery>=30000) {sampleBattery();lastBattery=now;}
         game.tick(now - previous,controller.confirmHeld());
         if(store && (input || newSteps || wattsBefore!=game.walkState().watts || now-lastSaved>=30000)) {
             if(!save()) { std::fprintf(stderr,"Unable to save walker profile.\n"); return 1; }

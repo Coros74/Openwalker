@@ -41,7 +41,8 @@ enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar
 enum class TrainerPage { Card, StepCap, Reward };
 enum class SocialEvent { None, Item, Watts50, Watts20, Watts10, Bored, Join };
 constexpr std::uint32_t kSocialOfferMs=1500; // 48 nominal 32 Hz input updates
-enum class MenuMessage { None, NotEnoughWatts, NoRoute, NoPokemon };
+enum class MenuMessage { None, NotEnoughWatts, NoRoute, NoPokemon, EmptyInventory };
+enum class BatteryStatus { Unknown, Normal, Low };
 
 // Presentation state, not a save parser or a communication implementation.
 class WalkerGame {
@@ -100,7 +101,14 @@ public:
     const BattleGame& battle() const noexcept { return battle_; }
     const CaptureInventory& captures() const noexcept { return captures_; }
     MenuMessage menuMessage() const noexcept { return menuMessage_; }
+    // Ordinal within the occupied regular slots; no empty placeholder pages.
     int inventoryPage() const noexcept { return inventoryPage_; }
+    int inventorySlot() const noexcept;
+    int friendPage() const noexcept { return friendPage_; }
+    void setBatteryStatus(BatteryStatus status) noexcept {
+        if(batteryStatus_!=status) { batteryStatus_=status;batteryMs_=0; }
+    }
+    BatteryStatus batteryStatus() const noexcept {return batteryStatus_;}
     void seedRandom(std::uint32_t seed) noexcept { ownedRandom_.seed(seed); }
     std::optional<WalkerCheckpoint> checkpoint() const noexcept;
     // Restore into the same course and preselected encounter session. Invalid
@@ -159,6 +167,11 @@ private:
     int selected_ = 0;
     int historyPage_ = 0;
     int inventoryPage_ = 0;
+    int inventoryCount() const noexcept {
+        return (walkingPokemon_?1:0)+static_cast<int>(inventory_.count()+captures_.count());
+    }
+    BatteryStatus batteryStatus_=BatteryStatus::Unknown;
+    std::uint32_t batteryMs_=0;
     std::uint32_t phaseMs_ = 0;
     WalkerSettings settings_;
     SettingsPage settingsPage_=SettingsPage::Select;

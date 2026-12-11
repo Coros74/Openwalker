@@ -27,7 +27,7 @@ These are behavioral findings for an independent implementation, not source code
 | Area | Reference behavior | Implementation status |
 | --- | --- | --- |
 | Home display | 96×64 logical screen. Large creature 64×48 at x=32, y=0; actual route art is 32×24 at x=0, y=24. Small strolling sprite has horizontal motion, alternating facing where allowed. | Large and small sprite motion, facing and route composition implemented with supplied or fallback art. |
-| Main menu | Six pictograms in order: radar, dowsing, connect, trainer, inventory, settings. Moving beyond either end returns to home. From home, Left opens at Settings, Right at Radar, Confirm at Connect. The lower display shows spending cost/current watts. | Implemented order, quick-entry buttons and non-wrapping end behavior; game screens still in progress. |
+| Main menu | Six pictograms in order: radar, dowsing, connect, trainer, inventory, settings. Moving beyond either end returns to home. From home, Left opens at Settings, Right at Radar, Confirm at Connect. The lower display shows spending cost/current watts. | Implemented order, quick-entry buttons and non-wrapping end behavior; All six menu entries implemented; Connect exposes the core adapter boundary. |
 | Pedometer | A watt is earned every 20 credited steps. The original daily, hourly, lifetime and watt counters cap at 99,999; 9,999; 9,999,999; and 9,999 respectively. | Original counter caps and step carry tested. |
 | Calendar | Daily rollover retains a rolling seven-day step history and restarts today's count; watt remainder and balance are independent of rollover. The original configured rollover hour establishes the activity day. | Implemented injectable local clock, day/hour rollover, seven-day history and backward clock protection. |
 | Sleep | Screen blanks while step accounting continues. Wake uses a held center button; platform-specific power policy should not interrupt the core session. | Implemented virtual sleep, hold-to-wake, paused game timing. |
@@ -264,3 +264,61 @@ gift formula, ten-slot gift inventory and recent trainer history.
 - [Peer exchange contract](peer-exchange.md) describes the transport-neutral
   adapter boundary. Physical networking and importing Trainer House
   records into real game saves are not implemented.
+
+
+## Final portable core fidelity pass
+
+- Ordinary inventory opens on the first **occupied** logical slot:
+  companion (0), captures (1–3), then Dowsing/follower items (6–8).
+  Unused distribution slots are not selectable; absent companion and empty
+  capture/item slots are skipped. The first slot's left button returns to
+  the menu; the last slot's right button stays selected unless there are
+  friend gifts, in which case it enters the gift bag. Confirm also enters
+  the gift bag when nonempty, or returns home otherwise.
+- The friend bag opens directly when there are no ordinary entries; left
+  of its first gift returns to the last occupied ordinary slot if any,
+  otherwise stays in the gift bag. Right does not wrap, Confirm returns
+  home. An entirely empty bag gives the original menu's no-items error
+  and any key clears the error before navigation resumes.
+- The inventory uses the original two-row grid and a blinking cursor with
+  a 32×24 selected-companion/encounter image (supplied frames where
+  available, otherwise original placeholder art). Friend bag uses the
+  original five-by-two layout and reward detail. The reserved event slots
+  are intentionally absent until a host distribution interface exists.
+- Both minigames check available Watts before other admission rules.
+  A missing companion or invalid route still never consumes Watts or RNG.
+- Battery status is a portable runtime input, not a checkpoint or game
+  statistic. Only a low reading shows an 8×8 blinking icon, on for one
+  second then off for one second, in the original corner for each view.
+  Sleeping blanks the LCD. Desktop SDL checks power state and warns when
+  discharging at 10% or lower; no-battery/unknown readings are silent.
+  Native 3DS samples libctru PTMU_GetBatteryLevel (0–5), treating 0–1
+  as low and unavailable/invalid readings as unknown. Thresholds are
+  platform mappings, not claims of original hardware voltage equivalence.
+- Regression coverage exercises actual menu input, no phantom companion,
+  ordinary/friend-only and mixed inventories, occupied-slot traversal,
+  errors and battery corner/blink/sleep behavior; the state is platform
+  independent. The battery sensor and 3DS sleep/step behavior require
+  physical hardware verification.
+
+### Scope and remaining integration
+
+The initial requested ordinary walker game is now implemented as a
+portable generation-agnostic core: session content, all 27 HGSS route
+tables, steps/Watts/history, autonomous follower events, Dowsing and Radar
+minigames, capture/item overflow, trainer card and diary, settings and
+idle/wake, and transport-neutral peer exchanges. The frontend owns
+input, display, clock, pedometer, battery and audio; the host owns game
+save fields, route selection and unlocking, species/content/art and
+generation-specific transfer data. See [session format](session-format.md)
+and [peer exchange API](peer-exchange.md).
+
+Not yet verified or implemented: physical 3DS installation, long-running
+pedometer/sleep testing and battery reading; exact historic hourly
+distribution of offline steps; original commercial graphics/audio and
+pixel-perfect timing (project uses original placeholders or supplied
+art); actual IR/Bluetooth/Wi-Fi transport, native game save import/return,
+special event distribution, and Android/Wear OS device frontends.
+No real Pokémon save or original firmware data is modified by the
+prototype. These are separate phases rather than dependencies of the
+portable gameplay core.

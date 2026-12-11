@@ -26,6 +26,31 @@ void outline(Framebuffer& fb, int x, int y, int w, int h) noexcept {
     fb.fill(x, y, w, 1, Shade::Ink); fb.fill(x, y+h-1, w, 1, Shade::Ink);
     fb.fill(x, y, 1, h, Shade::Ink); fb.fill(x+w-1, y, 1, h, Shade::Ink);
 }
+// Eight-pixel original-style slot markers, using newly drawn placeholder art.
+void bagIcon(Framebuffer& fb,int x,int y,bool filled) noexcept {
+    if(!filled) return;
+    outline(fb,x+1,y+2,6,6);
+    fb.fill(x+3,y,2,2,Shade::Ink);
+    fb.fill(x+3,y+4,2,2,Shade::Mid);
+}
+void creatureIcon(Framebuffer& fb,int x,int y,bool filled) noexcept {
+    if(!filled) return;
+    outline(fb,x,y+1,8,7);fb.fill(x+1,y+4,6,1,Shade::Ink);
+    fb.fill(x+3,y+3,2,3,Shade::Ink);
+}
+void bagCursor(Framebuffer& fb,int x,int y,bool blink) noexcept {
+    if(!blink) return;
+    fb.fill(x+1,y+1,6,1,Shade::Ink);
+    fb.fill(x+2,y+2,4,1,Shade::Ink);
+    fb.fill(x+3,y+3,2,2,Shade::Ink);
+}
+void batteryIcon(Framebuffer& fb,int x) noexcept {
+    // Occupies the same corner/8x8 area as the low-battery LCD glyph.
+    fb.fill(x,0,8,8,Shade::Background);
+    outline(fb,x+1,1,6,6);
+    fb.fill(x+7,3,1,2,Shade::Ink);
+    fb.fill(x+2,4,1,2,Shade::Ink);
+}
 void homeIcons(Framebuffer& fb) noexcept {
     outline(fb, 6, 5, 15, 12);
     fb.fill(15, 8, 1, 6, Shade::Ink);
@@ -130,7 +155,7 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     motionMs_=0; resetHomeMotion(); wasHome_=true;
     dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
     screen_=Screen::Home; menuMessage_=MenuMessage::None;
-    selected_=historyPage_=inventoryPage_=settingsSelected_=0; phaseMs_=0;
+    selected_=historyPage_=inventoryPage_=settingsSelected_=0; phaseMs_=0; batteryMs_=0;
     settingsPage_=SettingsPage::Select; awake_=true; wakeNeedsRelease_=false;
     displayMs_=kWakeDisplayMs; holdMs_=0;
     return true;
@@ -374,6 +399,7 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
     elapsedMs=std::min(elapsedMs,displayMs_);
     displayMs_-=elapsedMs;
     if(sleeping) { awake_=false; wakeNeedsRelease_=confirmHeld; holdMs_=0; }
+    batteryMs_=(batteryMs_+elapsedMs%2000u)%2000u;
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
     if(screen_==Screen::Home) {
         if(!wasHome_) resetHomeMotion();
@@ -432,8 +458,8 @@ void WalkerGame::press(Button button) noexcept {
         if(button==Button::Confirm) screen_=Screen::Home;
         else if(button==Button::Left) {
             if(friendPage_>0) --friendPage_;
-            else if(walkingPokemon_ || inventory_.count() || captures_.count()) {
-                inventoryPage_=static_cast<int>(inventory_.count()+captures_.count());
+            else if(inventoryCount()>0) {
+                inventoryPage_=inventoryCount()-1;
                 screen_=Screen::Inventory;
             }
         } else if(friendPage_+1<static_cast<int>(peers_.giftCount())) ++friendPage_;
@@ -486,8 +512,10 @@ void WalkerGame::press(Button button) noexcept {
             case kTrainer: historyPage_ = 0; trainerPage_=TrainerPage::Card; screen_ = Screen::TrainerCard; break;
             case kInventory:
                 inventoryPage_=0; friendPage_=0;
-                screen_=!walkingPokemon_ && !inventory_.count() && !captures_.count() && peers_.giftCount()
-                    ?Screen::FriendInventory:Screen::Inventory; break;
+                if(inventoryCount()>0) screen_=Screen::Inventory;
+                else if(peers_.giftCount()) screen_=Screen::FriendInventory;
+                else menuMessage_=MenuMessage::EmptyInventory;
+                break;
             case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
             case kConnect:
                 if(!walkingPokemon_) menuMessage_=MenuMessage::NoPokemon;
@@ -526,7 +554,7 @@ void WalkerGame::press(Button button) noexcept {
         if (button == Button::Left) {
             if (inventoryPage_ == 0) screen_ = Screen::Menu;
             else --inventoryPage_;
-        } else if (button==Button::Right && inventoryPage_<static_cast<int>(inventory_.count()+captures_.count())) {
+        } else if (button==Button::Right && inventoryPage_+1<inventoryCount()) {
             ++inventoryPage_;
         } else if ((button==Button::Right || button==Button::Confirm) && peers_.giftCount()) {
             friendPage_=0;screen_=Screen::FriendInventory;
@@ -553,6 +581,15 @@ void WalkerGame::press(Button button) noexcept {
         return;
     }
     if (button == Button::Confirm || button == Button::Left) {peerOffer_.reset();screen_ = Screen::Menu;}
+}
+
+int WalkerGame::inventorySlot() const noexcept {
+    int page=inventoryPage_;
+    if(page<0 || page>=inventoryCount()) return -1;
+    if(walkingPokemon_) {if(page==0)return 0;--page;}
+    if(page<static_cast<int>(captures_.count())) return 1+page;
+    page-=static_cast<int>(captures_.count());
+    return 6+page;
 }
 
 void WalkerGame::draw(Framebuffer& out) const noexcept {
@@ -605,7 +642,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         if (menuMessage_ != MenuMessage::None) {
             out.fill(0,48,96,16,Shade::Background);
             outline(out,0,48,96,16);
-            centered(out,53,menuMessage_==MenuMessage::NotEnoughWatts?"NOT ENOUGH WATTS":menuMessage_==MenuMessage::NoPokemon?"NO POKEMON":"NO ROUTE DATA");
+            centered(out,53,menuMessage_==MenuMessage::NotEnoughWatts?"NOT ENOUGH WATTS":menuMessage_==MenuMessage::NoPokemon?"NO POKEMON":menuMessage_==MenuMessage::EmptyInventory?"NO ITEMS":"NO ROUTE DATA");
         }
         break;
     case Screen::TrainerCard:
@@ -651,32 +688,42 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             number(out,93,49,walk_.totalSteps,2);
         }
         break;
-    case Screen::Inventory:
-        centered(out, 1, "POKEMON ITEMS");
+    case Screen::Inventory: {
+        centered(out,1,"POKEMON ITEMS");
         out.text(1,1,"<");
-        if (inventoryPage_ < static_cast<int>(inventory_.count()+captures_.count()) || peers_.giftCount()) out.text(92,1,">");
-        if (inventoryPage_ == 0) {
-            if(walkingPokemon_) out.blit(largeArt(pokemonFrame()), 16, 7);
-            centered(out,58,walkingPokemon_?(companion().name.empty()?"WALKING POKEMON":companion().name):"NO POKEMON");
-        } else if (inventoryPage_<=static_cast<int>(captures_.count())) {
-            for(int i=0;i<3;++i) {
-                const auto group=encounterIndex(encounters_,captures_.slots()[i]);
-                const auto art=group<0?SpriteView{}:sprites_.wildSmall[group][pokemonFrame()];
-                if(art.valid()) out.blit(art,i*32,18);
-                else drawEncounterIcon(out,i*32,18,captures_.slots()[i]);
-                if(i==inventoryPage_-1) out.fill(i*32+8,42,16,2,Shade::Ink);
-            }
-            centered(out,53,captures_.slots()[inventoryPage_-1].name);
-        } else {
-            const int itemPage=inventoryPage_-static_cast<int>(captures_.count())-1;
-            for (int i=0; i<static_cast<int>(kCarrySlots); ++i) {
-                const int x=16+i*28;
-                drawItemIcon(out,x,25,inventory_.at(static_cast<std::size_t>(i)));
-                if (i==itemPage) out.fill(x,40,12,2,Shade::Ink);
-            }
-            centered(out,53,route_.itemName(inventory_.at(static_cast<std::size_t>(itemPage))));
+        if(inventoryPage_+1<inventoryCount() || peers_.giftCount()) out.text(92,1,">");
+        const auto slot=inventorySlot();
+        const int frame=pokemonFrame();
+        creatureIcon(out,8,24,walkingPokemon_);
+        for(int i=0;i<3;++i) {
+            creatureIcon(out,24+8*i,24,i<static_cast<int>(captures_.count()));
+            bagIcon(out,24+8*i,40,i<static_cast<int>(inventory_.count()));
         }
+        if(slot==0) {
+            bagCursor(out,8,16,frame==0);
+            const auto small=smallArt(frame),large=largeArt(frame);
+            if(small.valid()) out.blit(small,60,24);
+            else if(large.valid()) for(int y=0;y<24;++y) for(int x=0;x<32;++x) {
+                const auto shade=large.pixels[y*2*64+x*2];
+                if(shade!=Shade::Transparent) out.put(60+x,24+y,shade);
+            }
+            centered(out,54,companion().name.empty()?"WALKING POKEMON":companion().name);
+        } else if(slot>=1 && slot<=3) {
+            const auto& captured=captures_.slots()[slot-1];
+            const auto group=encounterIndex(encounters_,captured);
+            const auto art=group<0?SpriteView{}:sprites_.wildSmall[group][frame];
+            bagCursor(out,24+8*(slot-1),16,frame==0);
+            if(art.valid()) out.blit(art,60,24);
+            else drawEncounterIcon(out,60,24,captured);
+            centered(out,54,captured.name);
+        } else if(slot>=6 && slot<=8) {
+            bagCursor(out,24+8*(slot-6),32,frame==0);
+            drawItemIcon(out,70,30,inventory_.at(slot-6));
+            centered(out,54,route_.itemName(inventory_.at(slot-6)));
+        }
+        outline(out,0,48,96,16);
         break;
+    }
     case Screen::Dowsing:
         drawDowsing(out,dowsing_,route_,sprites_.route,inventory_);
         break;
@@ -749,11 +796,13 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         out.text(1,1,"<");
         if(friendPage_+1<static_cast<int>(peers_.giftCount())) out.text(92,1,">");
         for(int i=0;i<static_cast<int>(kFriendSlots);++i) {
-            const int x=5+(i%5)*18,y=15+(i/5)*17;
-            if(peers_.gifts[i]) drawItemIcon(out,x,y,peers_.gifts[i]);
-            if(i==friendPage_) outline(out,x-1,y-1,15,15);
+            const int x=16+(i%5)*8,y=24+(i/5)*16;
+            bagIcon(out,x,y,peers_.gifts[i]!=0);
+            if(i==friendPage_) bagCursor(out,x,y-8,pokemonFrame()==0);
         }
-        centered(out,53,route_.itemName(peers_.gifts[friendPage_]));
+        drawItemIcon(out,70,30,peers_.gifts[friendPage_]);
+        outline(out,0,48,96,16);
+        centered(out,54,route_.itemName(peers_.gifts[friendPage_]));
         break;
     case Screen::PeerEncounter: {
         const int phase=static_cast<int>(peerMs_/2000), frame=pokemonFrame();
@@ -789,6 +838,12 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         centered(out,29,validPeerId(peers_.identity)?"WAITING FOR PEER":"NO LINK ADAPTER");
         centered(out,58,"BACK");
         break;
+    }
+    if(batteryStatus_==BatteryStatus::Low && batteryMs_<1000) {
+        const bool right=screen_==Screen::Menu || screen_==Screen::TrainerCard ||
+            screen_==Screen::Inventory || screen_==Screen::FriendInventory || screen_==Screen::Settings ||
+            screen_==Screen::Pending;
+        batteryIcon(out,right?88:0);
     }
 }
 } // namespace pwx

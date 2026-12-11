@@ -36,9 +36,11 @@ int main() {
     RadarGame radar;
     WalkState walk;
     Sequence r{0,0,64,0,96};
-    check(radar.begin(walk,entries,false,r)==RadarStart::NoPokemon,"no walking Pokemon");
-    check(radar.begin(walk,{},true,r)==RadarStart::NoRoute,"missing route");
-    check(radar.begin(walk,entries,true,r)==RadarStart::NotEnoughWatts && r.index==0,"no fee or draw on admission failure");
+    check(radar.begin(walk,entries,false,r)==RadarStart::NotEnoughWatts,"watt error first even without companion");
+    check(radar.begin(walk,{},true,r)==RadarStart::NotEnoughWatts && r.index==0,"no fee or draw on admission failure");
+    walk.watts=10;
+    check(radar.begin(walk,entries,false,r)==RadarStart::NoPokemon && walk.watts==10,"no walking Pokemon, no fee");
+    check(radar.begin(walk,{},true,r)==RadarStart::NoRoute && walk.watts==10,"missing route, no fee");
     walk.steps=500; walk.watts=15;
     check(radar.begin(walk,entries,true,r)==RadarStart::Started && walk.watts==5 &&
           radar.group()==1 && radar.rounds()==2,"one fee and B requires two correct patches");

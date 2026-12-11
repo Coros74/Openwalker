@@ -9,6 +9,7 @@ RadarStart RadarGame::begin(WalkState& walk, const SessionEncounters& entries,
                             bool walkingPokemon, RandomSource& random) noexcept {
     if (phase_==RadarPhase::Searching || phase_==RadarPhase::Reveal)
         return RadarStart::AlreadyPlaying;
+    if (walk.watts<kRadarCost) return RadarStart::NotEnoughWatts;
     if (!walkingPokemon) return RadarStart::NoPokemon;
     if (!validEncounters(entries)) return RadarStart::NoRoute;
     if (!walk.spendWatts(kRadarCost)) return RadarStart::NotEnoughWatts;
