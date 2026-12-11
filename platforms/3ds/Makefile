@@ -10,10 +10,11 @@ THREEDSXTOOL := $(DEVKITPRO)/tools/bin/3dsxtool
 TARGET := PokewalkerX
 BUILD := build
 CORE := ../../core
+CONTENT := ../../content/hgss
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -I$(CORE)/include -I$(CTRULIB)/include
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -I$(CORE)/include -I$(CONTENT)/include -I$(CTRULIB)/include
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib
-OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o
+OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/refreshing_field.o
 
 .PHONY: all clean
 all: $(TARGET).3dsx
@@ -22,6 +23,8 @@ $(BUILD):
 $(BUILD)/main.o: main.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/%.o: $(CORE)/src/%.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/refreshing_field.o: $(CONTENT)/src/refreshing_field.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(TARGET).elf: $(OBJECTS)
 	$(CXX) $(LDFLAGS) -o $@ $^ -lctru -lm

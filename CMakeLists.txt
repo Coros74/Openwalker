@@ -9,6 +9,10 @@ add_library(pwx_core
     core/src/walker.cpp
     core/src/walk_state.cpp
     core/src/demo_assets.cpp
+    core/src/dowsing.cpp
+    core/src/dowsing_view.cpp
+    core/src/route.cpp
+    core/src/inventory.cpp
 )
 target_include_directories(pwx_core PUBLIC core/include)
 target_compile_features(pwx_core PUBLIC cxx_std_17)
@@ -19,10 +23,14 @@ else()
     target_compile_options(pwx_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_library(pwx_hgss_content content/hgss/src/refreshing_field.cpp)
+target_include_directories(pwx_hgss_content PUBLIC content/hgss/include)
+target_link_libraries(pwx_hgss_content PUBLIC pwx_core)
+
 if(PWX_BUILD_DESKTOP)
     find_package(SDL2 2.0.18 REQUIRED)
     add_executable(PokewalkerX platforms/desktop/main.cpp)
-    target_link_libraries(PokewalkerX PRIVATE pwx_core)
+    target_link_libraries(PokewalkerX PRIVATE pwx_core pwx_hgss_content)
     target_compile_definitions(PokewalkerX PRIVATE SDL_MAIN_HANDLED)
     if(TARGET SDL2::SDL2)
         target_link_libraries(PokewalkerX PRIVATE SDL2::SDL2)
@@ -35,8 +43,11 @@ endif()
 if(PWX_BUILD_TESTS)
     enable_testing()
     add_executable(pwx_tests tests/walker_tests.cpp)
-    target_link_libraries(pwx_tests PRIVATE pwx_core)
+    target_link_libraries(pwx_tests PRIVATE pwx_core pwx_hgss_content)
     add_test(NAME pwx_core COMMAND pwx_tests)
+    add_executable(pwx_dowsing_tests tests/dowsing_tests.cpp)
+    target_link_libraries(pwx_dowsing_tests PRIVATE pwx_core pwx_hgss_content)
+    add_test(NAME pwx_dowsing COMMAND pwx_dowsing_tests)
     if(PWX_BUILD_DESKTOP)
         add_test(NAME pwx_desktop_smoke COMMAND PokewalkerX --smoke-test)
         set_tests_properties(pwx_desktop_smoke PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")

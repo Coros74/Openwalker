@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include "pwx/walker.hpp"
+#include "pwx/hgss/routes.hpp"
 #include "../common/system_clock.hpp"
 #include <array>
 #include <cstdio>
@@ -148,13 +149,15 @@ bool pushKey(SDL_Keycode key) {
     return SDL_PushEvent(&event) == 1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot) {
+int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot) {
     SDLController controller;
     controller.setRenderer(renderer);
     pwx::WalkState initial{};
     initial.addSteps(367); // Illustrative count from the reference, not a real save.
-    pwx::WalkerGame game(pwx::demoSprites(), initial);
+    pwx::WalkerGame game(pwx::demoSprites(), initial, pwx::hgss::refreshingField());
+    game.seedRandom(static_cast<std::uint32_t>(SDL_GetPerformanceCounter()));
     pwx::Framebuffer framebuffer;
+    if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
     pwx::platform::SystemClock clock;
 
     auto previous = SDL_GetTicks();
@@ -180,9 +183,24 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         if (snapshot) return 0;
         if (smoke) {
             tested = true;
-            const bool ok = game.screen() == pwx::Screen::TrainerCard &&
+            bool ok = game.screen() == pwx::Screen::TrainerCard &&
                             game.walkState().steps == 387 && game.walkState().watts == 19;
-            std::printf("Desktop input/render smoke: %s\n", ok ? "passed" : "failed");
+            // Exercise Dowsing through actual queued SDL input, its timer,
+            // rendered scene, and final inventory acknowledgement.
+            game.seedRandom(1);
+            ok = ok && pushKey(SDLK_RETURN) && pushKey(SDLK_RIGHT) && pushKey(SDLK_RIGHT) && pushKey(SDLK_RETURN);
+            while (const auto button = controller.poll()) game.press(*button);
+            ok = ok && game.screen() == pwx::Screen::Dowsing && game.walkState().watts == 16;
+            ok = ok && pushKey(SDLK_LEFT) && pushKey(SDLK_RETURN);
+            while (const auto button = controller.poll()) game.press(*button);
+            game.tick(pwx::kDowsingRevealMs);
+            game.draw(framebuffer);
+            ok = ok && game.dowsing().phase() == pwx::DowsingPhase::Found && render(renderer,texture,framebuffer);
+            if (ok) SDL_RenderPresent(renderer);
+            ok = ok && pushKey(SDLK_RETURN);
+            while (const auto button = controller.poll()) game.press(*button);
+            ok = ok && game.screen()==pwx::Screen::Home && game.inventory().count()==1;
+            std::printf("Desktop input/render and Dowsing smoke: %s\n", ok ? "passed" : "failed");
             return ok ? 0 : 1;
         }
         SDL_Delay(16);
@@ -193,7 +211,8 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
 
 int main(int argc, char** argv) {
     const bool smoke = argc == 2 && std::strcmp(argv[1], "--smoke-test") == 0;
-    const char* snapshot = argc == 3 && std::strcmp(argv[1], "--snapshot") == 0 ? argv[2] : nullptr;
+    const bool dowsingSnapshot = argc == 3 && std::strcmp(argv[1], "--snapshot-dowsing") == 0;
+    const char* snapshot = argc == 3 && (dowsingSnapshot || std::strcmp(argv[1], "--snapshot") == 0) ? argv[2] : nullptr;
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL init failed: %s\n", SDL_GetError()); return 1;
@@ -209,7 +228,7 @@ int main(int argc, char** argv) {
     int result = 1;
     if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
         SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-        result = run(renderer, texture, smoke, snapshot);
+        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot);
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());
     }

@@ -3,6 +3,7 @@
 #include "pwx/controller.hpp"
 #include "pwx/framebuffer.hpp"
 #include "pwx/walk_state.hpp"
+#include "pwx/dowsing.hpp"
 #include <array>
 #include <cstdint>
 
@@ -19,13 +20,15 @@ struct WalkerSprites {
     bool valid() const noexcept;
 };
 
-enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Pending };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Pending };
+enum class MenuMessage { None, NotEnoughWatts, NoRoute };
 
 // Presentation state, not a save parser or a communication implementation.
 class WalkerGame {
 public:
-    explicit WalkerGame(WalkerSprites sprites, WalkState initial = {}) noexcept
-        : sprites_(sprites), walk_(initial) {}
+    explicit WalkerGame(WalkerSprites sprites, WalkState initial = {}, RouteData route = {},
+                        RandomSource* random = nullptr) noexcept
+        : sprites_(sprites), walk_(initial), route_(route), injectedRandom_(random) {}
 
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs) noexcept;
@@ -38,13 +41,26 @@ public:
     int historyPage() const noexcept { return historyPage_; }
     int pokemonFrame() const noexcept { return static_cast<int>(phaseMs_ / 500); }
     const WalkState& walkState() const noexcept { return walk_; }
+    const DowsingGame& dowsing() const noexcept { return dowsing_; }
+    const ItemInventory& inventory() const noexcept { return inventory_; }
+    MenuMessage menuMessage() const noexcept { return menuMessage_; }
+    int inventoryPage() const noexcept { return inventoryPage_; }
+    void seedRandom(std::uint32_t seed) noexcept { ownedRandom_.seed(seed); }
 
 private:
     WalkerSprites sprites_;
     WalkState walk_;
+    RouteData route_;
+    RandomSource* injectedRandom_ = nullptr;
+    WalkerRandom ownedRandom_;
+    RandomSource& random() noexcept { return injectedRandom_ ? *injectedRandom_ : ownedRandom_; }
+    DowsingGame dowsing_;
+    ItemInventory inventory_;
+    MenuMessage menuMessage_ = MenuMessage::None;
     Screen screen_ = Screen::Home;
     int selected_ = 0;
     int historyPage_ = 0;
+    int inventoryPage_ = 0;
     std::uint32_t phaseMs_ = 0;
 };
 

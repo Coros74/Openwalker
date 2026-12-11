@@ -1,4 +1,5 @@
 #include "pwx/walker.hpp"
+#include "pwx/dowsing_view.hpp"
 #include <cstdio>
 #include <array>
 
@@ -9,7 +10,7 @@ constexpr std::array<std::string_view, 6> kMenu{
     "POKE RADAR", "DOWSING", "CONNECT", "TRAINER CARD", "POKEMON ITEMS", "SETTINGS"
 };
 constexpr int kRadar = 0, kDowsing = 1, kConnect = 2, kTrainer = 3, kInventory = 4, kSettings = 5;
-constexpr std::array<std::uint32_t, 6> kMenuCost{10,3,0,0,0,0};
+constexpr std::array<std::uint32_t, 6> kMenuCost{10,kDowsingCost,0,0,0,0};
 
 void centered(Framebuffer& fb, int y, std::string_view text, int scale = 1) noexcept {
     fb.text((kScreenWidth - Framebuffer::textWidth(text, scale)) / 2, y, text, scale);
@@ -68,6 +69,7 @@ bool WalkerSprites::valid() const noexcept {
 
 void WalkerGame::tick(std::uint32_t elapsedMs) noexcept {
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
+    if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());
 }
 
 void WalkerGame::press(Button button) noexcept {
@@ -76,9 +78,11 @@ void WalkerGame::press(Button button) noexcept {
         selected_ = button == Button::Left ? kSettings :
                     button == Button::Right ? kRadar : kConnect;
         screen_ = Screen::Menu;
+        menuMessage_ = MenuMessage::None;
         return;
     }
     if (screen_ == Screen::Menu) {
+        if (menuMessage_ != MenuMessage::None) { menuMessage_ = MenuMessage::None; return; }
         if (button == Button::Left) {
             if (selected_ == kRadar) screen_ = Screen::Home;
             else --selected_;
@@ -87,12 +91,33 @@ void WalkerGame::press(Button button) noexcept {
             else ++selected_;
         } else {
             switch (selected_) {
+            case kDowsing: {
+                const auto result = dowsing_.begin(walk_, route_, random());
+                if (result == DowsingStart::Started) screen_ = Screen::Dowsing;
+                else if (result == DowsingStart::NotEnoughWatts) menuMessage_ = MenuMessage::NotEnoughWatts;
+                else menuMessage_ = MenuMessage::NoRoute;
+                break;
+            }
             case kTrainer: historyPage_ = 0; screen_ = Screen::TrainerCard; break;
-            case kInventory: screen_ = Screen::Inventory; break;
+            case kInventory: inventoryPage_ = 0; screen_ = Screen::Inventory; break;
             case kSettings: screen_ = Screen::Settings; break;
             default: screen_ = Screen::Pending; break; // No fake charge or result until the game exists.
             }
         }
+        return;
+    }
+    if (screen_ == Screen::Dowsing) {
+        dowsing_.press(button, inventory_);
+        if (dowsing_.phase() == DowsingPhase::Complete) screen_ = Screen::Home;
+        return;
+    }
+    if (screen_ == Screen::Inventory) {
+        if (button == Button::Left) {
+            if (inventoryPage_ == 0) screen_ = Screen::Menu;
+            else --inventoryPage_;
+        } else if (button == Button::Right && inventoryPage_ < static_cast<int>(inventory_.count())) {
+            ++inventoryPage_;
+        } else if (button == Button::Confirm) screen_ = Screen::Home;
         return;
     }
     if (screen_ == Screen::TrainerCard) {
@@ -139,6 +164,11 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         }
         number(out, 87, 50, walk_.watts, 2);
         out.text(89,52,"W");
+        if (menuMessage_ != MenuMessage::None) {
+            out.fill(0,48,96,16,Shade::Background);
+            outline(out,0,48,96,16);
+            centered(out,53,menuMessage_==MenuMessage::NotEnoughWatts?"NOT ENOUGH WATTS":"NO ROUTE DATA");
+        }
         break;
     case Screen::TrainerCard:
         centered(out, 3, "TRAINER CARD");
@@ -146,7 +176,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         if(historyPage_<static_cast<int>(walk_.history.size())) out.text(92,3,">");
         if (historyPage_ == 0) {
             out.text(4,17,"TRAINER: DEMO");
-            out.text(4,31,"ROUTE: DEMO");
+            out.text(4,27,"ROUTE:");
+            out.text(4,35,route_.name.empty()?"DEMO":route_.name);
             if (walk_.latestTime) {
                 char buffer[8]{};
                 std::snprintf(buffer,sizeof(buffer),"%02u:%02u",
@@ -166,8 +197,22 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         break;
     case Screen::Inventory:
         centered(out, 1, "POKEMON ITEMS");
-        out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
-        centered(out, 58, "BACK");
+        out.text(1,1,"<");
+        if (inventoryPage_ < static_cast<int>(inventory_.count())) out.text(92,1,">");
+        if (inventoryPage_ == 0) {
+            out.blit(sprites_.pokemon[static_cast<std::size_t>(pokemonFrame())], 16, 7);
+            centered(out, 58, "WALKING POKEMON");
+        } else {
+            for (int i=0; i<static_cast<int>(kCarrySlots); ++i) {
+                const int x=16+i*28;
+                drawItemIcon(out,x,25,inventory_.at(static_cast<std::size_t>(i)));
+                if (i==inventoryPage_-1) out.fill(x,40,12,2,Shade::Ink);
+            }
+            centered(out,53,route_.itemName(inventory_.at(static_cast<std::size_t>(inventoryPage_-1))));
+        }
+        break;
+    case Screen::Dowsing:
+        drawDowsing(out,dowsing_,route_,sprites_.route,inventory_);
         break;
     case Screen::Settings:
         centered(out,5,"SETTINGS");

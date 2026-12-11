@@ -12,7 +12,7 @@ The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames
 - **S**: simulate 20 steps in the desktop demo; not a game control
 - **Esc**: exit the desktop window
 
-The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. The radar, dowsing, settings and full inventory screens are still pending. Real step tracking, session persistence, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
+The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. The Refreshing Field course supplies real item thresholds and costs. Radar and settings are still pending; Pokémon captures and friend inventory will come later. Real step tracking, session persistence, save integration and wireless communication are not yet implemented. The eventual walker will use game-supplied sprite data.
 
 ### Desktop (Windows/Linux)
 
@@ -48,6 +48,7 @@ ctest --test-dir build-core --output-on-failure
 ## Architecture
 
 - `core/`: platform-independent C++17 walker state, sprite/framebuffer rendering, clock and three-button controller contracts, and placeholder assets.
+- `content/hgss/`: original-course gameplay data, kept separate from the portable engine.
 - `platforms/desktop/`: SDL2 window, keyboard/mouse/gamepad mapping, and simulated step source.
 - `platforms/3ds/`: libctru display and D-pad/Circle Pad/A controller implementation.
 - `tests/`: deterministic core regression tests and desktop startup/input/render smoke test.

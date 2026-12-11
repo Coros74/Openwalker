@@ -1,5 +1,6 @@
 #include <3ds.h>
 #include "pwx/walker.hpp"
+#include "pwx/hgss/routes.hpp"
 #include "../common/system_clock.hpp"
 #include <algorithm>
 #include <array>
@@ -71,7 +72,8 @@ int main() {
     ThreeDSController controller;
     pwx::WalkState initial{};
     initial.addSteps(367);
-    pwx::WalkerGame game(pwx::demoSprites(), initial);
+    pwx::WalkerGame game(pwx::demoSprites(), initial, pwx::hgss::refreshingField());
+    game.seedRandom(static_cast<std::uint32_t>(svcGetSystemTick()));
     pwx::Framebuffer screen;
     pwx::platform::SystemClock clock;
     u64 previous = osGetTime();
