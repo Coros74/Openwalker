@@ -40,28 +40,31 @@ int main() {
     const auto decoded=decodeProfile(encoded);
     check(decoded && encodeProfile(*decoded)==encoded,"byte-exact roundtrip");
     check(decoded->walker.settings.volume==1 && decoded->walker.settings.contrast==8,"settings persisted");
-    // Earlier records are exactly 160 bytes; verify all three versions and
+    // Earlier records are 160/184 bytes; verify all four versions and
     // migration through the real file store, not just a synthetic decoder.
-    for(unsigned version=1;version<=3;++version) {
+    for(unsigned version=1;version<=4;++version) {
         auto old=encoded; old[4]=static_cast<std::uint8_t>(version);
-        std::fill(old.begin()+(version==1?140:version==2?142:150),old.end(),0);
-        if(version==3) old[142]=1;
+        std::fill(old.begin()+(version==1?140:version==2?142:version==3?150:169),old.end(),0);
+        const auto length=version==4?kV4ProfileBytes:kLegacyProfileBytes;
+        if(version>=3) old[142]=1;
         std::uint32_t checksum=0xffffffffu;
-        for(std::size_t i=0;i<kLegacyProfileBytes-4;++i) {
+        for(std::size_t i=0;i<length-4;++i) {
             checksum^=old[i];
             for(int j=0;j<8;++j) checksum=(checksum>>1)^((checksum&1)?0xedb88320u:0u);
         }
         checksum=~checksum;
-        for(unsigned i=0;i<4;++i) old[kLegacyProfileBytes-4+i]=static_cast<std::uint8_t>(checksum>>(8*i));
-        const auto legacy=decodeProfile(old,kLegacyProfileBytes);
+        for(unsigned i=0;i<4;++i) old[length-4+i]=static_cast<std::uint8_t>(checksum>>(8*i));
+        const auto legacy=decodeProfile(old,length);
         check(legacy && legacy->walker.settings.volume==(version==1?2:1) &&
             legacy->walker.settings.contrast==(version==1?4:8) &&
             legacy->walker.walk.totalSteps==p.walker.walk.totalSteps &&
-            legacy->sessionFingerprint==(version==3?1u:0u) && !legacy->walker.companion.lastSecond,
+            legacy->sessionFingerprint==(version>=3?1u:0u) &&
+            (version==4?legacy->walker.companion.lastSecond==p.walker.companion.lastSecond:!legacy->walker.companion.lastSecond) &&
+            legacy->walker.diary.initialized && legacy->walker.diary.cursor==0 && legacy->walker.walk.elapsedHours==0,
             "read each prior record without losing progress");
         Files migration;
         auto* f=std::fopen((migration.base+".a").c_str(),"wb");
-        check(f && std::fwrite(old.data(),1,kLegacyProfileBytes,f)==kLegacyProfileBytes,"write old record");
+        check(f && std::fwrite(old.data(),1,length,f)==length,"write old record");
         std::fclose(f);
         LocalProfile loaded;ProfileStore store(migration.base);
         check(store.load(loaded)==LoadProfile::Loaded && loaded.generation==7,"load old file");

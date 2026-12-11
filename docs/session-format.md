@@ -138,7 +138,7 @@ make -C platforms/3ds DEMO=0
 
 A persistent profile caches the entire validated session in
 `BASE.session.json` before the first checkpoint, using a temporary file and
-rename. The v4 184-byte CRC-protected profile (also reads 160-byte v1–v3) stores a 64-bit fingerprint of
+rename. The v5 816-byte CRC-protected profile (also reads 184-byte v4 and 160-byte v1–v3) stores a 64-bit fingerprint of
 the exact retained document, plus counters, settings, RNG, collection indices
 and optional device step baseline. The walker can restart with the original
 host file and catalog absent. Missing, unreadable or mismatched cached content
@@ -155,3 +155,5 @@ walk and the return-to-game result package are subsequent gameplay/adapter
 milestones; keeping all the needed art in the cached session enables them.
 
 Optional boolean `fixed_facing` on a companion or encounter prevents mirroring its small walking sprite. It defaults to false. An empty session can auto-join its retained Group C encounter; the local checkpoint keeps the generated identity and timers, without changing the original retained JSON.
+
+The local walk diary and one-time lifetime-step reward flag are stored with the same checkpoint. The diary uses the retained session for route/trainer/encounter details and does not encode any original game save layout.

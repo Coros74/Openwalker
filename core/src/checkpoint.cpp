@@ -12,7 +12,7 @@ bool validWalkState(const WalkState& w) noexcept {
     const auto& l=w.limits;
     if (!l.stepsPerWatt || w.rolloverHour>23 || w.stepRemainder>=l.stepsPerWatt ||
         w.steps>l.dailySteps || w.totalSteps>l.totalSteps || w.hourlySteps>l.hourlySteps ||
-        w.watts>l.watts || w.days>l.days) return false;
+        w.watts>l.watts || w.days>l.days || w.elapsedHours>kElapsedHoursCap) return false;
     for(auto h:w.history) if(h>l.dailySteps) return false;
     if (w.latestTime && (w.latestTime->hour>23 || w.latestTime->minute>59 || w.latestTime->second>59)) return false;
     constexpr auto minDay=static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min());

@@ -15,7 +15,7 @@ void BattleGame::press(Button button, WalkState&, CaptureInventory& inventory, R
     switch (phase_) {
     case BattlePhase::Encounter: phase_=BattlePhase::Choose; return;
     case BattlePhase::Caught:
-        if (inventory.add(opponent_)) phase_=BattlePhase::Complete;
+        if (inventory.add(opponent_)) { stored_=true; phase_=BattlePhase::Complete; }
         else { replacement_=1; phase_=BattlePhase::Replace; }
         return;
     case BattlePhase::Replace:
@@ -23,7 +23,7 @@ void BattleGame::press(Button button, WalkState&, CaptureInventory& inventory, R
             if (replacement_==0) phase_=BattlePhase::Complete;
             else --replacement_;
         } else if (button==Button::Right) replacement_=std::min(2,replacement_+1);
-        else { inventory.replace(static_cast<std::size_t>(replacement_),opponent_); phase_=BattlePhase::Complete; }
+        else { stored_=inventory.replace(static_cast<std::size_t>(replacement_),opponent_); phase_=BattlePhase::Complete; }
         return;
     case BattlePhase::Escaped: case BattlePhase::Lost: phase_=BattlePhase::Complete; return;
     case BattlePhase::Choose: break;

@@ -1,4 +1,5 @@
 #include "pwx/walk_state.hpp"
+#include "pwx/diary.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -53,6 +54,7 @@ void WalkState::observeTime(ActivityTime time) noexcept {
     const auto day = static_cast<std::int64_t>(time.day) - (time.hour < rolloverHour ? 1 : 0);
     if (!lastHour) lastHour = hour;
     else if (hour > *lastHour) {
+        if(totalSteps<kLifetimeStepCap) elapsedHours=capped(elapsedHours,static_cast<std::uint64_t>(hour-*lastHour),kElapsedHoursCap);
         hourlySteps = 0;
         lastHour = hour;
     }

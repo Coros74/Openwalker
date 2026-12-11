@@ -44,7 +44,8 @@ std::uint32_t crc(const ProfileBytes& data,std::size_t offset=kCrcOffset) noexce
 bool valid(const LocalProfile& p) noexcept {
     // Only old prototype profiles use the HGSS demo route number/RTC seed.
     if(!p.sessionFingerprint && (p.courseId>=27 || p.seed>=86400)) return false;
-    if(!validWalkState(p.walker.walk) || !p.walker.settings.valid() || !p.walker.companion.valid(p.walker.walkingPokemon)) return false;
+    if(!validWalkState(p.walker.walk) || !p.walker.settings.valid() || !p.walker.companion.valid(p.walker.walkingPokemon) ||
+       !p.walker.diary.valid(p.walker.walk.limits) || (p.walker.stepCapRewardUnlocked && p.walker.walk.totalSteps<kLifetimeStepCap)) return false;
     bool gap=false;
     for(auto id:p.walker.items) { if(!id) gap=true; else if(gap) return false; }
     gap=false;
@@ -59,7 +60,7 @@ bool valid(const LocalProfile& p) noexcept {
 ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     Writer w;
     w.put(0x31585750u); // PWX1 little endian
-    w.put(4,2); w.put(p.generation,8); w.put(p.courseId,1);
+    w.put(5,2); w.put(p.generation,8); w.put(p.courseId,1);
     w.put(p.seed); w.put(p.type1,1); w.put(p.type2,1);
     w.put(p.systemSteps.has_value(),1); w.put(p.systemSteps.value_or(0));
     w.put(p.walker.rng); w.put(p.walker.walkingPokemon,1);
@@ -85,18 +86,30 @@ ProfileBytes encodeProfile(const LocalProfile& p) noexcept {
     w.put(p.walker.companion.companionSeconds,4);
     w.put(p.walker.companion.lastSecond.has_value(),1);
     w.put(static_cast<std::uint64_t>(p.walker.companion.lastSecond.value_or(0)),8);
+    w.put(s.elapsedHours);
+    w.put(p.walker.stepCapRewardUnlocked,1);
+    w.put(p.walker.diary.initialized,1);
+    w.put(p.walker.diary.cursor,1);
+    for(const auto& e:p.walker.diary.entries) {
+        w.put(static_cast<std::uint8_t>(e.action),1);
+        w.put((e.time?1u:0u)|(e.shiny?2u:0u)|(e.generated?4u:0u),1);
+        w.put(static_cast<std::uint64_t>(e.time.value_or(0)),8);
+        w.put(e.hourSteps); w.put(e.daySteps); w.put(e.species,2); w.put(e.item,2);
+        w.put(e.form,1); w.put(e.gender,1); w.put(e.friendship,1); w.put(e.encounter,1);
+    }
     w.i=kCrcOffset; w.put(crc(w.data));
     return w.data;
 }
 std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t length) noexcept {
-    if(length!=kProfileBytes && length!=kLegacyProfileBytes) return std::nullopt;
+    if(length!=kProfileBytes && length!=kV4ProfileBytes && length!=kLegacyProfileBytes) return std::nullopt;
     const auto offset=length-4;
     Reader check{bytes,offset};
     if(check.get()!=crc(bytes,offset)) return std::nullopt;
     Reader r{bytes};
     if(r.get()!=0x31585750u) return std::nullopt;
     const auto version=r.get(2);
-    if(version<1 || version>4 || (version==4)!=(length==kProfileBytes)) return std::nullopt;
+    if(version<1 || version>5 || (version==5 && length!=kProfileBytes) ||
+        (version==4 && length!=kV4ProfileBytes) || (version<4 && length!=kLegacyProfileBytes)) return std::nullopt;
     LocalProfile p;
     p.generation=r.get(8); p.courseId=static_cast<std::uint8_t>(r.get(1)); p.seed=static_cast<std::uint32_t>(r.get());
     p.type1=static_cast<std::uint8_t>(r.get(1)); p.type2=static_cast<std::uint8_t>(r.get(1));
@@ -135,6 +148,27 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t 
         if(hasSecond>1) return std::nullopt;
         if(hasSecond) companion.lastSecond=last;
     }
+    if(version>=5) {
+        s.elapsedHours=static_cast<std::uint32_t>(r.get());
+        const auto reward=r.get(1), initialized=r.get(1);
+        if(reward>1 || initialized>1) return std::nullopt;
+        p.walker.stepCapRewardUnlocked=reward!=0;
+        auto& diary=p.walker.diary; diary.initialized=initialized!=0; diary.cursor=r.get(1);
+        for(auto& e:diary.entries) {
+            e.action=static_cast<DiaryAction>(r.get(1));
+            const auto flags=r.get(1);
+            if(flags>7) return std::nullopt;
+            const auto time=signed64(r.get(8));
+            if(flags&1) e.time=time;
+            e.shiny=(flags&2)!=0; e.generated=(flags&4)!=0;
+            e.hourSteps=r.get(); e.daySteps=r.get(); e.species=r.get(2); e.item=r.get(2);
+            e.form=r.get(1); e.gender=r.get(1); e.friendship=r.get(1); e.encounter=r.get(1);
+        }
+    } else if(s.latestTime) {
+        // Prior versions did not record diary or elapsed-hours data. Do not
+        // invent a walk-start marker or historical hours during migration.
+        p.walker.diary.initialized=true;
+    }
     if(!valid(p)) return std::nullopt;
     return p;
 }
@@ -151,7 +185,7 @@ LoadProfile ProfileStore::load(LocalProfile& out) {
         const auto parsed=complete?decodeProfile(bytes,length):std::nullopt;
         if(!parsed) { damaged=true; continue; }
         if(active_==-1 || parsed->generation>out.generation) {
-            active_=i; out=*parsed; last_=encodeProfile(*parsed); legacy_=length==kLegacyProfileBytes;
+            active_=i; out=*parsed; last_=encodeProfile(*parsed); legacy_=length!=kProfileBytes;
         }
     }
     ready_=active_!=-1 || !damaged;

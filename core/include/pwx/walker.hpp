@@ -37,6 +37,7 @@ struct SessionView {
 };
 
 enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending };
+enum class TrainerPage { Card, StepCap, Reward };
 enum class SocialEvent { None, Item, Watts50, Watts20, Watts10, Bored, Join };
 constexpr std::uint32_t kSocialOfferMs=1500; // 48 nominal 32 Hz input updates
 enum class MenuMessage { None, NotEnoughWatts, NoRoute, NoPokemon };
@@ -58,6 +59,9 @@ public:
     void addSteps(std::uint32_t count) noexcept;
     void observeTime(ActivityTime time) noexcept;
     bool walkingPokemon() const noexcept { return walkingPokemon_; }
+    const WalkDiary& diary() const noexcept { return diary_; }
+    TrainerPage trainerPage() const noexcept { return trainerPage_; }
+    bool stepCapRewardUnlocked() const noexcept { return stepCapRewardUnlocked_; }
     const CompanionState& companionState() const noexcept { return companionState_; }
     SocialEvent socialOffer() const noexcept { return offer_; }
     SocialEvent socialEvent() const noexcept { return socialEvent_; }
@@ -106,6 +110,13 @@ private:
     bool walkingPokemon_;
     const bool initialWalking_;
     CompanionState companionState_;
+    WalkDiary diary_;
+    TrainerPage trainerPage_=TrainerPage::Card;
+    bool stepCapRewardUnlocked_=false;
+    DiaryEntry diaryEntry(DiaryAction action,std::optional<std::int64_t> at,ItemId item=0,int encounter=-1) const noexcept;
+    void recordDiary(DiaryAction action,ItemId item=0,int encounter=-1) noexcept;
+    void initializeDiary(std::optional<std::int64_t> at) noexcept;
+    void recordHourBoundaries(std::int64_t newHour) noexcept;
     bool socialPending_=false;
     SocialEvent offer_=SocialEvent::None, socialEvent_=SocialEvent::None;
     std::uint32_t offerMs_=0;

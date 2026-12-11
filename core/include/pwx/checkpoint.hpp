@@ -2,6 +2,7 @@
 #include "pwx/walk_state.hpp"
 #include "pwx/inventory.hpp"
 #include "pwx/settings.hpp"
+#include "pwx/diary.hpp"
 #include <array>
 #include <cstdint>
 namespace pwx {
@@ -29,6 +30,8 @@ struct WalkerCheckpoint {
     bool walkingPokemon=true;
     WalkerSettings settings;
     CompanionState companion;
+    WalkDiary diary;
+    bool stepCapRewardUnlocked=false;
 };
 bool validWalkState(const WalkState& walk) noexcept;
 

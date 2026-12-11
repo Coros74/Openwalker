@@ -36,6 +36,7 @@ int main() {
     check(item.screen()==Screen::Social && item.socialItem()==course.items[8].id &&
           item.inventory().count()==1 && item.companionState().socialSeconds==0,"any button accepts exact item tier");
     check(rng.draws==1,"item no variant RNG");
+    check(item.diary().entries[2].action==DiaryAction::FollowerItem && item.diary().entries[2].item==item.socialItem(),"social gift diary");
     item.press(Button::Right); check(item.socialPage()==0,"only center advances");
     finish(item,3);wake(item);
     check(item.socialOffer()==SocialEvent::None && rng.draws==2,"cooldown and gate draw before eligibility");
@@ -52,7 +53,7 @@ int main() {
     check(high.socialOffer()==SocialEvent::Watts50,"friendship 80 at 250 steps");
     const auto oldWatts=high.walkState().watts;
     high.press(Button::Right);check(high.walkState().watts==oldWatts+50,"50 watt reward settled");
-    finish(high,3);
+    check(high.diary().entries[2].action==DiaryAction::FollowerWatts50,"watts diary");finish(high,3);
     session.friendship=79;WalkerGame middle(session,{},&rng);eligible(middle,250);
     check(middle.socialOffer()==SocialEvent::Watts20,"20 watt fallback");
     middle.press(Button::Confirm);check(middle.walkState().watts==32,"20 watt reward");finish(middle,3);
@@ -89,7 +90,7 @@ int main() {
     pwx::platform::LocalProfile profile;profile.walker=settled;profile.sessionFingerprint=1;
     auto restored=pwx::platform::decodeProfile(pwx::platform::encodeProfile(profile));
     check(restored && restored->walker.companion.lastSecond==settled.companion.lastSecond &&
-        restored->walker.walk.latestTime->second==1 && restored->walker.companion.socialSeconds==0,"v4 seconds persisted");
+        restored->walker.walk.latestTime->second==1 && restored->walker.companion.socialSeconds==0,"seconds persisted");
     WalkerGame reload(session);check(reload.restore(restored->walker) && reload.walkState().watts==75 &&
         reload.screen()==Screen::Home,"accepted reward survives restart");
     reload.observeTime({0,2,0,1});check(reload.companionState().socialSeconds==3600 &&
@@ -107,7 +108,7 @@ int main() {
     check(empty.walkingPokemon() && empty.companionState().generated && empty.friendship()==70 &&
         sameEncounter(empty.companion(),entries[2]) && empty.walkState().hourlySteps==0 &&
         empty.walkState().steps==300,"generated group C, no lost daily steps");
-    finish(empty,2);
+    check(empty.diary().entries[0].action==DiaryAction::GeneratedCompanion && empty.diary().entries[0].generated && empty.diary().entries[0].hourSteps==0,"join diary uses generated identity");finish(empty,2);
     WalkerGame savedJoin(session);savedJoin.addSteps(300);
     for(unsigned seed=0;;++seed) {WalkerRandom r(seed);if(r.next()%100<40){savedJoin.seedRandom(seed);break;}}
     wake(savedJoin);savedJoin.press(Button::Confirm);

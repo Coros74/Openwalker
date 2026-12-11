@@ -33,6 +33,7 @@ public:
     DowsingHint hint() const noexcept { return hint_; }
     // No accidental spoiler while selecting or revealing.
     int revealedPatch() const noexcept;
+    bool rewardStored() const noexcept { return stored_; }
     ItemId foundItem() const noexcept { return foundItem_; }
     int replacementSlot() const noexcept { return replacementSlot_; }
     std::uint32_t revealRemainingMs() const noexcept { return remainingMs_; }
@@ -47,6 +48,7 @@ private:
     int replacementSlot_ = 1;
     std::uint32_t remainingMs_ = 0;
     ItemId foundItem_ = 0;
+    bool stored_=false;
     DowsingHint hint_ = DowsingHint::Far;
 };
 

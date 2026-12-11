@@ -42,6 +42,7 @@ struct WalkState {
     std::uint32_t totalSteps = 0;
     std::uint32_t hourlySteps = 0;
     std::uint32_t days = 0;
+    std::uint32_t elapsedHours = 0;
     std::array<std::uint32_t, kHistoryDays> history{}; // yesterday first
     WalkLimits limits{};
     std::uint8_t rolloverHour = 0;

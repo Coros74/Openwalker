@@ -17,7 +17,7 @@ DowsingStart DowsingGame::begin(WalkState& walk, RouteData route, RandomSource& 
     emptyPatch_ = -1;
     replacementSlot_ = 1;
     remainingMs_ = 0;
-    foundItem_ = 0;
+    foundItem_ = 0; stored_=false;
     hint_ = DowsingHint::Far;
     return DowsingStart::Started;
 }
@@ -39,7 +39,7 @@ void DowsingGame::press(Button button, ItemInventory& inventory) noexcept {
         phase_ = DowsingPhase::Select;
         break;
     case DowsingPhase::Found:
-        if (inventory.add(foundItem_)) phase_ = DowsingPhase::Complete;
+        if (inventory.add(foundItem_)) { stored_=true; phase_ = DowsingPhase::Complete; }
         else {
             replacementSlot_ = 1;
             phase_ = DowsingPhase::Replace;
@@ -52,7 +52,7 @@ void DowsingGame::press(Button button, ItemInventory& inventory) noexcept {
         } else if (button == Button::Right) {
             if (replacementSlot_ < static_cast<int>(kCarrySlots - 1)) ++replacementSlot_;
         } else {
-            inventory.replace(static_cast<std::size_t>(replacementSlot_), foundItem_);
+            stored_=inventory.replace(static_cast<std::size_t>(replacementSlot_), foundItem_);
             phase_ = DowsingPhase::Complete;
         }
         break;

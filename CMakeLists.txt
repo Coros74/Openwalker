@@ -15,6 +15,7 @@ add_library(pwx_core
     core/src/route.cpp
     core/src/inventory.cpp
     core/src/checkpoint.cpp
+    core/src/diary.cpp
     core/src/session.cpp
     core/src/encounter.cpp
     core/src/radar.cpp
@@ -82,6 +83,9 @@ if(PWX_BUILD_TESTS)
     add_executable(pwx_social_tests tests/social_tests.cpp)
     target_link_libraries(pwx_social_tests PRIVATE pwx_local_profile pwx_hgss_content)
     add_test(NAME pwx_social COMMAND pwx_social_tests)
+    add_executable(pwx_diary_tests tests/diary_tests.cpp)
+    target_link_libraries(pwx_diary_tests PRIVATE pwx_local_profile pwx_hgss_content)
+    add_test(NAME pwx_diary COMMAND pwx_diary_tests)
     add_executable(pwx_session_tests tests/session_tests.cpp)
     target_link_libraries(pwx_session_tests PRIVATE pwx_local_profile)
     add_test(NAME pwx_session COMMAND pwx_session_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json)

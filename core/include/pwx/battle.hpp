@@ -11,6 +11,7 @@ public:
     void press(Button button, WalkState& walk, CaptureInventory& inventory, RandomSource& random) noexcept;
     void tick(std::uint32_t elapsedMs, WalkState& walk, RandomSource& random) noexcept;
     BattlePhase phase() const noexcept { return phase_; }
+    bool captureStored() const noexcept { return stored_; }
     BattleOutcome outcome() const noexcept { return outcome_; }
     const Encounter& opponent() const noexcept { return opponent_; }
     int playerHp() const noexcept { return playerHp_; }
@@ -24,6 +25,7 @@ private:
     BattlePhase phase_=BattlePhase::Idle;
     BattleOutcome outcome_=BattleOutcome::None;
     Encounter opponent_{};
+    bool stored_=false;
     int playerHp_=4, opponentHp_=4, row_=0, shakes_=0, replacement_=1;
     std::uint32_t remaining_=0, idleFraction_=0, lost_=0;
 };

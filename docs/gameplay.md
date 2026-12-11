@@ -47,7 +47,7 @@ Sources for specific details:
 
 Route data belongs to a content layer: represent species, items, threshold, chance, favorable types and course unlock requirement in data; use an independently tested random provider and avoid embedding HGSS save-format assumptions in gameplay. A route's initial six candidate species and the three received walk-session encounter entries are distinct concepts; investigate the host game selection logic before implementing route selection. The eventual transfer adapter can supply route data. Do not misrepresent placeholder route content or RNG sequence as exact until verified.
 
-Trainer Card uses Left/Right to view today and up to seven preceding days; left at the current card returns to the menu and Confirm exits to the home screen. The special total-step-cap reward is not implemented yet. The firmware RNG uses a 32-bit linear-congruential sequence (multiplier 1664525, increment 1013904223); preserve deterministic injection for tests as the minigames are developed.
+Trainer Card uses Left/Right to view today and up to seven preceding days; left at the current card returns to the menu and Confirm exits to the home screen. At 9,999,999 lifetime steps, Confirm opens the milestone panel; a second acknowledgement unlocks the one-time reward flag. The firmware RNG uses a 32-bit linear-congruential sequence (multiplier 1664525, increment 1013904223); preserve deterministic injection for tests as the minigames are developed.
 
 ## Dowsing implementation details
 
@@ -84,7 +84,7 @@ For development, the desktop CLI lists all 27 courses and accepts `--course ID -
 
 The portable core exports and restores a settled `WalkerCheckpoint`: all walk counters and caps, local-time high-water marks and seven-day history, partial watt progress, RNG state, active-walking flag, three item IDs and three captured session-entry indices. Restoration validates values and collection contiguity before replacing anything. It deliberately starts at Home. A paid mini-game interrupted by closing the application is abandoned; only acknowledged rewards persist, and there is no duplicate fee or reward on reopen.
 
-The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v4 is 184 bytes, reads earlier 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
+The standalone HGSS frontend adapter supplies the course ID, RTC seed and walking type IDs that reproduce the same session encounter choices. It also records the optional device step baseline. The versioned local profile (v5 is 816 bytes, reads earlier 184-byte v4 and 160-byte v1–v3 records) uses explicit little-endian fields, CRC-32 and a generation counter rather than a compiler-dependent struct dump. Read both slots, select the newest valid generation, and write only the inactive slot; on a truncated or corrupted newest record the other remains usable. If neither existing slot is valid, refuse to overwrite. Desktop writes flush and sync the file; on 3DS flush/close is used. This is recoverable checkpointing, not guaranteed durability under every filesystem/card failure. One process per profile is supported. Format is local app data, not an HGSS save or transfer protocol.
 
 The native 3DS frontend initializes libctru's PTMU service, checks the result of `PTMU_GetTotalStepCount` about once per second, and feeds a portable `StepCounter`. The first read only establishes a baseline, later reads credit the increasing delta, and a decreased device counter rebases without awarding prior steps. Failed reads do not alter the baseline. Steps and baseline are committed together, including periodic checkpoints, minigame input/reward and clean exit. A restored baseline also credits walking during the application's absence. A new 3DS profile starts at zero instead of the illustrative desktop 367 steps.
 
@@ -150,9 +150,8 @@ placeholders, not firmware code or uploaded message rasters.
   species registry. It sets friendship to 70 and resets hourly steps and
   companion age, not daily/lifetime steps or watts. Generated companion
   identity and accepted rewards persist after the result screen is interrupted.
-  The original also logs social events and clears companion diary on autojoin;
-  the diary is still pending.
-- v4 local checkpoints retain the generated-companion flag, elapsed social
+  Social events are logged in the diary; autojoin clears the old entries before recording the new companion.
+- Local checkpoints (v4 and later) retain the generated-companion flag, elapsed social
   seconds (cap 3600), companion elapsed seconds (cap 65535 minutes and 59
   seconds), last accepted civil-clock high-water second and displayed
   seconds. Existing v1–v3 checkpoints retain all previous progress and start
@@ -173,3 +172,51 @@ placeholders, not firmware code or uploaded message rasters.
   identity/art after restart, no double elapsed credit, old record migration
   and deterministic motion with varying tick batching. Native hardware
   validation and original timing/visual comparison remain open.
+
+## Walk diary and lifetime milestone
+
+Behavior reference: [original firmware reconstruction, 6dc7bc0](https://github.com/lumirth/pw/tree/6dc7bc09950078fa3fe0dffa4dae34e9549a99da),
+particularly `pw_diary.c`, `pw_rtc.c`, `pw_trainer.c`, `pw_carry_overflow.c`,
+`pw_follower_events.c`, and `include/records.h`. Independent C++ logic;
+no firmware structures are serialized directly and no original art is bundled.
+
+- The logical diary has 24 slots, with the local writer rotating 0–22;
+  slot 23 is reserved. Periodic steps only fill an empty cursor and do not
+  move it if occupied. Non-periodic events skip a walk-start marker at the
+  cursor and otherwise replace the current record, advancing modulo 23.
+  A new local session records a start marker on its first clock/input.
+  No invented historical start/hours for an older profile.
+- Each entry retains the action, optional civil ordinal-second timestamp,
+  original hourly/daily step snapshot, current companion species,
+  appearance and friendship, generated identity, encounter index where
+  applicable, and item where applicable. Route, trainer and full encounter
+  details remain in the immutable session, not a generation-specific
+  database. The diary and local checkpoint expose typed records for a
+  future host adapter; no communication or original save-writing is done.
+- Original event IDs retained: stored Dowsing item 11 (companion present),
+  stored capture 13, acknowledged escape 15, settled defeat 16, follower
+  events 17–21 and generated companion 23, start 25, periodic steps 27.
+  Declined replacements never log; accepted duplicate replacements do.
+  Empty-walker autojoin clears entries but preserves the cursor and adds
+  a generated-companion entry. No diary for ordinary empty-walker hours
+  or Dowsing. Results and diary settle together in the local checkpoint.
+- Periodic records capture steps before hour and configured day rollover.
+  Unobserved additional hours contain zero **known** hourly steps and
+  retain the prior day total until its rollover. Offline cumulative
+  platform samples are still credited when observed; historic per-hour
+  distribution is not assumed. A large elapsed interval performs at most
+  23 diary appends. Backward civil-time correction cannot repeat an hour.
+- Elapsed hours also count while empty, stop when lifetime steps reach
+  9,999,999 or elapsed hours reach that value, and survive restart. At
+  the lifetime cap, Trainer Card Confirm opens the step/hour metrics;
+  acknowledging it unlocks a persistent reward flag once and shows a
+  reward panel. Later visits omit the reward panel. The actual reward
+  item is a host-side operation, not a fabricated worn-device item.
+  Trainer clock displays HH:MM:SS. Panels use original placeholder art.
+- Profile v5 (816 bytes) contains the preceding profile fields plus
+  elapsed hours, reward flag, diary cursor and 24 compact entries; CRC32
+  and dual-generation recovery are unchanged. Exact-length v1–v4
+  migration keeps prior state, including the v4 companion timers, but
+  starts an empty diary and zero elapsed hours when no historical
+  records existed. Session membership/companion metadata is validated
+  transactionally when reopening.

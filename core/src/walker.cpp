@@ -81,6 +81,7 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     WalkerCheckpoint out;
     out.walk=walk_; out.rng=ownedRandom_.state(); out.items=inventory_.slots();
     out.walkingPokemon=walkingPokemon_; out.settings=settings_; out.companion=companionState_;
+    out.diary=diary_; out.stepCapRewardUnlocked=stepCapRewardUnlocked_;
     for(std::size_t i=0;i<captures_.slots().size();++i) {
         const auto& captured=captures_.slots()[i];
         if(!captured.species) continue;
@@ -96,7 +97,8 @@ std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
 }
 bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     if(injectedRandom_ || !validWalkState(saved.walk) || !saved.settings.valid() ||
-        !saved.companion.valid(saved.walkingPokemon) ||
+        !saved.companion.valid(saved.walkingPokemon) || !saved.diary.valid(saved.walk.limits) ||
+        (saved.stepCapRewardUnlocked && saved.walk.totalSteps<kLifetimeStepCap) ||
         (saved.companion.generated && !validEncounters(encounters_)) ||
         (saved.walkingPokemon && !initialWalking_ && !saved.companion.generated)) return false;
     ItemInventory items;
@@ -111,8 +113,17 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
         if(id==kEmptyCapture) { gap=true; continue; }
         if(gap || id>=encounters_.size() || !captures.add(encounters_[id])) return false;
     }
+    for(const auto& entry:saved.diary.entries) {
+        if(entry.action==DiaryAction::Empty) continue;
+        if(entry.item && !route_.containsItem(entry.item)) return false;
+        if(entry.encounter!=kNoDiaryEncounter && !encounters_[entry.encounter].species) return false;
+        const auto& own=entry.generated?encounters_[2]:companion_;
+        if(entry.species!=own.species || entry.form!=own.form || entry.gender!=own.gender ||
+           entry.shiny!=own.shiny || entry.friendship!=(entry.generated?70:friendship_)) return false;
+    }
     walk_=saved.walk; ownedRandom_.seed(saved.rng); inventory_=items; captures_=captures;
     walkingPokemon_=saved.walkingPokemon; settings_=saved.settings; companionState_=saved.companion;
+    diary_=saved.diary; stepCapRewardUnlocked_=saved.stepCapRewardUnlocked; trainerPage_=TrainerPage::Card;
     socialPending_=false; offer_=socialEvent_=SocialEvent::None; offerMs_=0; socialPage_=socialVariant_=0; socialItem_=0;
     motionMs_=0; resetHomeMotion(); wasHome_=true;
     dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
@@ -122,10 +133,58 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     displayMs_=kWakeDisplayMs; holdMs_=0;
     return true;
 }
+DiaryEntry WalkerGame::diaryEntry(DiaryAction action,std::optional<std::int64_t> at,ItemId item,int encounter) const noexcept {
+    DiaryEntry e;
+    e.action=action; e.time=at; e.hourSteps=walk_.hourlySteps; e.daySteps=walk_.steps;
+    const auto& own=companion();
+    e.species=own.species; e.form=own.form; e.gender=own.gender; e.shiny=own.shiny;
+    e.friendship=friendship(); e.generated=companionState_.generated;
+    e.item=item; e.encounter=encounter<0?kNoDiaryEncounter:static_cast<std::uint8_t>(encounter);
+    return e;
+}
+void WalkerGame::initializeDiary(std::optional<std::int64_t> at) noexcept {
+    if(diary_.initialized) return;
+    diary_.initialized=true;
+    // A new local session gets a start marker. An older profile with prior
+    // clock history is migrated without inventing a historical start time.
+    if(walkingPokemon_ && !walk_.latestTime && !companionState_.generated)
+        diary_.append(diaryEntry(DiaryAction::WalkStarted,at));
+}
+void WalkerGame::recordDiary(DiaryAction action,ItemId item,int encounter) noexcept {
+    if(!walkingPokemon_) return;
+    // Preserve the displayed civil time even after a clock correction.
+    std::optional<std::int64_t> at;
+    if(walk_.latestTime) {
+        const auto& t=*walk_.latestTime;
+        at=static_cast<std::int64_t>(t.day)*86400+t.hour*3600+t.minute*60+t.second;
+    }
+    initializeDiary(at);
+    diary_.append(diaryEntry(action,at,item,encounter));
+}
+void WalkerGame::recordHourBoundaries(std::int64_t newHour) noexcept {
+    if(!walkingPokemon_ || !walk_.lastHour || newHour<=*walk_.lastHour) return;
+    const auto previous=*walk_.lastHour;
+    // The hardware stops periodic recording at the first occupied cursor;
+    // limit work even after a very large offline interval.
+    const auto count=std::min<std::int64_t>(newHour-previous,kDiaryRingSlots);
+    for(std::int64_t i=1;i<=count;++i) {
+        const auto boundary=previous+i;
+        auto entry=diaryEntry(DiaryAction::PeriodicSteps,boundary*3600);
+        if(i>1) entry.hourSteps=0;
+        // The hour ending at the configured rollover still belongs to the
+        // old activity day. For subsequent unobserved days, no steps known.
+        const auto ended=boundary-1-walk_.rolloverHour;
+        const auto day=ended/24-(ended%24<0?1:0);
+        if(walk_.lastActivityDay && day>*walk_.lastActivityDay) entry.daySteps=0;
+        if(!diary_.append(entry)) break;
+    }
+}
 void WalkerGame::observeTime(ActivityTime time) noexcept {
-    if(time.hour>23 || time.minute>59 || time.second>59) return;
-    walk_.observeTime(time);
+    if(time.hour>23 || time.minute>59 || time.second>59 || walk_.rolloverHour>23) return;
     const auto seconds=static_cast<std::int64_t>(time.day)*86400+time.hour*3600+time.minute*60+time.second;
+    initializeDiary(seconds);
+    recordHourBoundaries(static_cast<std::int64_t>(time.day)*24+time.hour);
+    walk_.observeTime(time);
     auto& state=companionState_;
     if(state.lastSecond && seconds>*state.lastSecond) {
         const auto gap=static_cast<std::uint64_t>(seconds-*state.lastSecond);
@@ -207,7 +266,16 @@ void WalkerGame::acceptSocialOffer() noexcept {
     case SocialEvent::Watts10: walk_.awardWatts(10); break;
     case SocialEvent::Join:
         walkingPokemon_=true; companionState_.generated=true;
-        companionState_.companionSeconds=0; walk_.hourlySteps=0; break;
+        companionState_.companionSeconds=0; walk_.hourlySteps=0; diary_.clearEntries(); break;
+    default: break;
+    }
+    switch(socialEvent_) {
+    case SocialEvent::Item: recordDiary(DiaryAction::FollowerItem,socialItem_); break;
+    case SocialEvent::Watts50: recordDiary(DiaryAction::FollowerWatts50); break;
+    case SocialEvent::Watts20: recordDiary(DiaryAction::FollowerWatts20); break;
+    case SocialEvent::Watts10: recordDiary(DiaryAction::FollowerWatts10); break;
+    case SocialEvent::Bored: recordDiary(DiaryAction::FollowerBored); break;
+    case SocialEvent::Join: recordDiary(DiaryAction::GeneratedCompanion); break;
     default: break;
     }
     if(socialEvent_==SocialEvent::Watts50 || socialEvent_==SocialEvent::Watts20 ||
@@ -249,12 +317,18 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
         if (radar_.phase()==RadarPhase::Battle) {
             battle_.begin(radar_.encounter()); screen_=Screen::Battle;
         }
-    } else if (screen_ == Screen::Battle) battle_.tick(elapsedMs,walk_,random());
+    } else if (screen_ == Screen::Battle) {
+        const auto before=battle_.phase();
+        battle_.tick(elapsedMs,walk_,random());
+        if(before!=BattlePhase::Lost && battle_.phase()==BattlePhase::Lost)
+            recordDiary(DiaryAction::BattleDefeated,0,encounterIndex(encounters_,battle_.opponent()));
+    }
 }
 
 void WalkerGame::press(Button button) noexcept {
     if(!awake_) return;
     displayMs_=kInputDisplayMs;
+    initializeDiary(std::nullopt);
     if(screen_==Screen::Settings) {
         if(settingsPage_==SettingsPage::Select) {
             if(button==Button::Left) {
@@ -321,7 +395,7 @@ void WalkerGame::press(Button button) noexcept {
                 else menuMessage_ = MenuMessage::NoRoute;
                 break;
             }
-            case kTrainer: historyPage_ = 0; screen_ = Screen::TrainerCard; break;
+            case kTrainer: historyPage_ = 0; trainerPage_=TrainerPage::Card; screen_ = Screen::TrainerCard; break;
             case kInventory: inventoryPage_ = 0; screen_ = Screen::Inventory; break;
             case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
             default: screen_ = Screen::Pending; break; // No fake charge or result until the game exists.
@@ -331,7 +405,10 @@ void WalkerGame::press(Button button) noexcept {
     }
     if (screen_ == Screen::Dowsing) {
         dowsing_.press(button, inventory_);
-        if (dowsing_.phase() == DowsingPhase::Complete) screen_ = Screen::Home;
+        if (dowsing_.phase() == DowsingPhase::Complete) {
+            if(dowsing_.rewardStored()) recordDiary(DiaryAction::DowsingItem,dowsing_.foundItem());
+            screen_ = Screen::Home;
+        }
         return;
     }
     if (screen_ == Screen::Radar) {
@@ -340,8 +417,14 @@ void WalkerGame::press(Button button) noexcept {
         return;
     }
     if (screen_ == Screen::Battle) {
+        const auto before=battle_.phase();
         battle_.press(button,walk_,captures_,random());
-        if(battle_.phase()==BattlePhase::Complete) screen_=Screen::Home;
+        if(battle_.phase()==BattlePhase::Complete) {
+            const auto index=encounterIndex(encounters_,battle_.opponent());
+            if(battle_.captureStored()) recordDiary(DiaryAction::Captured,0,index);
+            else if(before==BattlePhase::Escaped) recordDiary(DiaryAction::BattleFled,0,index);
+            screen_=Screen::Home;
+        }
         return;
     }
     if (screen_ == Screen::Inventory) {
@@ -354,13 +437,21 @@ void WalkerGame::press(Button button) noexcept {
         return;
     }
     if (screen_ == Screen::TrainerCard) {
+        if(trainerPage_!=TrainerPage::Card) {
+            if(button!=Button::Confirm) return;
+            if(trainerPage_==TrainerPage::StepCap && !stepCapRewardUnlocked_) {
+                stepCapRewardUnlocked_=true; trainerPage_=TrainerPage::Reward;
+            } else screen_=Screen::Home;
+            return;
+        }
         if (button == Button::Left) {
             if (historyPage_ == 0) screen_ = Screen::Menu;
             else --historyPage_;
         } else if (button == Button::Right && historyPage_ < static_cast<int>(walk_.history.size())) {
             ++historyPage_;
         } else if (button == Button::Confirm) {
-            screen_ = Screen::Home;
+            if(walk_.totalSteps>=kLifetimeStepCap) trainerPage_=TrainerPage::StepCap;
+            else screen_ = Screen::Home;
         }
         return;
     }
@@ -421,6 +512,23 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         }
         break;
     case Screen::TrainerCard:
+        if(trainerPage_==TrainerPage::StepCap) {
+            centered(out,2,"STEP MILESTONE");
+            number(out,93,14,walk_.totalSteps,2);
+            centered(out,28,"LIFETIME STEPS");
+            number(out,93,40,walk_.elapsedHours,2);
+            centered(out,54,"HOURS");
+            out.text(91,57,">");
+            break;
+        }
+        if(trainerPage_==TrainerPage::Reward) {
+            drawItemIcon(out,42,12,1);
+            outline(out,0,32,96,32);
+            centered(out,36,"CONGRATULATIONS!");
+            centered(out,47,"REWARD UNLOCKED");
+            out.text(91,57,">");
+            break;
+        }
         centered(out, 3, "TRAINER CARD");
         out.text(1,3,"<");
         if(historyPage_<static_cast<int>(walk_.history.size())) out.text(92,3,">");
@@ -430,11 +538,11 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             out.text(4,29,"ROUTE:");
             out.text(4,37,route_.name.empty()?"DEMO":route_.name);
             if (walk_.latestTime) {
-                char buffer[8]{};
-                std::snprintf(buffer,sizeof(buffer),"%02u:%02u",
-                    static_cast<unsigned>(walk_.latestTime->hour),static_cast<unsigned>(walk_.latestTime->minute));
+                char buffer[12]{};
+                std::snprintf(buffer,sizeof(buffer),"%02u:%02u:%02u",
+                    static_cast<unsigned>(walk_.latestTime->hour),static_cast<unsigned>(walk_.latestTime->minute),static_cast<unsigned>(walk_.latestTime->second));
                 centered(out,49,buffer,2);
-            } else centered(out,49,"--:--",2);
+            } else centered(out,49,"--:--:--",2);
         } else {
             char age[12]{};
             std::snprintf(age,sizeof(age),"%d DAYS AGO",historyPage_);
