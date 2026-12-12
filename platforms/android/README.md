@@ -52,6 +52,11 @@ From the repository root:
 gradle -p platforms/android :app:assembleDebug
 ```
 
+For dependency-free CI, `bash platforms/android/build-sdk.sh` uses the same
+SDK/NDK directly (aapt2, javac, d8, CMake, zipalign and apksigner) without
+fetching a Gradle plugin or Maven artifacts. Both build paths use the same
+source and package ID.
+
 The APK is at `platforms/android/app/build/outputs/apk/debug/app-debug.apk`.
 Native source is linked into `libopenwalker.so` from the root CMake project;
 the Java code only handles Android lifecycle, sensors, touch, display and audio.
