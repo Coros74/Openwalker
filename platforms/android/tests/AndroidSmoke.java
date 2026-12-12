@@ -1,0 +1,38 @@
+package org.openwalker.app;
+public class AndroidSmoke {
+    static void check(boolean condition) { if (!condition) throw new AssertionError(); }
+    public static void main(String[] args) {
+        String error=NativeWalker.init(args[0]); if(error!=null) throw new AssertionError(error);
+        if (args.length > 1) {
+            check(NativeWalker.resetCounter());
+            check(NativeWalker.sample(5000));
+            check(NativeWalker.sample(5020));
+            check(NativeWalker.save());
+            System.out.println("Host JNI profile restart smoke passed");
+            return;
+        }
+        check(NativeWalker.resetCounter());
+        check(NativeWalker.sample(1000));
+        check(NativeWalker.sample(1020));
+        check(NativeWalker.sample(1020));
+        check(NativeWalker.sample(1039));
+        int[] pixels=new int[96*64];
+        check(NativeWalker.frame(33,false,pixels));
+        check(java.util.Arrays.stream(pixels).distinct().count()>1);
+        check(NativeWalker.press(1));
+        check(NativeWalker.takeSound()>0);
+        check(NativeWalker.tone(3).length==800);
+        check(NativeWalker.sample(5)); // counter resets, not a giant delta
+        check(NativeWalker.sample(6));
+        check(NativeWalker.save());
+        check(NativeWalker.frame(90000,false,pixels));
+        check(!NativeWalker.awake());
+        check(NativeWalker.press(1));
+        check(NativeWalker.frame(499,true,pixels));
+        check(!NativeWalker.awake());
+        check(NativeWalker.frame(1,true,pixels));
+        check(NativeWalker.awake());
+        System.out.println("Host JNI step/render/audio/wake smoke passed");
+    }
+}
+
