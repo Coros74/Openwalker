@@ -1,0 +1,17 @@
+package org.openwalker.app;
+
+/** Device layer only. All calls are serialized on Android's main looper. */
+final class NativeWalker {
+    static { System.loadLibrary("openwalker"); }
+    static native String init(String filesDir);
+    static native boolean save();
+    static native boolean resetCounter();
+    static native boolean sample(long total);
+    static native boolean press(int button);
+    static native boolean frame(int elapsedMs, boolean held, int[] pixels);
+    static native int takeSound();
+    static native short[] tone(int sound);
+    static native void battery(int level);
+    static native boolean awake();
+    private NativeWalker() {}
+}

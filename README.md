@@ -108,3 +108,9 @@ building a session-only binary with no HGSS demo data linked.
 See [gameplay research and milestones](docs/gameplay.md).
 
 Original project code: MIT license. Pokémon and Pokéwalker are the property of their respective rights holders. No original firmware, ROM or extracted artwork is bundled.
+
+### Android (test frontend)
+
+The Android adapter uses the same portable core, a resizable three-button LCD,
+and the hardware step counter through a foreground walking service. See
+[Android build and device testing](platforms/android/README.md).

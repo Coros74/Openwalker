@@ -11,3 +11,8 @@ __pycache__/
 
 platforms/3ds/*.cia
 platforms/3ds/build-tools/
+
+platforms/android/.gradle/
+platforms/android/local.properties
+platforms/android/app/build/
+platforms/android/app/.cxx/
