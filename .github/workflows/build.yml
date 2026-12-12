@@ -157,6 +157,7 @@ jobs:
           mkdir -p dist-android
           cp "$apk" dist-android/OpenWalker-Android-test.apk
           cp LICENSE dist-android/
+          cp "$ANDROID_HOME/ndk/27.0.12077973/NOTICE" dist-android/NDK-NOTICE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: OpenWalker-Android-test

@@ -25,7 +25,7 @@ sed 's/<manifest xmlns:android=/<manifest package="org.openwalker.app" xmlns:and
     "$work/resources.zip"
 # Plain Android SDK Java, no external dependencies.
 find "$src/java" "$work/gen" -name '*.java' -print0 |
-    xargs -0 javac -source 8 -target 8 -bootclasspath "$jar" -d "$work/classes"
+    xargs -0 javac --release 8 -classpath "$jar" -d "$work/classes"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
 cp "$work/dex/classes.dex" "$work/package/classes.dex"
