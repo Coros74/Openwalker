@@ -16,3 +16,13 @@ platforms/android/.gradle/
 platforms/android/local.properties
 platforms/android/app/build/
 platforms/android/app/.cxx/
+
+# Private signing material belongs outside the checkout. Never commit it.
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+.env
+.env.*

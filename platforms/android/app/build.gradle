@@ -1,5 +1,32 @@
 plugins { id 'com.android.application' }
 
+def releaseEnv = [
+    keyStore: System.getenv('OPENWALKER_RELEASE_KEYSTORE'),
+    storePassword: System.getenv('OPENWALKER_RELEASE_STORE_PASSWORD'),
+    alias: System.getenv('OPENWALKER_RELEASE_KEY_ALIAS'),
+    keyPassword: System.getenv('OPENWALKER_RELEASE_KEY_PASSWORD'),
+    fingerprint: System.getenv('OPENWALKER_RELEASE_CERT_SHA256')
+]
+def validateReleaseKey = {
+    if (releaseEnv.values().any { !it }) {
+        throw new GradleException('Release signing requires all OPENWALKER_RELEASE_* settings. See platforms/android/README.md.')
+    }
+    def keyFile = file(releaseEnv.keyStore)
+    if (!keyFile.isFile() || !(releaseEnv.fingerprint ==~ /(?i)[0-9a-f]{64}/)) {
+        throw new GradleException('Missing release keystore or invalid expected certificate fingerprint.')
+    }
+    def keyStore = java.security.KeyStore.getInstance(keyFile, releaseEnv.storePassword.toCharArray())
+    def certificate = keyStore.getCertificate(releaseEnv.alias)
+    if (certificate == null || !keyStore.isKeyEntry(releaseEnv.alias) ||
+            !(keyStore.getKey(releaseEnv.alias, releaseEnv.keyPassword.toCharArray()) instanceof java.security.PrivateKey)) {
+        throw new GradleException('Release signing key unavailable.')
+    }
+    def digest = java.security.MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString()
+    if (!digest.equalsIgnoreCase(releaseEnv.fingerprint)) {
+        throw new GradleException('Release certificate fingerprint does not match the pinned signing identity.')
+    }
+}
+
 android {
     namespace 'org.openwalker.app'
     compileSdk 35
@@ -9,10 +36,25 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 1
-        versionName '0.1.0-test'
+        versionName '0.1.0'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DPWX_WITH_HGSS_DEMO=ON' }
+        }
+    }
+    signingConfigs {
+        release {
+            // Nonexistent sentinel ensures AGP cannot emit an unsigned release.
+            storeFile file(releaseEnv.keyStore ?: 'missing-release-keystore')
+            storePassword releaseEnv.storePassword ?: ''
+            keyAlias releaseEnv.alias ?: ''
+            keyPassword releaseEnv.keyPassword ?: ''
+        }
+    }
+    buildTypes {
+        debug { versionNameSuffix '-test' }
+        release {
+            signingConfig signingConfigs.release
         }
     }
     externalNativeBuild {
@@ -24,5 +66,12 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// The debug variant still uses AGP's normal debug key and needs no secrets.
+tasks.configureEach {
+    if (name == 'preReleaseBuild' || name == 'validateSigningRelease') {
+        doFirst { validateReleaseKey() }
     }
 }

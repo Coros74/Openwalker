@@ -60,3 +60,108 @@ source and package ID.
 The APK is at `platforms/android/app/build/outputs/apk/debug/app-debug.apk`.
 Native source is linked into `libopenwalker.so` from the root CMake project;
 the Java code only handles Android lifecycle, sensors, touch, display and audio.
+
+## Permanent release signing (one-time owner setup)
+
+The repository's earlier APKs were **debug** builds signed with disposable
+keys. No release signing key was committed. An existing release key or
+Actions secret outside the source tree must be preserved: Android updates
+require the same app ID and signing certificate.
+
+The owner needs a local JDK (includes `keytool`), Python 3 and GitHub CLI
+(`gh`) authenticated with permission to manage this repository's Actions
+secrets. On Windows, Python's launcher may be `py -3`. From a fresh clone
+or updated checkout of the repository:
+
+```sh
+gh auth login
+git pull --ff-only
+python3 platforms/android/signing.py setup
+```
+
+The script checks the repository's secret names before creating anything.
+If none are present, confirm the new identity, enter a strong unique
+password (hidden), and then confirm the upload. It creates the encrypted
+PKCS#12 file in `~/.openwalker-signing/openwalker-release.p12`, outside
+the checkout, with a 3072-bit RSA key. It uploads secrets directly through
+GitHub CLI on stdin. No credential is printed or supplied as a command-line
+argument. For an existing locally backed-up key and **no conflicting
+repository secrets**, preserve it using:
+
+```sh
+python3 platforms/android/signing.py setup --existing --keystore /private/path/to/original.p12
+```
+
+If signing secrets already exist, the script stops before generating or
+overwriting anything. Check
+[repository Actions secrets](https://github.com/Coros74/Openwalker/settings/secrets/actions)
+and locate the original keystore, alias and passwords. Do **not** delete an
+existing key to get past the check. GitHub can list secret names but cannot
+return secret values. If an upload was interrupted, keep the original local
+file and add only the missing secrets through the GitHub UI using the same
+key/passwords; never rotate the signing key inadvertently. If previous
+secrets use different names, map the original values to the names below,
+confirm the expected fingerprint and leave old secrets alone until verified.
+
+| Actions secret | Value |
+| --- | --- |
+| `OPENWALKER_RELEASE_KEYSTORE_B64` | Base64 of the complete encrypted keystore file |
+| `OPENWALKER_RELEASE_STORE_PASSWORD` | Original keystore password |
+| `OPENWALKER_RELEASE_KEY_ALIAS` | Original private key alias |
+| `OPENWALKER_RELEASE_KEY_PASSWORD` | Original private key password (same as store for new PKCS#12) |
+| `OPENWALKER_RELEASE_CERT_SHA256` | Public certificate fingerprint, 64 hex digits without colons |
+
+Use a password manager for the passwords and record the alias and public
+SHA-256 fingerprint printed by the setup script. Save an offline copy of
+the encrypted keystore (e.g. a second encrypted drive) and the credentials
+separately. Verify the backup by building a release with it before discarding
+any working copy. Never commit the keystore, paste it or its passwords into
+chat, or upload it as an Actions artifact. A Base64 string is not encryption.
+
+## CI release builds and verification
+
+On GitHub, open Actions → **Build signed Android release APK** → Run workflow
+and choose the `main` branch. This separate, manually dispatched job decodes
+the encrypted keystore into a private temporary file, signs with it, checks
+the APK signature and exact expected public SHA-256, checks that the package
+is `org.openwalker.app` and is not debuggable, then removes the temporary
+key. Missing credentials or a mismatched identity fail the build; no fallback
+to the debug key. The only uploaded release artifact is the verified APK
+and license notices (no secrets). This does not publish a GitHub Release.
+Normal push/PR CI still produces the ordinary debug test APK without secret
+access; its release-signing regression test uses an isolated disposable
+fixture that is never uploaded.
+
+The initial debug APK uses a different key, so Android will not let a release
+APK update it in place. If test progress matters, back it up before uninstall
+(e.g. on a connected PC, developer options + `adb exec-out run-as
+org.openwalker.app tar -cf - files` redirected to a local archive; restoration
+to a non-debuggable release needs a supported app import mechanism, so do not
+assume it can be restored). The cleanest path for the first release is to
+start a new profile. Subsequent releases using this permanently backed-up
+identity install over one another and retain data. Increase versionCode as
+appropriate for published versions.
+
+## Local release builds
+
+Install the same pinned SDK, NDK and JDK listed above plus Gradle. The setup
+helper also builds locally without placing secrets in Gradle files or shell
+history:
+
+```sh
+python3 platforms/android/signing.py build
+# Or use the Linux SDK-only pipeline:
+python3 platforms/android/signing.py build --sdk
+```
+
+Enter the original alias and hidden passwords plus the separately recorded
+public fingerprint. The Gradle release signing configuration expects
+`OPENWALKER_RELEASE_KEYSTORE` (absolute file path), `OPENWALKER_RELEASE_STORE_PASSWORD`,
+`OPENWALKER_RELEASE_KEY_ALIAS`, `OPENWALKER_RELEASE_KEY_PASSWORD` and
+`OPENWALKER_RELEASE_CERT_SHA256` in the process environment. It verifies
+the certificate before building, and the helper verifies the resulting
+APK with Android's apksigner. If you run Gradle directly with those
+environment values, use `gradle -p platforms/android :app:assembleRelease`.
+Never put the password values into build.gradle, gradle.properties, shell
+history, or source control. The ordinary `:app:assembleDebug` still works
+without any signing environment variables.

@@ -1,0 +1,59 @@
+name: Build signed Android release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    # Only a deliberate dispatch of the reviewed default branch can use the key.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android tooling
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Sign and verify release APK
+        env:
+          OPENWALKER_RELEASE_KEYSTORE_B64: ${{ secrets.OPENWALKER_RELEASE_KEYSTORE_B64 }}
+          OPENWALKER_RELEASE_STORE_PASSWORD: ${{ secrets.OPENWALKER_RELEASE_STORE_PASSWORD }}
+          OPENWALKER_RELEASE_KEY_ALIAS: ${{ secrets.OPENWALKER_RELEASE_KEY_ALIAS }}
+          OPENWALKER_RELEASE_KEY_PASSWORD: ${{ secrets.OPENWALKER_RELEASE_KEY_PASSWORD }}
+          OPENWALKER_RELEASE_CERT_SHA256: ${{ secrets.OPENWALKER_RELEASE_CERT_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          for name in OPENWALKER_RELEASE_KEYSTORE_B64 OPENWALKER_RELEASE_STORE_PASSWORD OPENWALKER_RELEASE_KEY_ALIAS OPENWALKER_RELEASE_KEY_PASSWORD OPENWALKER_RELEASE_CERT_SHA256; do
+            if [[ -z "${!name:-}" ]]; then echo "Missing repository secret: $name" >&2; exit 1; fi
+          done
+          keystore=$(mktemp "$RUNNER_TEMP/openwalker-release.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$OPENWALKER_RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
+          unset OPENWALKER_RELEASE_KEYSTORE_B64
+          export OPENWALKER_RELEASE_KEYSTORE="$keystore"
+          bash platforms/android/build-sdk.sh release
+      - name: Package signed APK only
+        run: |
+          mkdir -p dist-android-release
+          cp platforms/android/app/build/outputs/apk/release/app-release.apk dist-android-release/OpenWalker-Android-release.apk
+          cp LICENSE dist-android-release/
+          cp "$ANDROID_HOME/ndk/27.0.12077973/NOTICE" dist-android-release/NDK-NOTICE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenWalker-Android-release-signed
+          path: dist-android-release/
+          if-no-files-found: error
