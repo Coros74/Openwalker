@@ -34,7 +34,7 @@ class SpritePackTests(unittest.TestCase):
             self.assertTrue((pack/"large/000-0.png").is_file() and
                             (pack/"small/492-1.png").is_file())
             data=parse_pack(pack)
-            self.assertEqual(data[1][24]["large"][0],pack/"large/024-0.txt")
+            self.assertTrue(data[1][24]["large"][0].samefile(pack/"large/024-0.txt"))
             for i in (1,25,201,493):
                 art=artwork({"species":i,"gender":1,"form":7,"shiny":True},data,True)
                 self.assertEqual(len(art["large"][0]),64*48)
