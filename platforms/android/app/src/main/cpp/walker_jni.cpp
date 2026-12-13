@@ -63,7 +63,8 @@ struct Runtime {
             const auto* course=hgss::course(profile.courseId);
             if(!course) return "Invalid demo course.";
             demo=makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
-                hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2));
+                hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2),
+            placeholderBackground(course->backgroundId));
         }
         const bool hasProfile=loaded==platform::LoadProfile::Loaded;
         const auto incoming=base.substr(0,base.rfind('/'))+"/incoming-session.json";

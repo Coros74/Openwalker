@@ -3,93 +3,39 @@
 
 namespace pwx {
 namespace {
+#include "default_sprite_pixels.inc"
 
-// Draw an original little test creature with a leafy tail. The assets are
-// actual 64x48 frames, generated from easily editable 32x24 indexed pixel art.
-constexpr std::array<const char*, 24> kCreature{
-    "................................",
-    "................##..............",
-    "...............#++#....##.......",
-    "..........##..#++++#..#++#......",
-    ".........#++###++++###++++#.....",
-    ".........#++++++++++++++++#.....",
-    "........#++++++++++++++++++#....",
-    ".......#++++++++++++++++++++#...",
-    ".......#++++##++++++##++++++#...",
-    ".......#++++##++++++##++++++#...",
-    "...##..#++++++++++++++++++++#...",
-    "..#++#.#+++++++####+++++++++#...",
-    ".#++++##++++++++++++++++++++#...",
-    ".#++++++#++++++++++++++++++#....",
-    "..#+++++#+++++########+++++#....",
-    "...####.#++++#++++++++#++++#....",
-    "........#++++#++++++++#++++#....",
-    ".........#++++#++++++#++++#.....",
-    "..........#++++######++++#......",
-    "...........##############.......",
-    "............###....###..........",
-    "...........####....####.........",
-    "................................",
-    "................................",
-};
-using PokemonPixels = std::array<Shade, kPokemonWidth * kPokemonHeight>;
-constexpr Shade decode(char c) {
-    return c == '#' ? Shade::Ink : c == '+' ? Shade::Mid : Shade::Transparent;
+template<std::size_t N>
+constexpr auto decode(const char (&text)[N]) noexcept {
+    std::array<Shade,N-1> out{};
+    for (std::size_t i=0; i<N-1; ++i)
+        out[i]=text[i]=='.'?Shade::Transparent:static_cast<Shade>(text[i]-'0');
+    return out;
 }
-constexpr PokemonPixels pokemonFrame(bool alternate) {
-    PokemonPixels result{};
-    for (auto& px : result) px = Shade::Transparent;
-    for (int row = 0; row < 24; ++row) {
-        for (int col = 0; col < 32; ++col) {
-            auto shade = decode(kCreature[static_cast<std::size_t>(row)][col]);
-            // Switch planted feet and bob the body by one source pixel.
-            if (alternate && row >= 20 && row <= 21) {
-                const bool foot = row == 20 ? (col >= 12 && col <= 15) || (col >= 21 && col <= 23)
-                                            : (col >= 13 && col <= 16) || (col >= 20 && col <= 22);
-                shade = foot ? Shade::Ink : Shade::Transparent;
-            }
-            const int y = row * 2 - (alternate && row < 20 ? 1 : 0);
-            for (int dy = 0; dy < 2; ++dy) {
-                for (int dx = 0; dx < 2; ++dx) {
-                    if (y + dy >= 0 && y + dy < kPokemonHeight)
-                        result[static_cast<std::size_t>((y + dy) * kPokemonWidth + col*2 + dx)] = shade;
-                }
-            }
-        }
-    }
-    return result;
+constexpr auto large0=decode(kLarge0),large1=decode(kLarge1);
+constexpr auto small0=decode(kSmall0),small1=decode(kSmall1);
+constexpr auto bg1=decode(kBackground1),bg2=decode(kBackground2),bg3=decode(kBackground3),
+    bg4=decode(kBackground4),bg5=decode(kBackground5),bg6=decode(kBackground6),
+    bg7=decode(kBackground7),bg8=decode(kBackground8);
+static_assert(large0.size()==64*48 && large1.size()==64*48);
+static_assert(small0.size()==32*24 && small1.size()==32*24);
+static_assert(bg1.size()==32*24 && bg8.size()==32*24);
 }
-using RoutePixels = std::array<Shade, kRouteWidth * kRouteHeight>;
-constexpr RoutePixels routePixels() {
-    RoutePixels result{};
-    for (auto& px : result) px = Shade::Transparent;
-    for (int y = 0; y < kRouteHeight; ++y) {
-        for (int x = 0; x < kRouteWidth; ++x) {
-            Shade shade = Shade::Transparent;
-            if (y >= 19) shade = y == 19 ? Shade::Mid : Shade::Light;
-            if (y == 18 && (x % 4 == 1 || x % 4 == 2)) shade = Shade::Mid;
-            for (const int center : {5,17,26}) {
-                const int top = center == 17 ? 6 : 9;
-                const int dx = x > center ? x - center : center - x;
-                const int crownBottom = top + 7;
-                if (y >= top && y < crownBottom && dx <= (y == top || y == crownBottom-1 ? 1 : 2))
-                    shade = Shade::Ink;
-                if (x == center && y >= crownBottom && y < 19) shade = Shade::Ink;
-            }
-            result[static_cast<std::size_t>(y * kRouteWidth + x)] = shade;
-        }
-    }
-    return result;
+SpriteView placeholderBackground(unsigned variant) noexcept {
+    constexpr std::array<const Shade*,8> images{
+        bg1.data(),bg2.data(),bg3.data(),bg4.data(),bg5.data(),bg6.data(),bg7.data(),bg8.data()};
+    const auto index=variant>=1 && variant<=images.size()?variant-1:0;
+    return {32,24,images[index],32*24};
 }
-constexpr auto kFrame0 = pokemonFrame(false);
-constexpr auto kFrame1 = pokemonFrame(true);
-constexpr auto kRoute = routePixels();
-} // namespace
-
 WalkerSprites demoSprites() noexcept {
-    return {{{{kPokemonWidth,kPokemonHeight,kFrame0.data(),kFrame0.size()},
-              {kPokemonWidth,kPokemonHeight,kFrame1.data(),kFrame1.size()}}},
-             {kRouteWidth,kRouteHeight,kRoute.data(),kRoute.size()}};
+    WalkerSprites sprites{};
+    sprites.pokemon={SpriteView{64,48,large0.data(),large0.size()},
+                     SpriteView{64,48,large1.data(),large1.size()}};
+    sprites.small={SpriteView{32,24,small0.data(),small0.size()},
+                   SpriteView{32,24,small1.data(),small1.size()}};
+    for (auto& pair:sprites.wildSmall) pair=sprites.small;
+    sprites.joiningLarge=sprites.pokemon;
+    sprites.route=placeholderBackground(1);
+    return sprites;
 }
-
 } // namespace pwx

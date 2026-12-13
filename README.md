@@ -7,7 +7,7 @@ The new, separate host-side reader validates a local raw HGSS save, lists PC-box
 and unlocked courses, and creates a test session using your selected Pokémon and
 the [OpenWalker Extractor](https://github.com/Coros74/Openwalker-Extractor/releases/latest)
 sprite pack or a [custom/placeholder pack](docs/session-format.md#sprite-pack).
-The complete original placeholder pack is generated using
+The [complete original placeholder template](https://github.com/Coros74/Openwalker/releases/tag/sprite-pack-template-v1) matches the built-in artwork and can also be generated using
 `python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack`;
 validate and import external ZIPs or folders with `tools/sprite_pack.py`. It runs offline with Python 3.10+ on Windows and Linux. It **never modifies
 the source save** at this stage. See [save handler usage and safety design](docs/hgss-save-handler.md).

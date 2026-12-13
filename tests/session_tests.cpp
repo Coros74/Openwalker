@@ -33,6 +33,14 @@ int main(int argc,char** argv) {
     auto session=parseWalkSession(example,error);
     check(session!=nullptr,error.c_str());
     auto view=session->view();
+    auto builtin=parseWalkSession(makeDemoSessionJson("example","route",view.route,
+        view.encounters,placeholderBackground(4)),error);
+    check(builtin!=nullptr,"built-in artwork session parses");
+    const auto b=builtin->view().sprites;
+    check(b.small[0].valid() && b.wildSmall[2][0].valid() &&
+        b.joiningLarge[1].valid(),"complete built-in pack before override");
+    for(std::size_t i=0;i<32*24;++i)
+        check(b.route.pixels[i]==placeholderBackground(4).pixels[i],"host-selected default background serialized");
     check(session->catalog()=="example.custom" && session->speciesNamespace()=="example.creatures" &&
           session->routeId()=="moonlit-meadow" && view.route.name=="MOONLIT MEADOW" &&
           view.trainerName=="ISAAC" && view.walkingPokemon && view.companion.species==50005 &&

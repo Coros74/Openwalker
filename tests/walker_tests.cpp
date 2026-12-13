@@ -18,6 +18,15 @@ int main() {
     auto sprites = demoSprites();
     expect(sprites.valid(), "two exact 64x48 Pokemon frames and a 32x24 route");
     expect(sprites.pokemon[0].pixels != sprites.pokemon[1].pixels, "distinct animation buffers");
+    expect(sprites.small[0].valid() && sprites.wildSmall[2][1].valid() &&
+        sprites.joiningLarge[0].valid(),"complete default artwork for companion and encounters");
+    expect(sprites.pokemon[0].pixels==sprites.joiningLarge[0].pixels &&
+        sprites.small[1].pixels==sprites.wildSmall[1][1].pixels,
+        "shared original default creature for all species");
+    for(unsigned i=1;i<=8;++i)
+        expect(placeholderBackground(i).valid(),"eight built-in background variants");
+    expect(placeholderBackground(1).pixels!=placeholderBackground(2).pixels,
+        "background variants use distinct original artwork");
     WalkerGame game(sprites);
     Framebuffer fb;
     game.draw(fb);

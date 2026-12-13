@@ -235,7 +235,8 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         const auto* activeCourse=pwx::hgss::course(profile.courseId);
         if(!activeCourse) return 1;
         demo=pwx::makeDemoSessionJson("hgss",std::to_string(activeCourse->id),activeCourse->route(),
-            pwx::hgss::selectEncounters(*activeCourse,profile.seed,profile.type1,profile.type2));
+            pwx::hgss::selectEncounters(*activeCourse,profile.seed,profile.type1,profile.type2),
+            pwx::placeholderBackground(activeCourse->backgroundId));
     }
 #endif
     std::string error;

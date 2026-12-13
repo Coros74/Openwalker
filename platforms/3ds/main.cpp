@@ -182,7 +182,8 @@ int main() {
         const auto* course=pwx::hgss::course(profile.courseId);
         if(!course) return quitWithError("Invalid legacy demo course.");
         demo=pwx::makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
-            pwx::hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2));
+            pwx::hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2),
+            pwx::placeholderBackground(course->backgroundId));
     }
 #endif
     std::string error;

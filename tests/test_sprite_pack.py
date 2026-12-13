@@ -8,7 +8,7 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
-from generate_placeholder_pack import generate
+from generate_placeholder_pack import generate, background, cpp_include
 from sprite_pack import import_pack, validate
 from build_session import artwork, parse_pack
 from save_handler.preview import prepare
@@ -22,6 +22,7 @@ class SpritePackTests(unittest.TestCase):
         cls.save=HGSSSave(fixture())
 
     def test_placeholder_all_species_and_route_lookup(self):
+        self.assertEqual((ROOT/"core/src/default_sprite_pixels.inc").read_text(),cpp_include())
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             pack=generate(root/"original")
@@ -63,7 +64,7 @@ class SpritePackTests(unittest.TestCase):
             (p/"manifest.json").write_text(json.dumps(manifest))
             self.assertEqual(validate(p)["backgrounds"],0)
             preview=prepare(self.save,18,30,22,seed=0,sprite_pack=p)
-            self.assertNotIn("art",preview["route"])
+            self.assertEqual(preview["route"]["art"],"".join(background(2)))
             self.assertEqual(preview["companion"]["art"]["large"][0],"3"*3072)
             manifest["entries"].append(manifest["entries"][-1])
             (p/"manifest.json").write_text(json.dumps(manifest))

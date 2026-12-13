@@ -108,6 +108,9 @@ def build_from_record(route_path,seed,trainer,companion_record=None,pack_path=No
     route_data={"id":r["id"],"name":r["name"],"items":r["items"]}
     if route_sprite: route_data["art"]=raster(route_sprite,32,24)
     elif "background" in r: route_data["art"]=raster(within(pathlib.Path(route_path).parent,r["background"]),32,24)
+    elif r["catalog"]=="hgss" and 1 <= r["background_id"] <= 8:
+        from generate_placeholder_pack import background
+        route_data["art"]="".join(background(r["background_id"]))
     return {"schema":1,"catalog":r["catalog"],"species_namespace":r["species_namespace"],
         "trainer":{"name":label(trainer,"trainer")},"route":route_data,"companion":companion,
         "encounters":selected}

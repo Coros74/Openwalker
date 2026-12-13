@@ -186,5 +186,7 @@ private:
 
 // Original placeholder artwork, not copyrighted assets extracted from the game.
 WalkerSprites demoSprites() noexcept;
+// Generic original backgrounds; host catalogs select a variant.
+SpriteView placeholderBackground(unsigned variant) noexcept;
 
 } // namespace pwx

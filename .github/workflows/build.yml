@@ -16,6 +16,7 @@ jobs:
       - name: Validate canonical course files and session importer
         run: |
           python3 tools/generate_demo_catalog.py --check
+          python3 tools/generate_placeholder_pack.py --check-include
           python3 -m unittest discover -s tests -p "test_*.py"
       - name: Install SDL2
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev

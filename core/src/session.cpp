@@ -234,13 +234,14 @@ SessionView WalkSession::view() const noexcept {
     for(std::size_t f=0;f<2;++f) {
         if(companionArt_.hasLarge) sprites.pokemon[f]=sprite(companionArt_.large[f],kPokemonWidth,kPokemonHeight);
         if(companionArt_.hasSmall) sprites.small[f]=sprite(companionArt_.small[f],kSmallWidth,kSmallHeight);
+        else if(companionArt_.hasLarge) sprites.small[f]={}; // downsample the custom large frame
         for(std::size_t i=0;i<3;++i) if(encounterArt_[i].hasSmall)
             sprites.wildSmall[i][f]=sprite(encounterArt_[i].small[f],kSmallWidth,kSmallHeight);
         if(encounterArt_[2].hasLarge) sprites.joiningLarge[f]=sprite(encounterArt_[2].large[f],kPokemonWidth,kPokemonHeight);
     }
     return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_,speciesNamespace_};
 }
-std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,RouteData route,const SessionEncounters& encounters) {
+std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
     std::string s="{\"schema\":1,";
     field(s,"catalog",catalog);s+=",\"trainer\":{\"name\":\"DEMO\"},\"route\":{";
     field(s,"id",routeId);s+=',';field(s,"name",route.name);s+=",\"items\":[";
@@ -249,7 +250,16 @@ std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeI
         const auto& it=route.items[i];s+='{';field(s,"id",it.id);s+=',';field(s,"name",it.name);
         s+=',';field(s,"minimum_steps",it.minimumSteps);s+=',';field(s,"chance",it.chance);s+='}';
     }
-    s+="]},\"encounters\":[";
+    s+="]";
+    if(routeArt.valid() && routeArt.width==32 && routeArt.height==24) {
+        std::string pixels;
+        for(std::size_t i=0;i<32*24;++i) {
+            const auto p=routeArt.pixels[i];
+            pixels+=p==Shade::Transparent?'.':static_cast<char>('0'+static_cast<unsigned>(p));
+        }
+        s+=',';field(s,"art",std::string_view(pixels));
+    }
+    s+="},\"encounters\":[";
     for(std::size_t i=0;i<3;++i) { if(i)s+=',';writeEncounter(s,encounters[i]); }
     s+="],\"companion\":{\"species\":1,\"name\":\"DEMO POKEMON\",\"level\":5}}";
     return s;

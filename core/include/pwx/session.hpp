@@ -53,5 +53,5 @@ private:
 std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error);
 // Convenience for host-side demos only: serialize already selected entries.
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
-    RouteData route,const SessionEncounters& encounters);
+    RouteData route,const SessionEncounters& encounters,SpriteView routeArt={});
 }

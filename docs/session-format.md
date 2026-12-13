@@ -66,7 +66,8 @@ bundled in this repository.
 
 The [example sprite pack](../examples/sprite-pack/manifest.json) is original
 placeholder art for fictional creatures. For a complete HGSS-compatible template
-covering all 493 species, generate the original placeholder pack:
+covering all 493 species, download the [sprite pack template](https://github.com/Coros74/Openwalker/releases/tag/sprite-pack-template-v1)
+or generate it locally:
 
 ```sh
 python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack
@@ -76,7 +77,13 @@ python3 tools/sprite_pack.py validate placeholder-sprite-pack
 It includes four shared creature frames, eight route backgrounds, PNG previews,
 a species manifest and a route-background index. No game artwork is included.
 All species use the same creature until a creator replaces specific manifest
-paths. The placeholder is optional; a user may import their own pack instead.
+paths. The same original shared frames and background pixels are compiled into all
+walker builds, so a downloaded pack is not required to see a creature or
+background. HGSS demo and host preview select a built-in background variant
+using the route's host metadata. Custom supplied frames override defaults
+for their matching species/form/gender; partial packs fall back to the
+built-in art. Existing session caches remain independent of the selected pack
+until a new session is created. The example download is for authoring only.
 
 To install an external folder, `manifest.json`, or ZIP into a fresh local
 pack directory:

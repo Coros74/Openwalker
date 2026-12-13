@@ -1,0 +1,56 @@
+name: Publish sprite pack template v1
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-sprite-pack-template.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sprite-pack-template-v1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate and verify the original template
+        run: |
+          set -euo pipefail
+          python3 tools/generate_placeholder_pack.py --check-include
+          python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack
+          python3 tools/sprite_pack.py validate placeholder-sprite-pack
+          zip -q -r OpenWalker-Placeholder-Sprite-Pack.zip placeholder-sprite-pack
+          python3 tools/sprite_pack.py validate OpenWalker-Placeholder-Sprite-Pack.zip
+          sha256sum OpenWalker-Placeholder-Sprite-Pack.zip > SHA256SUMS
+      - name: Publish template without replacing the latest app release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view sprite-pack-template-v1 --json tagName >/dev/null 2>&1; then
+            echo "Template release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > /tmp/template-notes.md <<'EOF'
+          **Sprite-pack authoring template only, not an OpenWalker application release.**
+
+          These are the original placeholder sprites included by default in OpenWalker.
+          The ZIP covers all 493 HGSS species using one shared two-frame creature,
+          eight route backgrounds, exact indexed TXT frames, PNG previews, the
+          species manifest, route-background index, and authoring instructions.
+          No original game graphics or ROM files are included.
+
+          Download and unzip to inspect/edit the layout, or import the ZIP directly
+          using OpenWalker's host sprite-pack importer. The application does not
+          require this download to show its built-in placeholder graphics.
+          EOF
+          gh release create sprite-pack-template-v1 OpenWalker-Placeholder-Sprite-Pack.zip SHA256SUMS --target "$GITHUB_SHA" --title "Sprite Pack Template v1" --notes-file /tmp/template-notes.md --latest=false
+          gh release view sprite-pack-template-v1 --json url,tagName,isDraft,isPrerelease,assets
