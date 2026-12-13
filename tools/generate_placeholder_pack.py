@@ -14,7 +14,12 @@ README = """# OpenWalker placeholder sprite pack
 
 This is original OpenWalker placeholder artwork, not extracted game graphics.
 
-- Every National species ID 1–493 uses the same original little creature.
+- Every National species ID 1–493 uses the same original little creature,
+  but has its own individually replaceable frame files.
+- The folder layout matches the extractor: large/, small/, and routes/.
+  Filenames use NNN-0 and NNN-1 for animation frames 0 and 1.
+  In this template, the base species index is National ID minus one;
+  the extractor's real archive indices can differ, so always use manifest.json.
 - The large pair is 64×48 pixels per frame; the small pair is 32×24.
 - Eight original 32×24 route backgrounds cover HGSS background IDs 1–8.
 - All canonical artwork is indexed TXT (0 = light background, 1 = light shade,
@@ -22,8 +27,9 @@ This is original OpenWalker placeholder artwork, not extracted game graphics.
 - PNG companions are previews of the identical frames. PNG may also be used
   directly in manifests; the current Python importer requires Pillow for PNG.
 - Edit manifest.json to reference your own art. For example, change the
-  species 25 record's large/small paths to unique filenames, and optionally
-  add a more-specific entry with form, gender (0 male, 1 female, 2 genderless)
+  species 25 record references large/024-0.txt, large/024-1.txt and the
+  corresponding small files. Replace these files or change the paths, and
+  optionally add a more-specific entry with form, gender (0 male, 1 female, 2 genderless)
   or shiny selectors. Every path is relative to this pack's directory.
 - route-backgrounds.json maps route background IDs to artwork. Routes that
   share a background intentionally reuse the same file.
@@ -108,16 +114,22 @@ def generate(out):
     out = Path(out)
     out.mkdir(parents=False, exist_ok=False)
     try:
-        (out/"creature").mkdir()
         (out/"routes").mkdir()
         for size in ("large","small"):
+            folder=out/size
+            folder.mkdir()
             for frame in range(2):
-                name=f"{size}-{frame}.txt"
-                dest=out/"creature"/name
-                shutil.copyfile(ORIGINAL/name,dest)
-                png(dest.with_suffix(".png"),dest.read_text(encoding="ascii").splitlines())
-        entries=[{"species": i, "large":["creature/large-0.txt","creature/large-1.txt"],
-                  "small":["creature/small-0.txt","creature/small-1.txt"]}
+                canonical=ORIGINAL/f"{size}-{frame}.txt"
+                first=folder/f"000-{frame}.txt"
+                shutil.copyfile(canonical,first)
+                png(first.with_suffix(".png"),first.read_text(encoding="ascii").splitlines())
+                pixels=first.read_bytes()
+                preview=first.with_suffix(".png").read_bytes()
+                for index in range(1,493):
+                    (folder/f"{index:03d}-{frame}.txt").write_bytes(pixels)
+                    (folder/f"{index:03d}-{frame}.png").write_bytes(preview)
+        entries=[{"species":i,"large":[f"large/{i-1:03d}-{f}.txt" for f in range(2)],
+                  "small":[f"small/{i-1:03d}-{f}.txt" for f in range(2)]}
                  for i in range(1,494)]
         (out/"manifest.json").write_text(json.dumps({"schema":1,"species_namespace":"national",
                  "entries":entries},indent=2)+"\n",encoding="ascii")

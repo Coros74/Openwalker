@@ -44,7 +44,8 @@ jobs:
 
           These are the original placeholder sprites included by default in OpenWalker.
           The ZIP covers all 493 HGSS species using one shared two-frame creature,
-          eight route backgrounds, exact indexed TXT frames, PNG previews, the
+          eight route backgrounds, individually replaceable numbered frames in large/ and small/,
+          exact indexed TXT frames, PNG previews, the
           species manifest, route-background index, and authoring instructions.
           No original game graphics or ROM files are included.
 

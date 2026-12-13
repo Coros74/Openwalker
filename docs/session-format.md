@@ -74,10 +74,11 @@ python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack
 python3 tools/sprite_pack.py validate placeholder-sprite-pack
 ```
 
-It includes four shared creature frames, eight route backgrounds, PNG previews,
+It includes individual numbered creature frames in large/ and small/, eight route backgrounds in routes/, PNG previews,
 a species manifest and a route-background index. No game artwork is included.
-All species use the same creature until a creator replaces specific manifest
-paths. The same original shared frames and background pixels are compiled into all
+All species use the same original creature art but have individually replaceable
+files named NNN-0 and NNN-1. The template index is National ID minus one;
+real extractor archive indices may differ, so use the manifest. The same original shared frames and background pixels are compiled into all
 walker builds, so a downloaded pack is not required to see a creature or
 background. HGSS demo and host preview select a built-in background variant
 using the route's host metadata. Custom supplied frames override defaults

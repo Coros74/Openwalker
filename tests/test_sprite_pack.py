@@ -28,8 +28,13 @@ class SpritePackTests(unittest.TestCase):
             pack=generate(root/"original")
             info=validate(pack)
             self.assertEqual(info,{"species_namespace":"national","entries":493,
-                             "species":493,"assets":12,"backgrounds":8})
+                             "species":493,"assets":1980,"backgrounds":8})
+            self.assertEqual({d.name for d in pack.iterdir() if d.is_dir()},
+                             {"large","small","routes"})
+            self.assertTrue((pack/"large/000-0.png").is_file() and
+                            (pack/"small/492-1.png").is_file())
             data=parse_pack(pack)
+            self.assertEqual(data[1][24]["large"][0],pack/"large/024-0.txt")
             for i in (1,25,201,493):
                 art=artwork({"species":i,"gender":1,"form":7,"shiny":True},data,True)
                 self.assertEqual(len(art["large"][0]),64*48)
@@ -44,7 +49,7 @@ class SpritePackTests(unittest.TestCase):
             installed=root/"installed"
             self.assertEqual(import_pack(archive,installed),info)
             self.assertEqual(validate(installed/"manifest.json"),info)
-            self.assertFalse((installed/"creature/large-0.png").exists())
+            self.assertFalse((installed/"large/000-0.png").exists())
             session=prepare(self.save,18,30,22,seed=0,sprite_pack=installed)
             self.assertEqual(len(session["route"]["art"]),768)
             self.assertEqual(len(session["companion"]["art"]["large"][1]),3072)
@@ -88,7 +93,7 @@ class SpritePackTests(unittest.TestCase):
                 z.writestr(info,"/etc/passwd")
             with self.assertRaises(ValueError): validate(archive)
             pack=generate(root/"corrupt")
-            (pack/"creature/large-0.txt").write_text("wrong size")
+            (pack/"large/000-0.txt").write_text("wrong size")
             with self.assertRaises(ValueError):
                 import_pack(pack,root/"invalid")
             self.assertFalse((root/"invalid").exists())
