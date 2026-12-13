@@ -16,11 +16,14 @@ This is original OpenWalker placeholder artwork, not extracted game graphics.
 
 - Every National species ID 1–493 uses the same original little creature,
   but has its own individually replaceable frame files.
-- The folder layout matches the extractor: large/, small/, and routes/.
+- The folder layout matches the extractor: large/, small/, box/, and routes/.
   Filenames use NNN-0 and NNN-1 for animation frames 0 and 1.
   In this template, the base species index is National ID minus one;
   the extractor's real archive indices can differ, so always use manifest.json.
 - The large pair is 64×48 pixels per frame; the small pair is 32×24.
+- Optional full-color box icons have two 32×32 RGBA8 frames and use the .rgba
+  format: 32 rows of 32 RRGGBBAA pixels. The PNG previews preserve color/alpha.
+  Older packs without box icons fall back to centered small art.
 - Eight original 32×24 route backgrounds cover HGSS background IDs 1–8.
 - All canonical artwork is indexed TXT (0 = light background, 1 = light shade,
   2 = mid shade, 3 = dark ink, . = transparent). Exactly one row per line.
@@ -50,6 +53,22 @@ def png(path, rows):
     data = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0)
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", data)
                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def box_png(path, pixels):
+    raw=b"".join(b"\0"+pixels[y*128:(y+1)*128] for y in range(32))
+    def chunk(kind,data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
+    header=struct.pack(">IIBBBBB",32,32,8,6,0,0,0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",header)+chunk(b"IDAT",zlib.compress(raw,9))+chunk(b"IEND",b""))
+
+
+def original_box(frame):
+    # Original small mascot, slightly colored and centered, no game art.
+    rows=(ORIGINAL/f"small-{frame}.txt").read_text(encoding="ascii").splitlines()
+    shades={".":(0,0,0,0),"0":(255,255,255,255),"1":(210,231,188,255),
+            "2":(99,159,123,255),"3":(38,66,56,255)}
+    return bytes(4*32*4)+bytes(v for row in rows for c in row for v in shades[c])+bytes(4*32*4)
 
 
 def background(number):
@@ -128,8 +147,20 @@ def generate(out):
                 for index in range(1,493):
                     (folder/f"{index:03d}-{frame}.txt").write_bytes(pixels)
                     (folder/f"{index:03d}-{frame}.png").write_bytes(preview)
+        box=out/"box"
+        box.mkdir()
+        for frame in range(2):
+            pixels=original_box(frame)
+            rgba="\n".join(pixels[y*128:(y+1)*128].hex() for y in range(32))+"\n"
+            first=box/f"000-{frame}.png"
+            box_png(first,pixels)
+            preview=first.read_bytes()
+            for index in range(493):
+                (box/f"{index:03d}-{frame}.rgba").write_text(rgba,encoding="ascii",newline="\n")
+                (box/f"{index:03d}-{frame}.png").write_bytes(preview)
         entries=[{"species":i,"large":[f"large/{i-1:03d}-{f}.txt" for f in range(2)],
-                  "small":[f"small/{i-1:03d}-{f}.txt" for f in range(2)]}
+                  "small":[f"small/{i-1:03d}-{f}.txt" for f in range(2)],
+                  "box":[f"box/{i-1:03d}-{f}.rgba" for f in range(2)]}
                  for i in range(1,494)]
         (out/"manifest.json").write_text(json.dumps({"schema":1,"species_namespace":"national",
                  "entries":entries},indent=2)+"\n",encoding="ascii")

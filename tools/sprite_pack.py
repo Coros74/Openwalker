@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 
 from build_session import parse_pack, raster, within
+from box_art import rgba_frame
 from route_data import label, load_json
 
 MAX_FILES = 20000
@@ -90,16 +91,17 @@ def inspect_manifest(manifest):
     validated=set()
     selectors=set()
     total=0
-    def asset(value,w,h):
+    def asset(value,w,h,color=False):
         nonlocal total
         rel=relative_path(value)
         src=within(manifest.parent,str(rel))
-        key=(src,w,h)
+        key=(src,w,h,color)
         if key not in validated:
             size=src.stat().st_size
             if size>MAX_FILE or total+size>MAX_BYTES:
                 raise ValueError("sprite pack exceeds size limit")
-            raster(src,w,h)
+            if color: rgba_frame(src)
+            else: raster(src,w,h)
             validated.add(key)
             total+=size
         folded=str(rel).casefold()
@@ -109,17 +111,19 @@ def inspect_manifest(manifest):
             raise ValueError("asset conflicts with pack metadata")
         paths[folded]=(str(rel),src)
 
+    box_selectors=0
     for entry,normalized in zip(raw["entries"],parsed):
         key=tuple((k,normalized[k]) for k in ("species","form","gender","shiny") if k in normalized)
-        for size,w,h in (("large",64,48),("small",32,24)):
+        for size,w,h in (("large",64,48),("small",32,24),("box",32,32)):
             if size not in entry:
                 continue
             selector=(key,size)
             if selector in selectors:
                 raise ValueError(f"duplicate sprite selector for species {entry['species']}")
             selectors.add(selector)
+            if size=="box": box_selectors+=1
             for name in entry[size]:
-                asset(name,w,h)
+                asset(name,w,h,color=size=="box")
 
     index_path=manifest.parent/"route-backgrounds.json"
     route_index=None
@@ -136,7 +140,8 @@ def inspect_manifest(manifest):
             asset(value,32,24)
     return {"species_namespace":namespace,"entries":len(parsed),
             "species":len({e["species"] for e in parsed}),
-            "assets":len(paths),"backgrounds":len(route_index["backgrounds"]) if route_index else 0},raw,route_index,paths
+            "assets":len(paths),"backgrounds":len(route_index["backgrounds"]) if route_index else 0,
+            "box_entries":box_selectors},raw,route_index,paths
 
 
 def validate(source):

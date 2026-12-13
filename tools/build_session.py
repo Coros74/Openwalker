@@ -55,13 +55,13 @@ def parse_pack(path):
         if "shiny" in e:
             if type(e["shiny"]) is not bool: raise ValueError("shiny selector must be boolean")
             record["shiny"]=e["shiny"]
-        for k in ("large","small"):
+        for k in ("large","small","box"):
             if k in e:
                 pair=e[k]
                 if not isinstance(pair,list) or len(pair)!=2: raise ValueError(f"{k} must contain two frame paths")
                 # Validate paths without reading/decoding all artwork.
                 record[k]=[within(pathlib.Path(path).parent,x) for x in pair]
-        if "large" not in record and "small" not in record: raise ValueError("sprite entry has no images")
+        if not any(k in record for k in ("large","small","box")): raise ValueError("sprite entry has no images")
         resolved.append(record)
     return namespace,resolved
 

@@ -35,7 +35,7 @@ back to the originating game.
 
 A manifest is a host-side JSON file with `schema: 1`, `species_namespace` and
 `entries`. An entry contains species ID, optional form/gender/shiny selectors,
-and one or both image pairs:
+and one or more image pairs (the optional box pair is host-only):
 
 ```json
 {
@@ -46,7 +46,8 @@ and one or both image pairs:
       "species": 25,
       "form": 0,
       "large": ["pikachu-large-0.png", "pikachu-large-1.png"],
-      "small": ["pikachu-small-0.png", "pikachu-small-1.png"]
+      "small": ["pikachu-small-0.png", "pikachu-small-1.png"],
+      "box": ["box/032-0.rgba", "box/032-1.rgba"]
     }
   ]
 }
@@ -58,6 +59,19 @@ Large frames must be 64×48, small 32×24, route image 32×24. Frames may be PNG
 (importing PNG requires the optional Python Pillow package) or ASCII-indexed
 `.txt` files with one row per line: `0` background, `1` light, `2` mid, `3`
 ink, `.` transparent. PNGs are quantized to the four shades with transparency.
+The optional `box` pair is 32×32 full-color RGBA8 artwork for the host
+PC-box picker, **not** a walker sprite. In canonical `.rgba` files, write
+32 rows of 32 eight-digit RRGGBBAA pixels without spaces; alpha 00 is fully
+transparent. Optional PNG input uses Pillow and preserves color and alpha.
+`tools/box_art.py` resolves the same species/form/gender/shiny selectors;
+if box artwork is missing it centers the existing 32×24 small walker
+frames in a transparent 32×32 canvas, then uses original placeholders
+if no small art exists. Existing packs do not need re-extraction. Box-only
+entries are supported by the current host importer; old consumers require
+at least one large/small pair per entry. Box frames never enter portable
+walk sessions. Eggs are nonselectable and not represented by this species
+icon extension. The host picker itself is not yet integrated.
+
 Missing artwork is allowed and falls back to the original project placeholders.
 The walker receives only the companion's large/small frames, the three selected
 encounters' small frames, Group C's large frames (for later auto-join) and route
@@ -66,15 +80,15 @@ bundled in this repository.
 
 The [example sprite pack](../examples/sprite-pack/manifest.json) is original
 placeholder art for fictional creatures. For a complete HGSS-compatible template
-covering all 493 species, download the [sprite pack template](https://github.com/Coros74/Openwalker/releases/tag/sprite-pack-template-v1)
-or generate it locally:
+covering all 493 species, download the [original sprite pack template](https://github.com/Coros74/Openwalker/releases/tag/sprite-pack-template-v1)
+or generate the latest version (including optional box icons) locally:
 
 ```sh
 python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack
 python3 tools/sprite_pack.py validate placeholder-sprite-pack
 ```
 
-It includes individual numbered creature frames in large/ and small/, eight route backgrounds in routes/, PNG previews,
+It includes individual numbered creature frames in large/, small/ and box/, eight route backgrounds in routes/, PNG previews,
 a species manifest and a route-background index. No game artwork is included.
 All species use the same original creature art but have individually replaceable
 files named NNN-0 and NNN-1. The template index is National ID minus one;
@@ -94,7 +108,7 @@ python3 tools/sprite_pack.py import /path/to/pack.zip --out my-sprite-pack
 ```
 
 The import checks every distinct referenced frame and route image for correct
-dimensions and indexed pixels, validates the manifest selectors and safe
+dimensions and indexed/RGBA pixels, validates the manifest selectors and safe
 relative paths, refuses to overwrite an installed pack, and copies only
 referenced assets plus required metadata. User-created source files are
 untouched. ZIPs may contain one manifest at their root or inside one top-level
