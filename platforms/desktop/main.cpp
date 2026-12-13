@@ -8,7 +8,7 @@
 #endif
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
-#include "../common/tone.hpp"
+#include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #include <array>
 #include <cstdio>
@@ -42,22 +42,24 @@ public:
     SDLAudio() {
         if(SDL_InitSubSystem(SDL_INIT_AUDIO)!=0) return;
         SDL_AudioSpec wanted{},obtained{};
-        wanted.freq=pwx::platform::kToneRate; wanted.format=AUDIO_S16SYS;
+        wanted.freq=pwx::kSoundRate; wanted.format=AUDIO_S16SYS;
         wanted.channels=1; wanted.samples=512;
         device_=SDL_OpenAudioDevice(nullptr,0,&wanted,&obtained,0);
         if(device_) SDL_PauseAudioDevice(device_,0);
     }
     ~SDLAudio() override { if(device_) SDL_CloseAudioDevice(device_); }
+    void setTheme(const pwx::SoundTheme* theme) noexcept {theme_=theme;}
     void play(pwx::SoundCue cue,std::uint8_t volume) noexcept override {
         if(!device_) return;
         SDL_ClearQueuedAudio(device_);
         if(!volume) return;
-        std::array<std::int16_t,pwx::platform::kToneSamples> samples{};
-        pwx::platform::makeTone(samples.data(),cue,volume);
-        SDL_QueueAudio(device_,samples.data(),static_cast<Uint32>(sizeof(samples)));
+        const auto n=pwx::renderSound(samples_.data(),samples_.size(),cue,volume,theme_);
+        if(n)SDL_QueueAudio(device_,samples_.data(),static_cast<Uint32>(n*sizeof(std::int16_t)));
     }
 private:
     SDL_AudioDeviceID device_=0;
+    const pwx::SoundTheme* theme_=nullptr;
+    std::vector<std::int16_t> samples_=std::vector<std::int16_t>(pwx::kSoundMaxSamples);
 };
 class SDLController final : public pwx::Controller {
 public:
@@ -312,7 +314,7 @@ int sessionOperation(const char* base,const char* incoming,bool exporting) {
     return store.save(profile)?0:1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession, const char* themePath) {
+int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession, const char* themePath, const char* soundPath) {
     SimulatedSteps stepSource;
     SDLController controller(stepSource);
     SDLAudio audio;
@@ -369,6 +371,13 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         theme=pwx::platform::loadUiTheme(path,error);
         if(!error.empty())std::fprintf(stderr,"UI theme ignored; using default: %s\n",error.c_str());
         framebuffer.setUiTheme(theme.get());
+    }
+    std::unique_ptr<pwx::SoundTheme> soundTheme;
+    const auto soundFile=soundPath?std::string(soundPath):profilePath?std::string(profilePath)+".sound.json":std::string{};
+    if(!soundFile.empty()){
+        soundTheme=pwx::platform::loadSoundTheme(soundFile,error);
+        if(!error.empty())std::fprintf(stderr,"Sound theme ignored; using default: %s\n",error.c_str());
+        audio.setTheme(soundTheme.get());
     }
     if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
     pwx::platform::SystemClock clock;
@@ -493,12 +502,13 @@ int main(int argc, char** argv) {
     const char* explicitProfile=nullptr;
     const char* incomingSession=nullptr;
     const char* themePath=nullptr;
+    const char* soundPath=nullptr;
     bool explicitCourse=false;
     const char* snapshot=nullptr;
     std::uint8_t selected=0;
     std::uint32_t steps=367;
     const auto usage=[] {
-        std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--theme FILE] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+        std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--theme FILE] [--sound-theme FILE] [--snapshot FILE | --snapshot-dowsing FILE]\n"
                             "       OpenWalker --initialize-session --profile BASE --session FILE\n"
                             "       OpenWalker --export-result --profile BASE\n"
                             "       OpenWalker --dump-theme | --list-courses\n");
@@ -525,6 +535,7 @@ int main(int argc, char** argv) {
             if(snapshot || i+1>=argc) return usage();
             snapshot=argv[++i]; dowsingSnapshot=arg=="--snapshot-dowsing"; continue;
         }
+        if(arg=="--sound-theme") {if(soundPath || i+1>=argc)return usage();soundPath=argv[++i];if(!*soundPath)return usage();continue;}
         if(arg=="--theme") {if(themePath || i+1>=argc)return usage();themePath=argv[++i];if(!*themePath)return usage();continue;}
         if(arg=="--session") {
             if(incomingSession || i+1>=argc) return usage();
@@ -556,7 +567,7 @@ int main(int argc, char** argv) {
         return usage();
     }
     if(initialize || exporting) {
-        if(initialize==exporting || !explicitProfile || smoke || snapshot || explicitCourse || explicitSteps || themePath ||
+        if(initialize==exporting || !explicitProfile || smoke || snapshot || explicitCourse || explicitSteps || themePath || soundPath ||
            (initialize && !incomingSession) || (exporting && incomingSession)) return usage();
         return sessionOperation(explicitProfile,incomingSession,exporting);
     }
@@ -595,7 +606,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"Walk already sealed for return; retain this profile until confirmed.\n");
         else {
             SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-            result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession,themePath);
+            result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession,themePath,soundPath);
         }
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());

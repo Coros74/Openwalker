@@ -4,7 +4,7 @@
 #include "pwx/hgss/routes.hpp"
 #include "local_profile.hpp"
 #include "system_clock.hpp"
-#include "tone.hpp"
+#include "pwx/sound_theme.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -18,7 +18,7 @@ using namespace pwx;
 struct AndroidAudio final : AudioOutput {
     int pending=-1;
     void play(SoundCue cue, std::uint8_t volume) noexcept override {
-        pending=volume==0?0:1+static_cast<int>(cue)+2*(volume-1);
+        pending=volume==0?0:1+static_cast<int>(cue)+kSoundCueCount*(volume-1);
     }
 };
 struct AndroidSteps final : StepSource {
@@ -37,6 +37,7 @@ struct Runtime {
     platform::LocalProfile profile;
     std::unique_ptr<WalkSession> session;
     std::unique_ptr<UiTheme> theme;
+    std::unique_ptr<SoundTheme> soundTheme;
     std::unique_ptr<WalkerGame> game;
     AndroidAudio audio;
     AndroidSteps steps;
@@ -77,6 +78,7 @@ struct Runtime {
         game->setAudioOutput(&audio);
         theme=platform::loadUiTheme(base+".theme.json",error);
         framebuffer.setUiTheme(theme.get());
+        soundTheme=platform::loadSoundTheme(base+".sound.json",error);
         time();
         // A new registration starts at an observed hardware baseline.
         // Do not claim steps when our service was stopped or killed.
@@ -126,6 +128,21 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_theme(JNIEnv* env
         return nullptr;
     } catch(const std::exception&){return env->NewStringUTF("Could not load theme.");}
 }
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_soundTheme(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
+    if(!ready())return env->NewStringUTF("Walker is not ready.");
+    if(!bytes){if(apply){runtime->soundTheme.reset();runtime->audio.pending=0;}return nullptr;}
+    const auto length=env->GetArrayLength(bytes);
+    if(length<=0||static_cast<std::size_t>(length)>kMaxSoundThemeBytes)return env->NewStringUTF("Sound theme file size outside limit.");
+    try {
+        std::string doc(static_cast<std::size_t>(length),'\0'),error;
+        env->GetByteArrayRegion(bytes,0,length,reinterpret_cast<jbyte*>(doc.data()));
+        if(env->ExceptionCheck())return nullptr;
+        auto theme=parseSoundTheme(doc,error);
+        if(!theme)return env->NewStringUTF(error.c_str());
+        if(apply){runtime->soundTheme=std::move(theme);runtime->audio.pending=0;}
+        return nullptr;
+    }catch(const std::exception&){return env->NewStringUTF("Could not load sound theme.");}
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_save(JNIEnv*,jclass) {
     if(!ready()) return JNI_FALSE;
     runtime->time(); return runtime->save();
@@ -172,12 +189,15 @@ JNIEXPORT jint JNICALL Java_org_openwalker_app_NativeWalker_takeSound(JNIEnv*,jc
     runtime->audio.pending=-1; return sound;
 }
 JNIEXPORT jshortArray JNICALL Java_org_openwalker_app_NativeWalker_tone(JNIEnv* env,jclass,jint sound) {
-    if(sound<1 || sound>4) return nullptr;
-    std::array<std::int16_t,platform::kToneSamples> data{};
-    platform::makeTone(data.data(),static_cast<SoundCue>((sound-1)%2),1+(sound-1)/2);
-    auto output=env->NewShortArray(data.size());
-    if(output) env->SetShortArrayRegion(output,0,data.size(),data.data());
-    return output;
+    if(!ready()||sound<1||sound>static_cast<int>(kSoundCueCount*2))return nullptr;
+    try {
+        std::vector<std::int16_t> data(kSoundMaxSamples);
+        const auto size=renderSound(data.data(),data.size(),static_cast<SoundCue>((sound-1)%kSoundCueCount),
+            static_cast<std::uint8_t>(1+(sound-1)/kSoundCueCount),runtime->soundTheme.get());
+        auto output=env->NewShortArray(static_cast<jsize>(size));
+        if(output)env->SetShortArrayRegion(output,0,static_cast<jsize>(size),data.data());
+        return output;
+    } catch(const std::exception&){return nullptr;}
 }
 JNIEXPORT void JNICALL Java_org_openwalker_app_NativeWalker_battery(JNIEnv*,jclass,jint level) {
     if(ready()) runtime->game->setBatteryStatus(level<0?BatteryStatus::Unknown:

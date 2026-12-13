@@ -7,7 +7,7 @@ struct WalkerSettings {
     constexpr bool valid() const noexcept { return volume<=2 && contrast<=9; }
 };
 enum class SettingsPage { Select, Volume, Contrast };
-enum class SoundCue { Move, Confirm };
+enum class SoundCue { Move, Confirm, Back, RadarResponse, Failure, Found, Completion, Success, Reserved8, PeerPlay, BattleEncounter, Hit, Dodge, Critical, Escape, Throw };
 class AudioOutput {
 public:
     virtual ~AudioOutput() = default;

@@ -340,6 +340,14 @@ bool retainDocument(const std::string& path,std::string_view document) {
     return ok;
 }
 }
+std::unique_ptr<SoundTheme> loadSoundTheme(const std::string& path,std::string& error) {
+    error.clear();
+    std::string document;
+    const auto status=readDocument(path,document);
+    if(status==ReadStatus::Missing)return {};
+    if(status==ReadStatus::Invalid){error="sound theme file unreadable or too large";return {};}
+    return parseSoundTheme(document,error);
+}
 std::unique_ptr<UiTheme> loadUiTheme(const std::string& path,std::string& error) {
     error.clear();
     std::string document;

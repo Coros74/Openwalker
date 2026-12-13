@@ -179,9 +179,8 @@ private:
     AudioOutput* audio_=nullptr;
     bool awake_=true, wakeNeedsRelease_=false;
     std::uint32_t displayMs_=kWakeDisplayMs, holdMs_=0;
-    void sound(Button button) noexcept {
-        if(audio_) audio_->play(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move,settings_.volume);
-    }
+    void sound(SoundCue cue) noexcept { if(audio_) audio_->play(cue,settings_.volume); }
+    void sound(Button button) noexcept { sound(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move); }
 };
 
 // Original placeholder artwork, not copyrighted assets extracted from the game.

@@ -69,14 +69,14 @@ firmware. The game builds the entire EEPROM UI region and a 16-entry sound
 score archive at transfer time. The extractor exports a first set of 27
 mapped icons as a ready-to-use theme; native assets are resized only when
 necessary for the existing slot. Unsupported visuals retain our original
-default. It also exports all 16 native score records as data for a future
-sound player. The native scores are **not yet playable theme sounds**. The
-walker continues to use the existing default beeps and volume controls.
+default. It also exports all 16 native score records as a directly importable
+local sound theme. See [sound themes](sound-theme.md) for instructions,
+format, fidelity limits and independent volume controls.
 
 A separate local known-hash 48 KiB firmware extraction mode produces six
 resident graphics, the original font sheet and timer metadata. Those
 resident startup/connect assets do not all have equivalents in the
 current OpenWalker layout. Only named mapped HGSS icons are currently
-applied automatically; subsequent firmware-native cutscenes/font/sound
+applied automatically; subsequent firmware-native cutscenes/font
 support remains separate. No ROM, firmware, proprietary icons or notes are
 bundled, and there is no live hardware reading/writing.

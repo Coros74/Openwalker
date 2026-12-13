@@ -38,5 +38,22 @@ class UiThemeTests(unittest.TestCase):
             actual=subprocess.run([exe,"--dump-theme"],capture_output=True,check=True,text=True)
             self.assertEqual(json.loads(actual.stdout),json.loads((ROOT/"examples/ui-theme.json").read_text()))
 
+    def test_actual_desktop_sound_theme(self):
+        exe=os.environ.get("OPENWALKER_SMOKE_EXE")
+        if not exe:self.skipTest("desktop executable required")
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"native-sound-scores.json"
+            names="confirm back move radar-response failure found completion success score-8 peer-play battle-encounter hit dodge critical escape throw".split()
+            path.write_text(json.dumps({"schema":1,"format":"native-duration-pitch-pairs",
+                                       "scores":{name:[120,123,6,2,0,127] for name in names}}))
+            env={**os.environ,"SDL_VIDEODRIVER":"dummy","SDL_AUDIODRIVER":"dummy"}
+            good=subprocess.run([exe,"--smoke-test","--sound-theme",str(path)],env=env,
+                                check=True,capture_output=True,text=True,timeout=30)
+            self.assertNotIn("Sound theme ignored",good.stderr)
+            path.write_text("{}")
+            bad=subprocess.run([exe,"--smoke-test","--sound-theme",str(path)],env=env,
+                               check=True,capture_output=True,text=True,timeout=30)
+            self.assertIn("Sound theme ignored",bad.stderr)
+
 
 if __name__=="__main__":unittest.main()

@@ -8,7 +8,7 @@
 #endif
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
-#include "../common/tone.hpp"
+#include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #include <sys/stat.h>
 #include <cerrno>
@@ -49,11 +49,11 @@ public:
     ThreeDSAudio() {
         if(R_FAILED(ndspInit())) return;
         active_=true;
-        samples_=static_cast<std::int16_t*>(linearAlloc(2*pwx::platform::kToneSamples*sizeof(std::int16_t)));
+        samples_=static_cast<std::int16_t*>(linearAlloc(2*pwx::kSoundMaxSamples*sizeof(std::int16_t)));
         if(!samples_) return;
         ndspChnReset(0);
         ndspChnSetFormat(0,NDSP_FORMAT_MONO_PCM16);
-        ndspChnSetRate(0,static_cast<float>(pwx::platform::kToneRate));
+        ndspChnSetRate(0,static_cast<float>(pwx::kSoundRate));
         float mix[12]{}; mix[0]=1.0f; mix[1]=1.0f;
         ndspChnSetMix(0,mix);
     }
@@ -61,21 +61,25 @@ public:
         if(active_) { ndspChnWaveBufClear(0); ndspExit(); }
         if(samples_) linearFree(samples_);
     }
+    void setTheme(const pwx::SoundTheme* theme) noexcept {theme_=theme;}
     void play(pwx::SoundCue cue,std::uint8_t volume) noexcept override {
         if(!samples_) return;
-        if(!volume) { ndspChnWaveBufClear(0); return; }
+        ndspChnWaveBufClear(0);
+        if(!volume) return;
         for(unsigned i=0;i<buffers_.size();++i) {
             auto& b=buffers_[i];
             if(b.status!=NDSP_WBUF_FREE && b.status!=NDSP_WBUF_DONE) continue;
-            auto* data=samples_+i*pwx::platform::kToneSamples;
-            pwx::platform::makeTone(data,cue,volume);
-            DSP_FlushDataCache(data,pwx::platform::kToneSamples*sizeof(std::int16_t));
-            b={}; b.data_vaddr=data; b.nsamples=pwx::platform::kToneSamples;
+            auto* data=samples_+i*pwx::kSoundMaxSamples;
+            const auto n=pwx::renderSound(data,pwx::kSoundMaxSamples,cue,volume,theme_);
+            if(!n)return;
+            DSP_FlushDataCache(data,n*sizeof(std::int16_t));
+            b={}; b.data_vaddr=data; b.nsamples=n;
             ndspChnWaveBufAdd(0,&b); return;
         }
     }
 private:
     bool active_=false;
+    const pwx::SoundTheme* theme_=nullptr;
     std::int16_t* samples_=nullptr;
     std::array<ndspWaveBuf,2> buffers_{};
 };
@@ -201,6 +205,11 @@ int main() {
     auto theme=pwx::platform::loadUiTheme(base+".theme.json",error);
     if(!error.empty()) std::printf("Ignoring invalid UI theme: %s\n",error.c_str());
     screen.setUiTheme(theme.get());
+    auto soundTheme=pwx::platform::loadSoundTheme(base+".sound.json",error);
+    if(!soundTheme && error.empty())
+        soundTheme=pwx::platform::loadSoundTheme(base.substr(0,base.rfind('/')+1)+"native-sound-scores.json",error);
+    if(!error.empty())std::printf("Ignoring invalid sound theme: %s\n",error.c_str());
+    audio.setTheme(soundTheme.get());
     pwx::platform::SystemClock clock;
     const auto readSteps=[&] {
         if(auto time=clock.now()) game.observeTime(*time);

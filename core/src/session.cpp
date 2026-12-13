@@ -1,5 +1,6 @@
 #include "pwx/session.hpp"
 #include "pwx/ui_theme.hpp"
+#include "pwx/sound_theme.hpp"
 #include <map>
 #include <vector>
 #include <limits>
@@ -193,6 +194,34 @@ std::unique_ptr<UiTheme> parseUiTheme(std::string_view json,std::string& error) 
         const auto& spec=kUiIconSpecs[i];
         auto& frame=theme->pixels_[i];frame.resize(static_cast<std::size_t>(spec.width*spec.height));
         if(!pixels(&entry.second,frame))return fail("invalid UI icon dimensions or pixels");
+    }
+    return theme;
+}
+std::unique_ptr<SoundTheme> parseSoundTheme(std::string_view json,std::string& error) {
+    error.clear();
+    const auto fail=[&](const char* why)->std::unique_ptr<SoundTheme>{error=why;return {};};
+    if(json.empty()||json.size()>kMaxSoundThemeBytes)return fail("sound theme file size outside limit");
+    Json root;
+    unsigned schema=0;
+    std::string format;
+    if(!Parser(json).parse(root)||root.kind!=Json::Kind::Object||root.obj.size()!=3||
+       !number(root.at("schema"),schema)||schema!=1||
+       !label(root.at("format"),format,32)||format!="native-duration-pitch-pairs")
+        return fail("invalid sound theme schema");
+    const auto* scores=root.at("scores");
+    if(!scores||scores->kind!=Json::Kind::Object||scores->obj.size()>kSoundCueCount)
+        return fail("invalid sound score table");
+    auto theme=std::make_unique<SoundTheme>();
+    for(const auto& entry:scores->obj){
+        std::size_t i=0;
+        while(i<kSoundNames.size()&&kSoundNames[i]!=entry.first)++i;
+        if(i==kSoundNames.size())return fail("unknown sound score slot");
+        if(entry.second.kind!=Json::Kind::Array||entry.second.arr.size()>240)
+            return fail("invalid sound score bytes");
+        std::vector<std::uint8_t> bytes(entry.second.arr.size());
+        for(std::size_t j=0;j<bytes.size();++j)
+            if(!number(&entry.second.arr[j],bytes[j]))return fail("sound score byte outside range");
+        if(!decodeNativeScore(bytes,theme->sequences_[i]))return fail("invalid or excessive sound score");
     }
     return theme;
 }

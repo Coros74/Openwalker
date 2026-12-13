@@ -1,4 +1,5 @@
 #pragma once
+#include "pwx/sound_theme.hpp"
 #include "pwx/walker.hpp"
 #include "pwx/session.hpp"
 #include "pwx/ui_theme.hpp"
@@ -40,6 +41,7 @@ std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
 
 // Optional local visual theme. Missing or invalid returns null; error is
 // nonempty only for invalid data. Never alter profile/session files.
+std::unique_ptr<SoundTheme> loadSoundTheme(const std::string& path,std::string& error);
 std::unique_ptr<UiTheme> loadUiTheme(const std::string& path,std::string& error);
 
 // Non-destructive branding/path compatibility. An unreadable existing

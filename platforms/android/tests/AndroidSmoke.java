@@ -37,6 +37,15 @@ public class AndroidSmoke {
         check(NativeWalker.press(1));
         check(NativeWalker.takeSound()>0);
         check(NativeWalker.tone(3).length==800);
+        byte[] sound="{\"schema\":1,\"format\":\"native-duration-pitch-pairs\",\"scores\":{\"move\":[120,123,6,2,0,127]}}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        check(NativeWalker.soundTheme(sound,false)==null);
+        check(NativeWalker.tone(1).length==800);
+        check(NativeWalker.soundTheme(sound,true)==null);
+        check(NativeWalker.tone(1).length>800);
+        check(NativeWalker.soundTheme("{}".getBytes(java.nio.charset.StandardCharsets.US_ASCII),true)!=null);
+        check(NativeWalker.tone(1).length>800);
+        check(NativeWalker.soundTheme(null,true)==null);
+        check(NativeWalker.tone(1).length==800);
         check(NativeWalker.sample(5)); // counter resets, not a giant delta
         check(NativeWalker.sample(6));
         check(NativeWalker.save());

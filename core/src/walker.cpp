@@ -255,6 +255,7 @@ PeerStatus WalkerGame::completePeer(const PeerPacket& packet) noexcept {
         entry.peer=t; diary_.append(entry);
     } else walk_.awardWatts(peerGift_.watts);
     activePeer_=packet; peerOffer_.reset(); peerMs_=0; screen_=Screen::PeerEncounter; displayMs_=kInputDisplayMs;
+    if(awake_)sound(SoundCue::PeerPlay);
     return PeerStatus::Ready;
 }
 void WalkerGame::addSteps(std::uint32_t count) noexcept {
@@ -378,19 +379,39 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
     wasHome_=screen_==Screen::Home;
     if(screen_==Screen::PeerEncounter) {
         peerMs_+=std::min(elapsedMs,10000u-peerMs_);
-        if(peerMs_>=10000) {screen_=Screen::Home;activePeer_={};}
+        if(peerMs_>=10000) {screen_=Screen::Home;activePeer_={};if(!sleeping)sound(SoundCue::Completion);}
     }
-    if (screen_ == Screen::Dowsing) dowsing_.tick(elapsedMs, walk_.steps, random());
+    if (screen_ == Screen::Dowsing) {
+        const auto before=dowsing_.phase();
+        dowsing_.tick(elapsedMs, walk_.steps, random());
+        if(!sleeping && before!=dowsing_.phase()){
+            if(dowsing_.phase()==DowsingPhase::Found || dowsing_.phase()==DowsingPhase::Replace)
+                sound(SoundCue::Found);
+            else if(dowsing_.phase()==DowsingPhase::Empty || dowsing_.phase()==DowsingPhase::Hint)
+                sound(SoundCue::Failure);
+        }
+    }
     if (screen_ == Screen::Radar) {
+        const auto before=radar_.phase();
+        const auto patch=radar_.visiblePatch();
         radar_.tick(elapsedMs,random());
         if (radar_.phase()==RadarPhase::Battle) {
             battle_.begin(radar_.encounter()); screen_=Screen::Battle;
-        }
+            if(!sleeping)sound(SoundCue::BattleEncounter);
+        } else if(!sleeping && before!=radar_.phase() && radar_.phase()==RadarPhase::Escaped)
+            sound(SoundCue::Escape);
+        else if(!sleeping && radar_.visiblePatch()>=0 && (patch!=radar_.visiblePatch()||before!=radar_.phase()))
+            sound(SoundCue::RadarResponse);
     } else if (screen_ == Screen::Battle) {
         const auto before=battle_.phase();
         battle_.tick(elapsedMs,walk_,random());
         if(before!=BattlePhase::Lost && battle_.phase()==BattlePhase::Lost)
             recordDiary(DiaryAction::BattleDefeated,0,encounterIndex(encounters_,battle_.opponent()));
+        if(!sleeping && before!=battle_.phase()){
+            if(battle_.phase()==BattlePhase::Caught)sound(SoundCue::Success);
+            else if(battle_.phase()==BattlePhase::Escaped)sound(SoundCue::Escape);
+            else if(battle_.phase()==BattlePhase::Lost)sound(SoundCue::Failure);
+        }
     }
 }
 
@@ -420,7 +441,8 @@ void WalkerGame::press(Button button) noexcept {
         return;
     }
     if(screen_==Screen::PeerEncounter) return;
-    sound(button);
+    SoundCue cue=button==Button::Confirm?SoundCue::Confirm:SoundCue::Move;
+    struct Emit {AudioOutput* out;SoundCue& cue;std::uint8_t volume;~Emit(){if(out)out->play(cue,volume);}} emit{audio_,cue,settings_.volume};
     if(screen_==Screen::FriendInventory) {
         if(button==Button::Confirm) screen_=Screen::Home;
         else if(button==Button::Left) {
@@ -442,7 +464,7 @@ void WalkerGame::press(Button button) noexcept {
     }
     if (screen_ == Screen::Home) {
         checkSocialOffer();
-        if(offer_!=SocialEvent::None) {acceptSocialOffer();return;}
+        if(offer_!=SocialEvent::None) {acceptSocialOffer();cue=socialEvent_==SocialEvent::Join?SoundCue::Success:socialEvent_==SocialEvent::Bored?SoundCue::Confirm:SoundCue::Found;return;}
         resetHomeMotion(); wasHome_=false;
         // The original assigns quick menu entry points to all three buttons.
         selected_ = button == Button::Left ? kSettings :
@@ -454,10 +476,10 @@ void WalkerGame::press(Button button) noexcept {
     if (screen_ == Screen::Menu) {
         if (menuMessage_ != MenuMessage::None) { menuMessage_ = MenuMessage::None; return; }
         if (button == Button::Left) {
-            if (selected_ == kRadar) screen_ = Screen::Home;
+            if (selected_ == kRadar) {screen_ = Screen::Home;cue=SoundCue::Back;}
             else --selected_;
         } else if (button == Button::Right) {
-            if (selected_ == kSettings) screen_ = Screen::Home;
+            if (selected_ == kSettings) {screen_ = Screen::Home;cue=SoundCue::Back;}
             else ++selected_;
         } else {
             switch (selected_) {
@@ -490,6 +512,7 @@ void WalkerGame::press(Button button) noexcept {
                 break;
             default: break;
             }
+            if(menuMessage_!=MenuMessage::None)cue=SoundCue::Failure;
         }
         return;
     }
@@ -503,12 +526,23 @@ void WalkerGame::press(Button button) noexcept {
     }
     if (screen_ == Screen::Radar) {
         radar_.press(button);
+        if(radar_.phase()==RadarPhase::Escaped)cue=SoundCue::Failure;
         if(radar_.phase()==RadarPhase::Complete) screen_=Screen::Home;
         return;
     }
     if (screen_ == Screen::Battle) {
         const auto before=battle_.phase();
         battle_.press(button,walk_,captures_,random());
+        if(before==BattlePhase::Choose){
+            if(battle_.phase()==BattlePhase::Shake)cue=SoundCue::Throw;
+            else if(battle_.phase()==BattlePhase::Action)switch(battle_.outcome()){
+                case BattleOutcome::Hit:case BattleOutcome::Counter:cue=SoundCue::Hit;break;
+                case BattleOutcome::Critical:cue=SoundCue::Critical;break;
+                case BattleOutcome::Dodged:case BattleOutcome::Stare:cue=SoundCue::Dodge;break;
+                case BattleOutcome::Fled:cue=SoundCue::Escape;break;
+                default:break;
+            }
+        }
         if(battle_.phase()==BattlePhase::Complete) {
             const auto index=encounterIndex(encounters_,battle_.opponent());
             if(battle_.captureStored()) recordDiary(DiaryAction::Captured,0,index);
@@ -532,7 +566,7 @@ void WalkerGame::press(Button button) noexcept {
         if(trainerPage_!=TrainerPage::Card) {
             if(button!=Button::Confirm) return;
             if(trainerPage_==TrainerPage::StepCap && !stepCapRewardUnlocked_) {
-                stepCapRewardUnlocked_=true; trainerPage_=TrainerPage::Reward;
+                stepCapRewardUnlocked_=true; trainerPage_=TrainerPage::Reward;cue=SoundCue::Success;
             } else screen_=Screen::Home;
             return;
         }

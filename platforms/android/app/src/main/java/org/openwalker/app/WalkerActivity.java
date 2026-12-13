@@ -34,10 +34,10 @@ import java.io.InputStream;
 
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, THEME_REQUEST = 22;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, THEME_REQUEST = 22, SOUND_REQUEST = 23;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
-    private final AudioTrack[] tones = new AudioTrack[4];
+    private AudioTrack tone;
     private Lcd lcd;
     private Button tracking;
     private TextView status;
@@ -133,22 +133,26 @@ public final class WalkerActivity extends Activity {
     }
 
     private void chooseTheme() {
-        new AlertDialog.Builder(this).setTitle("Walker appearance")
-            .setItems(new String[]{"Import theme JSON","Restore default icons"},(dialog,choice)->{
-                if(choice==0) {
+        new AlertDialog.Builder(this).setTitle("Walker theme")
+            .setItems(new String[]{"Import theme JSON","Restore default icons","Import sound theme JSON","Restore default sounds"},(dialog,choice)->{
+                if(choice==0 || choice==2) {
                     Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     intent.setType("*/*");intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    startActivityForResult(intent,THEME_REQUEST);
-                } else {
+                    startActivityForResult(intent,choice==0?THEME_REQUEST:SOUND_REQUEST);
+                } else if(choice==1) {
                     themeFile().delete();
                     NativeWalker.theme(null,true);
+                } else {
+                    new AtomicFile(new File(getFilesDir(),"walker.sound.json")).delete();
+                    NativeWalker.soundTheme(null,true);releaseAudio();
                 }
             }).show();
     }
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(request!=THEME_REQUEST || result!=RESULT_OK || data==null || data.getData()==null)return;
+        if((request!=THEME_REQUEST && request!=SOUND_REQUEST) || result!=RESULT_OK || data==null || data.getData()==null)return;
+        boolean sound=request==SOUND_REQUEST;
         try {
             byte[] bytes;
             try (InputStream in=getContentResolver().openInputStream(data.getData());
@@ -156,14 +160,14 @@ public final class WalkerActivity extends Activity {
                 if(in==null)throw new java.io.IOException("Unable to read selected file.");
                 byte[] buffer=new byte[4096];
                 for(int n;(n=in.read(buffer))!=-1;){
-                    if(output.size()+n>65536)throw new java.io.IOException("Theme is larger than 64 KiB.");
+                    if(output.size()+n>(sound?16384:65536))throw new java.io.IOException(sound?"Sound theme is larger than 16 KiB.":"Theme is larger than 64 KiB.");
                     output.write(buffer,0,n);
                 }
                 bytes=output.toByteArray();
             }
-            String error=NativeWalker.theme(bytes,false);
+            String error=sound?NativeWalker.soundTheme(bytes,false):NativeWalker.theme(bytes,false);
             if(error!=null)throw new java.io.IOException(error);
-            AtomicFile file=themeFile();
+            AtomicFile file=sound?new AtomicFile(new File(getFilesDir(),"walker.sound.json")):themeFile();
             FileOutputStream stream=file.startWrite();
             try {
                 stream.write(bytes);
@@ -172,7 +176,8 @@ public final class WalkerActivity extends Activity {
                 file.failWrite(stream);
                 throw e;
             }
-            error=NativeWalker.theme(bytes,true);
+            error=sound?NativeWalker.soundTheme(bytes,true):NativeWalker.theme(bytes,true);
+            if(sound)releaseAudio();
             if(error!=null)throw new java.io.IOException(error);
         } catch(Exception e) {
             new AlertDialog.Builder(this).setTitle("Theme not imported")
@@ -278,42 +283,26 @@ public final class WalkerActivity extends Activity {
     private void playSound() {
         int sound = NativeWalker.takeSound();
         if (!visible || sound < 0) return;
-        for (AudioTrack t : tones) {
-            if (t != null && t.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
-                t.stop();
-            }
-        }
-        if (sound == 0 || sound > tones.length) return;
+        releaseAudio();
+        if (sound == 0) return;
         try {
-            AudioTrack tone = tones[sound - 1];
-            if (tone == null) {
-                short[] pcm = NativeWalker.tone(sound);
-                tone = new AudioTrack.Builder()
-                        .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000)
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                        .setBufferSizeInBytes(pcm.length * 2)
-                        .setTransferMode(AudioTrack.MODE_STATIC).build();
-                if (tone.write(pcm, 0, pcm.length) != pcm.length) {
-                    tone.release();
-                    return;
-                }
-                tones[sound - 1] = tone;
-            }
-            tone.reloadStaticData();
+            short[] pcm = NativeWalker.tone(sound);
+            if(pcm==null || pcm.length==0)return;
+            tone = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(pcm.length * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC).build();
+            if(tone.write(pcm,0,pcm.length)!=pcm.length){releaseAudio();return;}
             tone.play();
-        } catch (RuntimeException ignored) { /* Unavailable audio must not prevent walking. */ }
+        } catch(RuntimeException ignored){releaseAudio();}
     }
 
     private void releaseAudio() {
-        for (int i = 0; i < tones.length; ++i) {
-            if (tones[i] != null) {
-                tones[i].release();
-                tones[i] = null;
-            }
-        }
+        if(tone!=null){tone.release();tone=null;}
     }
 
     @Override protected void onResume() {
