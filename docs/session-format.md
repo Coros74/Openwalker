@@ -123,6 +123,12 @@ Choose an installed directory or manifest using `--sprite-pack` on
 `tools/hgss_save.py preview`. The generic `tools/build_session.py` accepts
 a directory or manifest, and an explicit `--route-sprite` if applicable.
 
+## Local menu music
+
+[Host-menu music import](menu-music.md) is a separate local configuration.
+Audio files, loop settings, music volume and enable/disable state are never
+serialized in a portable walker session.
+
 ## Self-contained session JSON
 
 Root:
