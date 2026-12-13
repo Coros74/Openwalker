@@ -84,12 +84,13 @@ repository.
    never reconstruct it from LCD fields. Preserve the untouched input backup
    and reject already-outgoing Pokémon, wrong source, invalid checksums,
    stale or conflicting save, and existing destination path.
-3. **Next:** return a copy with the *same* Pokémon identity and only legitimate earned
-   deltas. Map captured Pokémon and items on the host; validate space and
-   native data, handle duplicate/replayed results and interrupted writes,
-   and apply the user's approved uncapped stroll experience rule. Verify
-   every changed byte against the intended edits and required native metadata.
-   Only acknowledge once the transaction and resulting save are durable.
+3. **Implemented for no-capture generated fixtures:** return the same
+   Pokémon identity with uncapped stroll XP (up to level 100), friendship,
+   ordinary bag and friend-gift items, native step and Watt progress, and
+   one eligible ordinary course unlock, in a single verified write.
+   Interrupted commits and duplicate receipts are safe. **Next:** legal
+   captured PK4 generation, native Pokédex updates and full capacity
+   preflight. Reject the entire return until these can be applied together.
 4. Build a friendly box/course picker and separate platform transport adapters.
    Other games can implement their own adapter and companion progression
    without changing the portable walker.
@@ -121,7 +122,8 @@ The first transport-independent **send/return** lifecycle is now implemented
 as a library and regression fixture, not as a live save-editing command.
 `hgss_save.py` still exposes only inspection and read-only visual preview.
 Do not use the internal fixture adapter on an actual cartridge, flashcart or
-personal emulator save. Full native hardware behavior, reward writes and the
+personal emulator save. Ordinary reward writes are verified on generated
+fixtures only. Full native hardware behavior, captured Pokémon, and the
 player-facing source picker remain unverified/unfinished.
 
 ### Boundaries
@@ -143,6 +145,12 @@ player-facing source picker remain unverified/unfinished.
   counters and native CRCs, preserving the previous coherent sector and
   independent records. The touched PC box is marked modified for the game's
   incremental-save behavior. Checks the result using the native reader.
+- `tools/save_handler/reward_fixture.py`: ordinary no-capture rewards, using
+  the full original encrypted Pokémon record, the native growth curve,
+  native bag pocket mapping and current HGSS progress. Capacity-check all
+  changed pockets and the returning PC slot before staging a replacement.
+  The original save, previous coherent sector and unrelated fields remain
+  unchanged.
 - `tools/save_handler/transfer.py`: host-owned journal and explicit phases
   **departing → walking → returning → complete**. Persist staged bytes and
   private transaction data before allowing a save commit. Journal writes
@@ -194,10 +202,9 @@ the departure baseline separately. Watts here are the remaining earned
 balance, not the HGSS save's previous cumulative total. Captures are **indices
 0–2** into the immutable selected session encounters, not arbitrary Pokémon
 records supplied by the sender. Items and friend gifts must belong to the
-retained route; capacity bounds are checked. The return logic, not the result,
-will derive any XP/friendship and native captured data. It will preserve
-Isaac's requested uncapped stroll XP, subject to the original game's
-species level 100 maximum.
+retained route; capacity bounds are checked. The return logic, not the result, derives XP/friendship and will derive
+native captured data in a later milestone. It preserves Isaac's requested
+uncapped stroll XP, subject to the original game's species level 100 maximum.
 
 A native durable save receipt uses `schema:1`, `kind:"save_receipt"`,
 `operation:"departure" | "return"`, the same walk ID, and the exact
@@ -221,15 +228,16 @@ a matching PID/species/OT identity already present in PC storage. It does
 **not** require the entire current save to match the old outgoing hash;
 gameplay may have continued. It uses the original slot if empty, otherwise
 finds a free PC slot; refuses a full PC or corrupt records. The fixture
-return restores the original record byte-for-byte and clears the native
-outgoing slot. It explicitly rejects **any nonzero steps, Watts, captures,
-items or friend gifts** rather than dropping earned rewards or claiming
-a complete game return. No bag, Pokédex, native reward or pairing-metadata
-writes are exposed (the original handheld's complete IR pairing/receipt
-behavior is not being emulated by this fixture). A future reward writer
-must capacity-check the bag and all captured Pokémon before committing
-anything, preserve unrelated save changes, use the current cumulative
-native Watts, and ensure a committed result cannot be applied twice.
+return preserves the original identity and every decoded PK4 field except
+experience, friendship and checksum; the encrypted record is re-shuffled
+and re-encrypted with the new checksum. It clears the native outgoing slot.
+Ordinary rewards are indivisible: if a bag stack/pocket or the PC is full,
+the result stays active, no image is staged, and the player can retry after
+freeing space in their current save. **Any captured Pokémon still causes
+the entire result to be refused**, including its ordinary rewards. Native
+capture/Pokédex registration, special lifetime-step reward delivery, move/evolution
+handling, and physical pairing-metadata writes remain deferred. The original
+handheld's complete IR pairing/receipt behavior is not emulated here.
 The full receipt lifecycle requires durable sender and receiver records;
 restoring old game saves or duplicating host journals manually is not
 protected by this single-journal prototype.
@@ -241,7 +249,50 @@ idempotent retries, stale counter, wrong trainer, wrong PK4, invalid signed
 result, full PC, occupied original slot and intervening save edits. Linux
 CI emits the actual C++ return result from the exact activation produced
 by the Python host, then authenticates and returns it with the copy-only
-adapter. This is **not** a claim of successful live HGSS or reward transfer.
+adapter. A second nonzero C++ result uses real walker step/Watts counters
+and stock route items, proves earned reward writes, intervening bag/money
+updates, and lost acknowledgment/replay safety. Tests verify all 32 PK4
+shuffle values round-trip exactly, capped stacks and counters, full bag
+and retry, sorted pockets, friendship bonuses, multiple-level XP and
+National Dex route gates. This is **not** a claim of successful live HGSS
+reward transfer.
+
+### Native ordinary reward rules
+
+- Add one XP per accepted stroll step. Unlike the original one-level cap,
+  this project intentionally allows multiple levels, limited by the
+  companion's level-100 growth threshold. On each gained level apply the
+  original level-up friendship tiers (5/3/2, thresholds 100/200), luxury
+  ball and matching egg-location bonuses and Soothe Bell multiplier.
+  Use the original overlay's location 8, and add one unmultiplied point
+  once per stroll of at least 5000 steps, including level-100 Pokémon.
+  Limit friendship to 255. No other PK4 fields or moves are re-created.
+- Native stock item mapping is the factual item ID, field pocket and stock
+  walker reward membership in `content/hgss/metadata/items.csv`. The 513
+  nonzero mapped IDs come from the pinned item constants and
+  `item_data.csv`; 156 reward IDs are the union of the 27 canonical routes'
+  ordinary item tables. Grant only route-bound, verified stock rewards;
+  ordinary and friend gifts share bag stacks. Each pocket is a sequence
+  of 4-byte item-ID/quantity pairs. Ordinary stacks cap at 999, TM stacks
+  at 99, key items/HMs at one. Berries and TM/HM pockets sort by numeric ID;
+  other pockets preserve slot order. Invalid/duplicate occupied stacks in
+  any affected pocket fail closed.
+- Add session steps to the current saved lifetime total and remaining Watts
+  to current native cumulative Watts, each capped at 9,999,999. The original
+  device transmits a lifetime total; this fresh-session host translates
+  per-stroll steps to lifetime progress. Verify the native Pokédex magic
+  and read its actual National Dex flag (rather than the duplicated trainer
+  flag). Unlock at most one eligible locked ordinary course per return
+  in native ID order (0–7 before National Dex, 0–19 afterward); never
+  grant external event routes from Watts.
+
+Reward behavior references:
+[native friendship level-up modifiers](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokemon.c),
+[native bag and sort behavior](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/bag.c),
+[item pocket metadata](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/files/itemtool/itemdata/item_data.csv),
+[HGSS bag native offsets](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Items/Bags/PlayerBag4HGSS.cs),
+[native Pokédex struct](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/include/pokedex.h).
+
 
 Native mutation references:
 [PC storage and empty-slot handling](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokemon_storage_system.c),

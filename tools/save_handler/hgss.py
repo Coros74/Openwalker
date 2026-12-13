@@ -77,6 +77,24 @@ def decrypt_pk4(raw):
     return raw[:8] + body
 
 
+def encrypt_pk4(plain):
+    """Inverse of decrypt_pk4 for a complete nonempty native boxed record."""
+    if len(plain)!=PK4_SIZE or u16(plain,4)!=0 or not u16(plain,8):
+        raise ValueError("invalid decrypted boxed Pokémon")
+    data=bytearray(plain)
+    checksum=sum(w[0] for w in struct.iter_unpack("<H",data[8:]))&0xFFFF
+    struct.pack_into("<H",data,6,checksum)
+    order=ORDERS[((u32(data,0)>>13)&31)%24]
+    shuffled=bytearray(128)
+    for logical,physical in enumerate(order):
+        off=(ord(physical)-65)*32
+        shuffled[off:off+32]=data[8+logical*32:8+(logical+1)*32]
+    encrypted=bytes(data[:8])+crypt_payload(shuffled,checksum)
+    if decrypt_pk4(encrypted)!=data:
+        raise ValueError("PK4 encryption failed native roundtrip verification")
+    return encrypted
+
+
 def decode_lcd(raw, fallback):
     """LCD's printable ASCII subset; unsupported glyphs become '?'.
 

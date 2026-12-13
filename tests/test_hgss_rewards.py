@@ -1,0 +1,138 @@
+"""Independent generated fixture checks for native ordinary walk rewards."""
+import json
+from pathlib import Path
+import struct
+import sys
+import unittest
+import glob
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
+from test_hgss_save import pk4, fixture
+from save_handler.hgss import decrypt_pk4, encrypt_pk4, experience, u16, u32, HGSSSave
+from save_handler.reward_fixture import (companion_rewards, item_metadata, apply_bag_rewards,
+    apply_native_progress, BAG, POCKETS, NATIONAL_DEX, DEX, LIFETIME_STEPS, CUMULATIVE_WATTS,
+    UNLOCKED_COURSES, COUNTER_LIMIT)
+
+
+class RewardTests(unittest.TestCase):
+    def test_stock_route_items_covered(self):
+        expected={i["id"] for p in (ROOT/"content/hgss/routes").glob("*.json")
+                  for i in json.loads(p.read_text())["items"]}
+        table=item_metadata()
+        self.assertEqual(expected,{i for i,(_,reward) in table.items() if reward})
+        self.assertEqual(table[17],("medicine",True))
+        self.assertEqual(table[149],("berries",True))
+        self.assertEqual(table[395],("tmhms",True))
+        self.assertEqual(table[236],("items",True))
+        self.assertEqual(table[4],("balls",True))
+
+    def test_uncapped_xp_and_native_friendship_all_shuffles(self):
+        for i in range(32):
+            plain,raw=pk4((i<<13)+123)
+            self.assertEqual(companion_rewards(raw,0),raw)
+            new=companion_rewards(raw,5000)
+            dec=decrypt_pk4(new)
+            # Pikachu starts level 25, gains two levels with 5000 steps.
+            # Friendship 91 -> 96 -> 101 plus native >=5000 bonus.
+            expected=bytearray(plain)
+            struct.pack_into("<I",expected,0x10,20625)
+            expected[0x14]=102
+            self.assertEqual(dec[:6]+dec[8:],expected[:6]+expected[8:])
+            self.assertEqual(u16(dec,6),sum(struct.unpack("<64H",dec[8:]))&0xffff)
+            self.assertEqual(encrypt_pk4(dec),new)
+
+    def test_luxury_soothe_egg_location_and_level_cap(self):
+        p,_=pk4(6<<13,held_item=218)
+        p=bytearray(p)
+        p[0x14]=99
+        p[0x83]=11
+        struct.pack_into("<H",p,0x7E,3002)
+        struct.pack_into("<H",p,0x44,8)
+        raw=encrypt_pk4(p)
+        decoded=decrypt_pk4(companion_rewards(raw,5000))
+        # (5+luxury+egg)*1.5=10, then (3+luxury+egg)*1.5=7, then +1.
+        self.assertEqual(decoded[0x14],117)
+        self.assertEqual(u32(decoded,0x10),20625)
+        capped=decrypt_pk4(companion_rewards(raw,COUNTER_LIMIT))
+        self.assertEqual(u32(capped,0x10),experience("medium_fast",100))
+        self.assertEqual(capped[0x14],255)
+        struct.pack_into("<I",p,0x10,experience("medium_fast",100))
+        p[0x14]=200
+        at100=decrypt_pk4(companion_rewards(encrypt_pk4(p),4999))
+        self.assertEqual(at100[0x14],200)
+        at100=decrypt_pk4(companion_rewards(encrypt_pk4(p),5000))
+        self.assertEqual(at100[0x14],201)
+        self.assertEqual(u32(at100,0x10),1000000)
+
+    def test_bag_sort_stacking_and_unrelated_bytes(self):
+        g=bytearray(HGSSSave(fixture()).general)
+        items=BAG+POCKETS["items"][0]
+        berries=BAG+POCKETS["berries"][0]
+        tms=BAG+POCKETS["tmhms"][0]
+        struct.pack_into("<HHHH",g,items,87,2,83,3)
+        struct.pack_into("<HHHH",g,berries,153,3,149,1)
+        struct.pack_into("<HH",g,tms,395,2)
+        prior=bytes(g)
+        apply_bag_rewards(g,[87,236,149,152,149,334,395])
+        self.assertEqual(struct.unpack_from("<6H",g,items),(87,3,83,3,236,1))
+        self.assertEqual(struct.unpack_from("<6H",g,berries),(149,3,152,1,153,3))
+        self.assertEqual(struct.unpack_from("<4H",g,tms),(334,1,395,3))
+        spans=[(BAG+p,BAG+p+n*4) for p,n in (POCKETS[x] for x in ("items","berries","tmhms"))]
+        self.assertTrue(all(a==b or any(lo<=i<hi for lo,hi in spans)
+                            for i,(a,b) in enumerate(zip(g,prior))))
+
+    def test_bag_capacity_failure_atomic_and_malformed(self):
+        g=bytearray(HGSSSave(fixture()).general)
+        meds=BAG+POCKETS["medicine"][0]
+        struct.pack_into("<HH",g,meds,17,999)
+        prior=bytes(g)
+        with self.assertRaisesRegex(ValueError,"bag capacity"):
+            apply_bag_rewards(g,[236,17])
+        self.assertEqual(g,prior)
+        tms=BAG+POCKETS["tmhms"][0]
+        struct.pack_into("<HH",g,tms,395,99)
+        prior=bytes(g)
+        with self.assertRaisesRegex(ValueError,"bag capacity"):
+            apply_bag_rewards(g,[395])
+        self.assertEqual(g,prior)
+        with self.assertRaisesRegex(ValueError,"not a verified stock"):
+            apply_bag_rewards(g,[218])  # allowed held item, not stock dowsing reward
+        self.assertEqual(g,prior)
+        # Existing duplicate native item stacks are not silently repaired.
+        struct.pack_into("<HHHH",g,meds,17,1,17,3)
+        prior=bytes(g)
+        with self.assertRaisesRegex(ValueError,"duplicate"):
+            apply_bag_rewards(g,[18])
+        self.assertEqual(g,prior)
+
+    def test_native_steps_watts_and_one_unlock(self):
+        g=bytearray(HGSSSave(fixture()).general)
+        apply_native_progress(g,1234,999)
+        self.assertEqual(u32(g,LIFETIME_STEPS),124690)
+        self.assertEqual(u32(g,CUMULATIVE_WATTS),1041)
+        self.assertEqual(u32(g,UNLOCKED_COURSES),3|(1<<2)|(1<<22))
+        # Check the actual Pokédex flag rather than trainer profile's bit.
+        struct.pack_into("<II",g,LIFETIME_STEPS,COUNTER_LIMIT-1,COUNTER_LIMIT-1)
+        struct.pack_into("<I",g,UNLOCKED_COURSES,0xFF|(1<<22))
+        g[0x81]|=2
+        apply_native_progress(g,100,80)
+        self.assertEqual(u32(g,LIFETIME_STEPS),COUNTER_LIMIT)
+        self.assertEqual(u32(g,CUMULATIVE_WATTS),COUNTER_LIMIT)
+        self.assertEqual(u32(g,UNLOCKED_COURSES),0xFF|(1<<22))
+        g[NATIONAL_DEX]=1
+        apply_native_progress(g,0,0)
+        self.assertEqual(u32(g,UNLOCKED_COURSES),0x1FF|(1<<22))
+        # All ordinary routes unlocked; external routes remain locked.
+        struct.pack_into("<I",g,UNLOCKED_COURSES,(1<<20)-1|(1<<22))
+        apply_native_progress(g,0,0)
+        self.assertEqual(u32(g,UNLOCKED_COURSES),(1<<20)-1|(1<<22))
+        g[DEX]=0
+        prior=bytes(g)
+        with self.assertRaisesRegex(ValueError,"Pokédex"):
+            apply_native_progress(g,40,2)
+        self.assertEqual(g,prior)
+
+
+if __name__=="__main__":
+    unittest.main()

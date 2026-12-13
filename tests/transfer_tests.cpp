@@ -15,13 +15,22 @@ std::string read(const char* path) {
 int main(int argc,char** argv) {
     std::string error;
     // Test-only bridge through which the Python fixture emits a real host
-    // activation, and the C++ core emits its actual zero-reward result.
-    if(argc==3 && std::string(argv[1])=="--emit-zero") {
+    // activation, and the C++ core emits its actual settled return result.
+    if(argc==3 && (std::string(argv[1])=="--emit-zero" || std::string(argv[1])=="--emit-reward")) {
         auto s=parseWalkSession(read(argv[2]),error);
         check(s && s->transfer(),error.c_str());
         auto g=std::make_unique<WalkerGame>(s->view());
+        const bool reward=std::string(argv[1])=="--emit-reward";
+        if(reward) g->addSteps(8000);
         auto checkpoint=g->checkpoint();
         check(checkpoint.has_value(),"checkpoint");
+        if(reward) {
+            // Select known route rewards in a generated fixture checkpoint.
+            check(s->view().route.itemCount>=2,"route items");
+            checkpoint->items[0]=s->view().route.items[0].id;
+            checkpoint->peer.identity[0]=1; // synthetic local peer identity
+            checkpoint->peer.gifts[0]=s->view().route.items[1].id;
+        }
         auto result=makeWalkReturnResult(*s,*checkpoint,s->fingerprint(),error);
         check(result.has_value(),error.c_str());
         std::cout<<*result<<'\n'; return 0;

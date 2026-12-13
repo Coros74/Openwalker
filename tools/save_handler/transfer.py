@@ -1,8 +1,8 @@
 """Host-owned experimental send/return transaction state machine.
 
 Only generated fixture / separate copy operations are implemented here.
-Actual save-source adapters, physical transport and reward writes are not
-enabled. The journal owns private key, complete PK4 and pending image.
+Actual save-source adapters, physical transport and captured Pokémon
+write-back are not enabled. Ordinary reward writes are fixture-only. The journal owns private key, complete PK4 and pending image.
 """
 import base64
 from contextlib import contextmanager
@@ -195,7 +195,7 @@ class WalkTransfer:
             return receipt
 
     def stage_return(self,source:SaveSource,envelope):
-        """Authenticate result, check current game, stage no-reward fixture return."""
+        """Authenticate result, check current game and stage an atomic fixture return."""
         with self.locked():
             r=self._load()
             payload=validate_result(verified(envelope,key_of(r)),r)
@@ -204,10 +204,10 @@ class WalkTransfer:
                 return tuple(r["return_slot"])  # exact retry before receipt
             if r["phase"]!="walking":
                 raise ValueError("walk already returned, pending, or not active")
-            # Never silently discard actual earned rewards. This checkpoint
-            # proves transaction ownership only; reward editing is separate.
-            if any(payload[k] for k in ("total_steps","watts","items","friend_gifts","captures")):
-                raise ValueError("reward write-back not implemented; walk and rewards remain active")
+            # Captured PK4 and Pokédex legality are not done yet. Fail closed
+            # for the entire result, even if the other rewards are supported.
+            if payload["captures"]:
+                raise ValueError("captured Pokémon write-back not implemented; entire walk remains active")
             snapshot=source.read()
             save=HGSSSave(snapshot.data)
             # Same counter is allowed for editors that preserve it. Reject
@@ -219,7 +219,9 @@ class WalkTransfer:
             changed,pos=return_native_fixture(save,expected_trainer=r["trainer_id"],
                 expected_pk4=decode_blob(r["original_pk4"]),course=r["course"],
                 original_box=r["original_box"],original_slot=r["original_slot"],
-                prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"])
+                prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"],
+                total_steps=payload["total_steps"],watts=payload["watts"],items=payload["items"],
+                friend_gifts=payload["friend_gifts"],captures=payload["captures"])
             m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
             r.update(phase="returning",pending=pending_record(m),
                      return_before=m.before,return_after=m.after,

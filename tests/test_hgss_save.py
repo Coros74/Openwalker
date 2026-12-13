@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from save_handler.hgss import HGSSSave, BoxMon, decrypt_pk4, experience, get_level
+from save_handler.hgss import HGSSSave, BoxMon, decrypt_pk4, encrypt_pk4, experience, get_level
 from save_handler.preview import prepare
 
 # Independent fixture writer: physical order is the lexicographic permutation
@@ -71,6 +71,9 @@ def fixture():
         struct.pack_into("<HH", data, start+0x74, 123, 456)
         data[start+0x7C:start+0x7E] = bytes((0, 2))
         data[start+0x80] = 7 if sector else 8
+        # Native Pokédex struct signature and pre-National progression.
+        struct.pack_into("<I",data,start+0x12B8,0xBEEFCAFE)
+        data[start+0x15EF]=0
         struct.pack_into("<III", data, start+0xE704, 123456, 42, (1<<0)|(1<<1)|(1<<22))
         # Slot 1 of box 1 is an encrypted empty record; box 18 last slot occupied.
         # Encrypt an all-zero payload with seed zero, matching ZeroBoxMonData.
@@ -99,6 +102,7 @@ class HGSSSaveTests(unittest.TestCase):
         for i in range(32):
             plain, encrypted = pk4((i<<13)+7)
             self.assertEqual(decrypt_pk4(encrypted), plain)
+            self.assertEqual(encrypt_pk4(plain), encrypted)
         _, malformed = pk4(3<<13)
         broken = bytearray(malformed)
         broken[-1] ^= 1

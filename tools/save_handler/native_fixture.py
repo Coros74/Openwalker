@@ -121,8 +121,14 @@ def verify_native_return(save, expected_trainer, expected_pk4, course, original_
 
 
 def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
-                          original_box, original_slot, prior_state, prior_box, prior_course):
-    """Zero-reward experimental round trip, not a game reward writer."""
+                          original_box, original_slot, prior_state, prior_box, prior_course,
+                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=()):
+    """Experimental no-capture return; publish companion+rewards as one image."""
+    from .reward_fixture import companion_rewards, apply_bag_rewards, apply_native_progress
+    if captures:
+        raise ValueError("captured Pokémon write-back not implemented; entire walk remains active")
+    if len(items)>3 or len(friend_gifts)>10:
+        raise ValueError("walk inventory exceeds native reward capacity")
     verify_native_return(save,expected_trainer,expected_pk4,course,original_box)
     # Prefer the departed slot, but the player may have kept playing and
     # filled it. Search each PC box beginning with the original box.
@@ -137,13 +143,18 @@ def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
         raise ValueError("invalid stored prior walker state")
     box,slot=target
     general,storage=bytearray(save.general),bytearray(save.storage)
+    # Rewards preflight on private copies. Any capacity or format failure
+    # aborts this whole operation before the pending image is published.
+    returned_pk4=companion_rewards(expected_pk4,total_steps)
+    apply_bag_rewards(general,tuple(items)+tuple(friend_gifts))
+    apply_native_progress(general,total_steps,watts)
     struct.pack_into("<HH",general,WALKER,prior_state,prior_box)
     general[OUTGOING:OUTGOING+PK4_SIZE]=bytes(PK4_SIZE)
     struct.pack_into("<H",general,COURSE,prior_course)
     off=box_offset(box,slot)
-    storage[off:off+PK4_SIZE]=expected_pk4
+    storage[off:off+PK4_SIZE]=returned_pk4
     changed=_publish_image(save,general,storage,box)
-    if changed.walker["native_companion_present"] or changed.mon(box,slot).raw!=expected_pk4:
+    if changed.walker["native_companion_present"] or changed.mon(box,slot).raw!=returned_pk4:
         raise ValueError("return ownership verification failed")
     if list(occupied_slots(changed,original_identity(expected_pk4)))!=[(box,slot)]:
         raise ValueError("return did not produce exactly one PC Pokémon")

@@ -11,10 +11,11 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 from test_hgss_save import fixture, finish, pk4
-from save_handler.hgss import HGSSSave, BOX_STRIDE, PK4_SIZE, SECTOR, STORAGE_START
+from save_handler.hgss import HGSSSave, BOX_STRIDE, PK4_SIZE, SECTOR, STORAGE_START, decrypt_pk4
 from save_handler.native_fixture import OUTGOING, MODIFIED_BOXES, trainer_identity
 from save_handler.source import CopySaveSource, authenticate, sha, verified
 from save_handler.transfer import WalkTransfer
+from save_handler.reward_fixture import BAG, POCKETS, item_metadata, LIFETIME_STEPS, CUMULATIVE_WATTS
 
 
 class LoseReceipt:
@@ -141,8 +142,8 @@ class TransferTests(unittest.TestCase):
             self.tx.stage_return(output,authenticate({**payload,"walk_id":"f"*32},key))
         with self.assertRaisesRegex(ValueError,"capture index"):
             self.tx.stage_return(output,authenticate({**payload,"captures":[3]},key))
-        with self.assertRaisesRegex(ValueError,"reward write-back not implemented"):
-            self.tx.stage_return(output,authenticate({**payload,"total_steps":40,"watts":2},key))
+        with self.assertRaisesRegex(ValueError,"captured Pokémon write-back not implemented"):
+            self.tx.stage_return(output,authenticate({**payload,"total_steps":40,"watts":2,"captures":[0]},key))
         sent=HGSSSave.read(self.departed)
         changed=bytearray(sent.data)
         changed[sent.sector*SECTOR+0x74]^=1
@@ -194,6 +195,96 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(ret.mon(*pos).raw,self.original)
         self.assertEqual(struct.unpack_from("<I",ret.general,0x78)[0],9876)
         self.assertEqual(current.read_bytes(),changed)
+
+    def test_earned_result_commits_once_and_keeps_current_save_changes(self):
+        activation=self.activate()
+        key=activation["key"]
+        payload={**self.result(activation),"total_steps":8000,"watts":400,"items":[236],
+                 "friend_gifts":[83]}
+        executable=os.environ.get("OPENWALKER_TRANSFER_SMOKE")
+        if executable:
+            run=subprocess.run([executable,"--emit-reward",str(self.root/"activated.json")],
+                               capture_output=True,text=True,check=True)
+            self.assertEqual(json.loads(run.stdout),payload)
+        sent=HGSSSave.read(self.departed)
+        current=bytearray(sent.data)
+        base=sent.sector*SECTOR
+        struct.pack_into("<I",current,base+0x78,9999)  # continued game
+        struct.pack_into("<II",current,base+LIFETIME_STEPS,123500,45)
+        struct.pack_into("<HH",current,base+BAG,236,2)
+        finish(current,base,0xF628,sent.counter,0)
+        path=self.root/"current.sav";path.write_bytes(current)
+        source=CopySaveSource(path,self.returned)
+        result=authenticate(payload,key)
+        pos=self.tx.stage_return(source,result)
+        self.assertEqual(pos,(18,30))
+        self.assertEqual(self.tx.stage_return(source,result),pos)
+        with self.assertRaises(OSError):self.tx.deliver_return(LoseReceipt(source))
+        tx=WalkTransfer(self.journal)
+        receipt=tx.deliver_return(source)
+        self.assertEqual(tx.deliver_return(source),receipt)
+        with self.assertRaises(ValueError):tx.stage_return(source,result)
+        out=HGSSSave.read(self.returned)
+        self.assertEqual((out.walker["steps"],out.walker["watts"]),(131500,445))
+        self.assertEqual(out.walker["unlocked_routes"],[0,1,2,22])
+        self.assertEqual(struct.unpack_from("<I",out.general,0x78)[0],9999)
+        self.assertEqual(struct.unpack_from("<4H",out.general,BAG),(236,3,83,1))
+        mon=out.mon(*pos)
+        self.assertEqual(mon.inspect()["experience"],23625)
+        self.assertEqual(mon.level,28)
+        self.assertEqual(mon.inspect()["friendship"],105)
+        expected=bytearray(decrypt_pk4(self.original))
+        struct.pack_into("<I",expected,0x10,23625)
+        expected[0x14]=105
+        dec=mon.data
+        self.assertEqual(dec[:6]+dec[8:],expected[:6]+expected[8:])
+        self.assertEqual(out.data[:SECTOR],current[:SECTOR])
+        self.assertEqual(path.read_bytes(),current)
+        self.assertEqual(self.input.read_bytes(),self.raw)
+        self.assertFalse(out.walker["native_companion_present"])
+
+    def test_full_bag_and_capture_results_leave_entire_walk_active(self):
+        activation=self.activate()
+        key=activation["key"]
+        sent=HGSSSave.read(self.departed)
+        base=sent.sector*SECTOR
+        current=bytearray(sent.data)
+        # Fill the general item pocket with distinct native IDs, none 236.
+        all_items=[i for i,(p,_) in item_metadata().items() if p=="items" and i!=236]
+        self.assertGreaterEqual(len(all_items),165)
+        for n,item in enumerate(all_items[:165]):
+            struct.pack_into("<HH",current,base+BAG+n*4,item,1)
+        finish(current,base,0xF628,sent.counter,0)
+        path=self.root/"full-bag.sav";path.write_bytes(current)
+        source=CopySaveSource(path,self.returned)
+        payload={**self.result(activation),"total_steps":8000,"watts":400,
+                 "items":[149,236],"friend_gifts":[150]}
+        from hashlib import sha256
+        prior_journal=sha256(self.journal.read_bytes()).digest()
+        with self.assertRaisesRegex(ValueError,"not enough bag capacity"):
+            self.tx.stage_return(source,authenticate(payload,key))
+        self.assertFalse(self.returned.exists())
+        self.assertEqual(path.read_bytes(),current)
+        self.assertEqual(sha256(self.journal.read_bytes()).digest(),prior_journal)
+        normal=CopySaveSource(self.departed,self.returned)
+        with self.assertRaisesRegex(ValueError,"entire walk remains active"):
+            self.tx.stage_return(normal,authenticate({**payload,"captures":[1]},key))
+        self.assertFalse(self.returned.exists())
+        self.assertEqual(sha256(self.journal.read_bytes()).digest(),prior_journal)
+        self.assertEqual(self.tx.activation()["session"],activation["session"])
+        # Player frees one slot and saves again, then retries the *same*
+        # signed result against that current save (not an older backup).
+        freed=bytearray(current)
+        struct.pack_into("<HH",freed,base+BAG+164*4,0,0)
+        finish(freed,base,0xF628,sent.counter+1,0)
+        finish(freed,base+STORAGE_START,0x12310,sent.counter+1,1)
+        path.write_bytes(freed)
+        self.tx.stage_return(source,authenticate(payload,key))
+        self.tx.deliver_return(source)
+        out=HGSSSave.read(self.returned)
+        berries=BAG+POCKETS["berries"][0]
+        self.assertEqual(struct.unpack_from("<4H",out.general,berries),(149,1,150,1))
+        self.assertEqual(out.walker["watts"],442)
 
     def test_full_box_capacity_blocks_without_creating_return(self):
         activation=self.activate()
