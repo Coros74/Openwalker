@@ -86,6 +86,11 @@ def artwork(pokemon,pack,include_large):
     return result
 
 def build(route_path,seed,trainer,companion_path=None,pack_path=None,route_sprite=None,type1=255,type2=255):
+    companion_record=load_json(companion_path) if companion_path else None
+    return build_from_record(route_path,seed,trainer,companion_record,pack_path,route_sprite,type1,type2)
+
+def build_from_record(route_path,seed,trainer,companion_record=None,pack_path=None,route_sprite=None,type1=255,type2=255):
+    """Host adapter entry point; pure data, no temporary companion file."""
     r=route(load_json(route_path))
     pack=parse_pack(pack_path) if pack_path else None
     if pack and pack[0]!=r["species_namespace"]: raise ValueError("sprite and route species namespaces differ")
@@ -94,8 +99,8 @@ def build(route_path,seed,trainer,companion_path=None,pack_path=None,route_sprit
         art=artwork(e,pack,i==2)
         if art: e["art"]=art
     companion=None
-    if companion_path:
-        companion=encounter(load_json(companion_path),rule=False)
+    if companion_record is not None:
+        companion=encounter(companion_record,rule=False)
         art=artwork(companion,pack,True)
         if art: companion["art"]=art
     route_data={"id":r["id"],"name":r["name"],"items":r["items"]}

@@ -16,7 +16,7 @@ jobs:
       - name: Validate canonical course files and session importer
         run: |
           python3 tools/generate_demo_catalog.py --check
-          python3 -m unittest discover -s tests -p test_host_content.py
+          python3 -m unittest discover -s tests -p "test_*.py"
       - name: Install SDL2
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: Configure, build, test
@@ -24,6 +24,8 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
+      - name: Test HGSS preview through the actual desktop frontend
+        run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_hgss_save.py
       - name: Verify session-only desktop (no HGSS linkage)
         run: |
           cmake -S . -B build-session -DCMAKE_BUILD_TYPE=Release -DPWX_WITH_HGSS_DEMO=OFF -DPWX_BUILD_TESTS=OFF
@@ -43,6 +45,12 @@ jobs:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test native HGSS save reader and CLI on Windows
+        shell: pwsh
+        run: python -m unittest discover -s tests -p "test_*.py"
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64

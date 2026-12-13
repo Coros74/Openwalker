@@ -26,3 +26,9 @@ keystore.properties
 signing.properties
 .env
 .env.*
+
+# Local save copies and private host preview sessions.
+*.sav
+*.dsv
+*.pk4
+/preview-session*.json
