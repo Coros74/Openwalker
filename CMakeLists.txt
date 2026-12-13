@@ -97,7 +97,7 @@ if(PWX_BUILD_TESTS)
     target_link_libraries(pwx_session_tests PRIVATE pwx_local_profile)
     add_test(NAME pwx_session COMMAND pwx_session_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json)
     add_executable(pwx_transfer_tests tests/transfer_tests.cpp)
-    target_link_libraries(pwx_transfer_tests PRIVATE pwx_core)
+    target_link_libraries(pwx_transfer_tests PRIVATE pwx_local_profile)
     add_test(NAME pwx_transfer COMMAND pwx_transfer_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json)
     if(MSVC)
         # Regression fixtures keep many complete walkers and checkpoints live

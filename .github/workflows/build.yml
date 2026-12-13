@@ -29,6 +29,8 @@ jobs:
         run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_hgss_save.py
       - name: Verify fixture transaction through the actual C++ return encoder
         run: OPENWALKER_TRANSFER_SMOKE="$PWD/build/pwx_transfer_tests" python3 -m unittest discover -s tests -p test_save_transfer.py
+      - name: Round trip through real desktop export and host copy-only CLI
+        run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" OPENWALKER_TRANSFER_SMOKE="$PWD/build/pwx_transfer_tests" python3 -m unittest discover -s tests -p test_hgss_workflow.py
       - name: Fetch pinned independent PKHeX legality oracle (test only)
         uses: actions/checkout@v4
         with:
@@ -126,6 +128,13 @@ jobs:
           done
           # Launch using only the packaged runtime, not the original MSYS2 PATH.
           (cd dist; ls -l; PATH="/c/Windows/System32:/c/Windows" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy /usr/bin/timeout 45s ./OpenWalker.exe --smoke-test)
+      - name: Round trip through packaged Windows frontend
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Resolve-Path dist);$env:PATH"
+          $env:OPENWALKER_SMOKE_EXE = (Resolve-Path dist/OpenWalker.exe).Path
+          $env:OPENWALKER_TRANSFER_SMOKE = (Resolve-Path build/pwx_transfer_tests.exe).Path
+          python -m unittest discover -s tests -p "test_hgss_workflow.py"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenWalker-Windows-x64

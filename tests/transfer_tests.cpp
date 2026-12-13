@@ -1,4 +1,5 @@
 #include "pwx/session.hpp"
+#include "local_profile.hpp"
 #include <fstream>
 #include <iostream>
 #include <cstdlib>
@@ -14,6 +15,29 @@ std::string read(const char* path) {
 }
 int main(int argc,char** argv) {
     std::string error;
+    if(argc==3 && std::string(argv[1])=="--save-captures") {
+        // Test-only: place deterministic earned fixture state in a real
+        // desktop checkpoint, then exercise the ordinary desktop exporter.
+        platform::LocalProfile profile;
+        platform::ProfileStore store(argv[2]);
+        check(store.load(profile)==platform::LoadProfile::Loaded,"desktop profile exists");
+        auto s=platform::prepareSession(profile,true,argv[2],nullptr,false,"",error);
+        check(s && s->transfer(),"desktop profile session");
+        check(profile.walker.walk.totalSteps==0 && profile.walker.walk.watts==0,"fresh session starts at zero");
+        auto game=std::make_unique<WalkerGame>(s->view());
+        check(game->restore(profile.walker),"restore desktop profile");
+        game->addSteps(12000);
+        auto checkpoint=game->checkpoint();
+        check(checkpoint.has_value(),"checkpoint");
+        checkpoint->items[0]=s->view().route.items[0].id;
+        checkpoint->peer.identity[0]=1;
+        checkpoint->peer.gifts[0]=s->view().route.items[1].id;
+        checkpoint->captures={0,1,2};
+        check(game->restore(*checkpoint),"valid settled rewards");
+        profile.walker=*checkpoint;
+        check(store.save(profile),"save real desktop checkpoint");
+        return 0;
+    }
     // Test-only bridge through which the Python fixture emits a real host
     // activation, and the C++ core emits its actual settled return result.
     if(argc==3 && (std::string(argv[1])=="--emit-zero" || std::string(argv[1])=="--emit-reward" || std::string(argv[1])=="--emit-captures")) {

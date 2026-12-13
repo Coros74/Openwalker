@@ -15,7 +15,17 @@
 #include <charconv>
 #include <string_view>
 #include <cstring>
+#include <chrono>
 #include <optional>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#include <fcntl.h>
+#endif
 
 namespace {
 class SimulatedSteps final : public pwx::StepSource {
@@ -203,6 +213,105 @@ bool pushKey(SDL_Keycode key, bool down=true) {
     return SDL_PushEvent(&event) == 1;
 }
 
+// Local desktop profile lock: only one runner or exporter can access the
+// checkpoint. An interrupted run leaves a directory the owner must remove
+// only after verifying the old process has stopped.
+class DesktopProfileLock {
+public:
+    explicit DesktopProfileLock(const char* base) {
+        if(!base) {ready_=true;return;}
+        path_=std::string(base)+".desktop-lock";
+        std::error_code ec;
+        ready_=std::filesystem::create_directory(path_,ec) && !ec;
+    }
+    ~DesktopProfileLock() {
+        if(ready_ && !path_.empty()) { std::error_code ec;std::filesystem::remove(path_,ec); }
+    }
+    bool ready() const {return ready_;}
+private:
+    std::string path_;
+    bool ready_=false;
+};
+std::string sealedResult(const char* base) {return std::string(base)+".return.json";}
+bool closedWalk(const char* base) {
+    return pwx::platform::profileFilePresent(sealedResult(base)) ||
+           pwx::platform::profileFilePresent(std::string(base)+".ack.json");
+}
+bool readExact(const std::string& path,std::string_view expected) {
+    std::ifstream in(path,std::ios::binary);
+    if(!in) return false;
+    std::string bytes(expected.size(),'\0');
+    in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    return in.gcount()==static_cast<std::streamsize>(expected.size()) &&
+        in.peek()==std::char_traits<char>::eof() && bytes==expected;
+}
+bool sealResult(const std::string& path,const std::string& data) {
+    // An existing identical seal is a retry, never a replacement. The
+    // temp file is under a newly acquired exclusive profile lock.
+    if(pwx::platform::profileFilePresent(path)) return readExact(path,data);
+    const auto temp=path+".tmp";
+    if(pwx::platform::profileFilePresent(temp)) return false;
+    auto* file=std::fopen(temp.c_str(),"wb");
+    if(!file) return false;
+    bool ok=std::fwrite(data.data(),1,data.size(),file)==data.size() && std::fflush(file)==0;
+#if defined(_WIN32)
+    if(ok) ok=_commit(_fileno(file))==0;
+#else
+    if(ok) ok=fsync(fileno(file))==0;
+#endif
+    if(std::fclose(file)!=0) ok=false;
+    std::error_code ec;
+    if(ok) {std::filesystem::create_hard_link(temp,path,ec);ok=!ec;}
+    std::filesystem::remove(temp,ec);
+#if !defined(_WIN32)
+    if(ok) {
+        auto parent=std::filesystem::path(path).parent_path();
+        const int fd=open(parent.empty()?".":parent.c_str(),O_RDONLY);
+        if(fd<0) ok=false;
+        else {ok=fsync(fd)==0;close(fd);}
+    }
+#endif
+    return ok && readExact(path,data);
+}
+int sessionOperation(const char* base,const char* incoming,bool exporting) {
+    DesktopProfileLock lock(base);
+    if(!lock.ready()) {std::fprintf(stderr,"Profile is busy or locked.\n");return 1;}
+    pwx::platform::LocalProfile profile;
+    pwx::platform::ProfileStore store(base);
+    const auto loaded=store.load(profile);
+    if(loaded==pwx::platform::LoadProfile::Invalid ||
+       (exporting && (loaded!=pwx::platform::LoadProfile::Loaded || !profile.sessionFingerprint))) {
+        std::fprintf(stderr,"Missing or damaged active checkpoint.\n");return 1;
+    }
+    if((!exporting && closedWalk(base)) || (exporting &&
+        pwx::platform::profileFilePresent(std::string(base)+".ack.json") &&
+        !pwx::platform::profileFilePresent(sealedResult(base)))) {
+        std::fprintf(stderr,"Walk already sealed for return.\n");return 1;
+    }
+    std::string error;
+    // Validate incoming before retaining a document for a new profile.
+    auto session=pwx::platform::prepareSession(profile,loaded==pwx::platform::LoadProfile::Loaded,
+        base,incoming,false,"",error);
+    if(!session || !session->transfer()) {
+        std::fprintf(stderr,"Expected activated transfer session: %s\n",error.c_str());return 1;
+    }
+    if(exporting) {
+        auto result=pwx::makeWalkReturnResult(*session,profile.walker,profile.sessionFingerprint,error);
+        if(!result || !sealResult(sealedResult(base),*result+"\n")) {
+            std::fprintf(stderr,"Unable to seal settled result: %s\n",error.c_str());return 1;
+        }
+        std::printf("Return result sealed. Keep the profile until the host confirms receipt.\n");
+        return 0;
+    }
+    if(loaded==pwx::platform::LoadProfile::Loaded) return 0;
+    auto game=std::make_unique<pwx::WalkerGame>(session->view());
+    game->seedRandom(static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto checkpoint=game->checkpoint();
+    if(!checkpoint) return 1;
+    profile.walker=*checkpoint;
+    return store.save(profile)?0:1;
+}
+
 int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession) {
     SimulatedSteps stepSource;
     SDLController controller(stepSource);
@@ -211,7 +320,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     pwx::platform::LocalProfile profile;
     profile.courseId=courseId;
     profile.seed=pwx::platform::localSeconds();
-    profile.walker.walk.addSteps(steps); // demo step source, not a real save
+    // Demo counters are applied only after session validation.
     profile.walker.rng=static_cast<std::uint32_t>(SDL_GetPerformanceCounter());
     std::optional<pwx::platform::ProfileStore> store;
     bool loadedProfile=false;
@@ -246,6 +355,10 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         if(!smoke && !snapshot) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"OpenWalker session",error.c_str(),nullptr);
         return 1;
     }
+    if(session->transfer() && !profilePath) {
+        std::fprintf(stderr,"Activated transfers require a dedicated --profile.\n");return 1;
+    }
+    if(!loadedProfile && !session->transfer()) profile.walker.walk.addSteps(steps);
     pwx::WalkerGame game(session->view());
     if(!game.restore(profile.walker)) return 1;
     game.setAudioOutput(&audio);
@@ -369,6 +482,7 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
 
 int main(int argc, char** argv) {
     bool smoke=false, dowsingSnapshot=false, demoOverride=false;
+    bool initialize=false, exporting=false, explicitSteps=false;
     const char* explicitProfile=nullptr;
     const char* incomingSession=nullptr;
     bool explicitCourse=false;
@@ -377,6 +491,8 @@ int main(int argc, char** argv) {
     std::uint32_t steps=367;
     const auto usage=[] {
         std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+                            "       OpenWalker --initialize-session --profile BASE --session FILE\n"
+                            "       OpenWalker --export-result --profile BASE\n"
                             "       OpenWalker --list-courses\n");
         return 2;
     };
@@ -394,6 +510,8 @@ int main(int argc, char** argv) {
     for(int i=1;i<argc;++i) {
         const std::string_view arg=argv[i];
         if(arg=="--smoke-test") { smoke=true; continue; }
+        if(arg=="--initialize-session") {if(initialize) return usage();initialize=true;continue;}
+        if(arg=="--export-result") {if(exporting) return usage();exporting=true;continue;}
         if(arg=="--snapshot" || arg=="--snapshot-dowsing") {
             if(snapshot || i+1>=argc) return usage();
             snapshot=argv[++i]; dowsingSnapshot=arg=="--snapshot-dowsing"; continue;
@@ -422,10 +540,15 @@ int main(int argc, char** argv) {
                 return usage();
 #endif
             }
-            else { if(number>99999) return usage(); steps=number; }
+            else { if(number>99999) return usage(); steps=number; explicitSteps=true; }
             continue;
         }
         return usage();
+    }
+    if(initialize || exporting) {
+        if(initialize==exporting || !explicitProfile || smoke || snapshot || explicitCourse || explicitSteps ||
+           (initialize && !incomingSession) || (exporting && incomingSession)) return usage();
+        return sessionOperation(explicitProfile,incomingSession,exporting);
     }
     if((smoke && (snapshot || demoOverride || explicitProfile)) || (snapshot && explicitProfile) || (explicitCourse && incomingSession)) return usage();
     SDL_SetMainReady();
@@ -456,8 +579,14 @@ int main(int argc, char** argv) {
     if(!smoke && !snapshot && !demoOverride && !profilePath) {
         std::fprintf(stderr,"Unable to locate local profile directory.\n");
     } else if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
-        SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-        result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession);
+        DesktopProfileLock lock(profilePath);
+        if(!lock.ready()) std::fprintf(stderr,"Profile is busy or locked.\n");
+        else if(profilePath && closedWalk(profilePath))
+            std::fprintf(stderr,"Walk already sealed for return; retain this profile until confirmed.\n");
+        else {
+            SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
+            result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession);
+        }
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());
     }

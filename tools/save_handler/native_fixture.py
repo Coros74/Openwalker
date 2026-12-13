@@ -125,7 +125,7 @@ def verify_native_return(save, expected_trainer, expected_pk4, course, original_
 
 def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
                           original_box, original_slot, prior_state, prior_box, prior_course,
-                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=(),capture_context=None):
+                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=(),capture_context=None, recovery=False):
     """Experimental captured and companion return; one indivisible image."""
     from .reward_fixture import companion_rewards, apply_bag_rewards, apply_native_progress
     from .capture_fixture import make_captures, register_capture
@@ -150,7 +150,9 @@ def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
     general,storage=bytearray(save.general),bytearray(save.storage)
     # Private copy only: capacity, legality or identity failure aborts this
     # whole operation before the pending image can be staged or published.
-    returned_pk4=companion_rewards(expected_pk4,total_steps)
+    if recovery and (total_steps or watts or items or friend_gifts or captures):
+        raise ValueError("recovery cannot grant walk rewards")
+    returned_pk4=expected_pk4 if recovery else companion_rewards(expected_pk4,total_steps)
     captured=make_captures(save,course,captures,capture_context,expected_pk4)
     if captured:
         existing={save.mon(b,s).raw for b,s in occupied_slots(save)}
@@ -163,8 +165,9 @@ def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
                 raise ValueError("captured record would duplicate an existing Pokémon; entire walk remains active")
             new.add(raw)
             register_capture(general,raw)
-    apply_bag_rewards(general,tuple(items)+tuple(friend_gifts))
-    apply_native_progress(general,total_steps,watts)
+    if not recovery:
+        apply_bag_rewards(general,tuple(items)+tuple(friend_gifts))
+        apply_native_progress(general,total_steps,watts)
     struct.pack_into("<HH",general,WALKER,prior_state,prior_box)
     general[OUTGOING:OUTGOING+PK4_SIZE]=bytes(PK4_SIZE)
     struct.pack_into("<H",general,COURSE,prior_course)

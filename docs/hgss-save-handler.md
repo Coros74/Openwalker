@@ -1,4 +1,4 @@
-# HGSS save handler: read-only milestone
+# HGSS save handler
 
 This host-side adapter is deliberately separate from OpenWalker's device and
 gameplay code. It reads a raw 512 KiB HeartGold or SoulSilver save exported from
@@ -6,6 +6,8 @@ a cartridge or emulator (not a save state or a container with extra footer
 bytes). Python 3.10+ is sufficient. No ROM, network, installed PKHeX, external
 library, or original graphics is needed. Supply the optional pack made by
 OpenWalker Extractor 1.0 for the original sprite and route artwork.
+
+For the experimental Send / Receive / Recover workflow, see [copy-only desktop testing](hgss-copy-workflow.md). The original save is never overwritten.
 
 ## Try a real save without editing it
 
@@ -92,7 +94,8 @@ repository.
    commits and duplicate receipts are safe. Non-English capture generation,
    unsupported custom encounters and unverified native seeds are refused
    as an entire return, without consuming any earned reward.
-4. Build a friendly box/course picker and separate platform transport adapters.
+4. **Copy-only desktop workflow:** send, receive, export, return, acknowledge and recover from separate host/walker directories. See [the testing guide](hgss-copy-workflow.md).
+5. Build a friendly box/course picker and separate platform transport adapters.
    Other games can implement their own adapter and companion progression
    without changing the portable walker.
 
@@ -117,13 +120,13 @@ empty slots, eggs, exact source preservation, locked routes, sprite import
 and CLI output. Linux CI additionally runs the exported session through
 the real C++ SDL frontend. Testing on a real HGSS save copy remains required.
 
-## Experimental transaction lifecycle (fixture-only)
+## Experimental transaction lifecycle (copy-only)
 
 The first transport-independent **send/return** lifecycle is now implemented
-as a library and regression fixture, not as a live save-editing command.
+as a library, regression fixture and explicit separate-output desktop CLI, not as a live save-editing command.
 `hgss_save.py` still exposes only inspection and read-only visual preview.
 Do not use the internal fixture adapter on an actual cartridge, flashcart or
-personal emulator save. Ordinary reward and supported captured Pokémon
+personal emulator save in place. Use disposable copies as described above. Ordinary reward and supported captured Pokémon
 writes are verified on generated fixtures only. Full native hardware
 behavior and the player-facing source picker remain unverified/unfinished.
 

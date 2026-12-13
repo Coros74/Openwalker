@@ -158,6 +158,9 @@ class WalkTransfer:
             # Native identifiers/PK4 remain in the private journal, while
             # the released session contains only opaque binding and art.
             session.pop("host_preview",None)
+            # The walker currently needs only the LCD trainer name; native
+            # ID/SID, game and language stay on the host.
+            session["trainer"]={"name":session["trainer"]["name"]}
             session["transfer"]={"schema":1,"walk_id":walk_id,"departure_sha256":m.after}
             raw=save.mon(box,slot).raw
             prior=save.walker
@@ -197,6 +200,36 @@ class WalkTransfer:
             self._save(r,replace=True)
             return receipt
 
+    def status(self):
+        """Return only non-secret transaction metadata for the host CLI."""
+        with self.locked():
+            r=self._load()
+            return {k:r[k] for k in ("phase","walk_id","source_sha256","departed_sha256",
+                "return_before","return_after","return_slot","capture_slots","result_hash","return_kind") if k in r}
+
+    def stage_recovery(self,source:SaveSource):
+        """Recover original companion without any walk rewards or remote device."""
+        with self.locked():
+            r=self._load()
+            if r["phase"]=="returning" and r.get("return_kind")=="recovery":
+                return tuple(r["return_slot"])
+            if r["phase"]!="walking":
+                raise ValueError("walk already returned, pending, or not active")
+            snapshot=source.read()
+            save=HGSSSave(snapshot.data)
+            if ((save.counter-r["departure_counter"])&0xffffffff)>=0x80000000:
+                raise ValueError("current save counter predates departure")
+            changed,pos,_=return_native_fixture(save,expected_trainer=r["trainer_id"],
+                expected_pk4=decode_blob(r["original_pk4"]),course=r["course"],
+                original_box=r["original_box"],original_slot=r["original_slot"],
+                prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"],
+                recovery=True)
+            m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
+            r.update(phase="returning",pending=pending_record(m),return_before=m.before,
+                return_after=m.after,return_kind="recovery",return_slot=list(pos),capture_slots=[])
+            self._save(r,replace=True)
+            return pos
+
     def stage_return(self,source:SaveSource,envelope):
         """Authenticate result, check current game and stage an atomic fixture return."""
         with self.locked():
@@ -227,7 +260,7 @@ class WalkTransfer:
             m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
             r.update(phase="returning",pending=pending_record(m),
                      return_before=m.before,return_after=m.after,
-                     result_hash=fingerprint,return_slot=list(pos),capture_slots=[list(x) for x in capture_slots])
+                     result_hash=fingerprint,return_kind="result",return_slot=list(pos),capture_slots=[list(x) for x in capture_slots])
             self._save(r,replace=True)
             return pos
 
