@@ -1,5 +1,7 @@
 """Copy-only host CLI, separate walker directory, recovery and real desktop export."""
 import json
+import hmac
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -180,6 +182,44 @@ class Workflow(unittest.TestCase):
         self.cli(*self.return_args())
         self.assertEqual(HGSSSave.read(self.returned).mon(18,30).inspect()["experience"],17576)
         self.assertEqual(self.source.read_bytes(),self.original)
+
+    def test_walking_friendship_cli_is_independent_restart_safe_and_host_derived(self):
+        options=json.loads(self.cli("enhancements","--json").stdout)
+        option=next(entry for entry in options["options"] if entry["id"]=="walking-friendship")
+        self.assertFalse(option["enabled"])
+        a=self.send("--enhancement","walking-friendship","--enhancement","uncapped-walking-xp")
+        tx=WalkTransfer(self.journal)
+        self.assertEqual(tx.status()["enhancements"]["enabled"],["uncapped-walking-xp","walking-friendship"])
+        self.assertNotIn("walk_rules",a["session"]) # no runtime protocol change
+        b=a["session"]["transfer"]
+        key=bytes.fromhex(a["pair_key"])
+        seed=hmac.new(key,b"OpenWalker/HGSS/walking-friendship/v1\0"+
+                      bytes.fromhex(b["walk_id"])+bytes.fromhex(b["departure_sha256"]),hashlib.sha256).digest()
+        successes=sum(hmac.new(seed,n.to_bytes(4,"little"),hashlib.sha256).digest()[0]%2==0 for n in range(39))
+        payload={"schema":1,"kind":"walk_result","walk_id":b["walk_id"],"departure_sha256":b["departure_sha256"],
+                 "total_steps":5000,"watts":10,"items":[],"captures":[],"friend_gifts":[]}
+        self.result.write_text(json.dumps(authenticate({**payload,"friendship":255},key)))
+        self.cli(*self.return_args(),ok=False)
+        self.assertFalse(self.returned.exists())
+        self.result.write_text(json.dumps(authenticate(payload,key)))
+        envelope=json.loads(self.result.read_text())
+        adapter=CopySaveSource(self.departed,self.returned)
+        tx.stage_return(adapter,envelope)
+        staged=json.loads(self.journal.read_text())["return_after"]
+        # Lost receipt after publishing: reload transaction, retry same result, no new rolls.
+        with self.assertRaises(OSError):tx.deliver_return(LoseReceipt(adapter))
+        self.cli(*self.return_args())
+        self.assertEqual(json.loads(self.journal.read_text())["return_after"],staged)
+        self.cli(*self.return_args())
+        out=HGSSSave.read(self.returned).mon(18,30)
+        self.assertEqual(out.inspect()["experience"],20625)
+        self.assertEqual(out.inspect()["friendship"],101+successes)
+        self.assertEqual(self.source.read_bytes(),self.original)
+
+    def test_walking_friendship_recovery_forfeits_enhanced_rewards(self):
+        self.send("--enhancement","walking-friendship")
+        self.cli(*self.recovery_args(),"--forfeit-rewards")
+        self.assertEqual(HGSSSave.read(self.returned).mon(18,30).raw,HGSSSave(self.original).mon(18,30).raw)
 
     def test_actual_desktop_receive_export_and_return(self):
         app=os.environ.get("OPENWALKER_SMOKE_EXE")

@@ -5,6 +5,7 @@ Actual save-source adapters and physical transport are not enabled.
 Ordinary reward and supported capture writes are fixture-only. The journal owns private key, complete PK4 and pending image.
 """
 import base64
+import hmac
 from contextlib import contextmanager
 import json
 import os
@@ -16,7 +17,7 @@ from .hgss import HGSSSave, PK4_SIZE
 from .capture_fixture import CaptureContext
 from .native_fixture import stage_native_departure, return_native_fixture, trainer_identity
 from .preview import prepare
-from .enhancements import policy, validate_policy, legacy_policy, UNCAPPED_WALKING_XP, NO_SLEEP
+from .enhancements import policy, validate_policy, legacy_policy, UNCAPPED_WALKING_XP, NO_SLEEP, WALKING_FRIENDSHIP
 from .source import (Mutation, SaveSource, authenticate, verified, canonical, sha,
                      hexadecimal, read_bytes, durable_file)
 
@@ -68,6 +69,13 @@ def enhancement_policy(record):
     if canonical(payload)!=canonical(expected):
         raise ValueError("enhancement rules belong to another walk")
     return validate_policy(payload["policy"])
+
+
+def friendship_seed(record):
+    """A distinct, immutable random stream bound to the host's walk."""
+    return hmac.digest(key_of(record),
+        b"OpenWalker/HGSS/walking-friendship/v1\0"+bytes.fromhex(record["walk_id"])+
+        bytes.fromhex(record["departed_sha256"]),"sha256")
 
 
 def validate_result(payload,record):
@@ -286,13 +294,15 @@ class WalkTransfer:
             capture_context=None
             if payload["captures"]:
                 capture_context=CaptureContext(r.get("native_seed"),key_of(r),r["session"]["encounters"],date.today())
+            enabled=enhancement_policy(r)["enabled"]
             changed,pos,capture_slots=return_native_fixture(save,expected_trainer=r["trainer_id"],
                 expected_pk4=decode_blob(r["original_pk4"]),course=r["course"],
                 original_box=r["original_box"],original_slot=r["original_slot"],
                 prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"],
                 total_steps=payload["total_steps"],watts=payload["watts"],items=payload["items"],
                 friend_gifts=payload["friend_gifts"],captures=payload["captures"],capture_context=capture_context,
-                uncapped_walking_xp=UNCAPPED_WALKING_XP in enhancement_policy(r)["enabled"])
+                uncapped_walking_xp=UNCAPPED_WALKING_XP in enabled,
+                walking_friendship_seed=friendship_seed(r) if WALKING_FRIENDSHIP in enabled else None)
             m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
             r.update(phase="returning",pending=pending_record(m),
                      return_before=m.before,return_after=m.after,

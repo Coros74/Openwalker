@@ -13,6 +13,7 @@ from .source import canonical, durable_file, read_bytes
 SCHEMA = 1
 UNCAPPED_WALKING_XP = "uncapped-walking-xp"
 NO_SLEEP = "no-sleep"
+WALKING_FRIENDSHIP = "walking-friendship"
 PREFERENCE_LIMIT = 16 * 1024
 
 
@@ -27,6 +28,9 @@ class Enhancement:
 REGISTRY = (
     Enhancement(UNCAPPED_WALKING_XP, "Uncapped walking XP",
                 "Earn one XP per step, allowing multiple levels in a single walk (up to level 100). Does not trigger move learning or evolution.",
+                ("hgss",)),
+    Enhancement(WALKING_FRIENDSHIP, "Walking friendship",
+                "Apply the HGSS 50% friendship chance per 128 real steps when returning (up to 255), instead of the single stroll bonus.",
                 ("hgss",)),
     Enhancement(NO_SLEEP, "No Sleep",
                 "Keep the simulated walker LCD active without holding the wake button. Does not change device screen locking.",

@@ -12,7 +12,7 @@ from test_hgss_save import pk4, fixture
 from save_handler.hgss import decrypt_pk4, encrypt_pk4, experience, u16, u32, HGSSSave
 from save_handler.reward_fixture import (companion_rewards, item_metadata, apply_bag_rewards,
     apply_native_progress, BAG, POCKETS, NATIONAL_DEX, DEX, LIFETIME_STEPS, CUMULATIVE_WATTS,
-    UNLOCKED_COURSES, COUNTER_LIMIT)
+    UNLOCKED_COURSES, COUNTER_LIMIT, walking_friendship)
 
 
 class RewardTests(unittest.TestCase):
@@ -96,6 +96,56 @@ class RewardTests(unittest.TestCase):
                 # No new moves, evolution, or any unrelated native fields.
                 self.assertEqual(end[8:10],p[8:10])
                 self.assertEqual(end[0x28:0x30],p[0x28:0x30])
+
+    def test_walking_friendship_interval_success_failure_and_cap(self):
+        p,_=pk4(123)
+        p=bytearray(p)
+        p[0x83]=4
+        struct.pack_into("<H",p,0xA,0)
+        struct.pack_into("<H",p,0x7E,8)  # real-life steps cannot claim an in-game location
+        seed=bytes(range(32))
+        # Known deterministic test sequence: successes, successes, failure,
+        # failure, successes (0,0,1,1,0) low bits from HMAC-SHA256.
+        for steps,expected in ((0,91),(127,91),(128,92),(255,92),(256,93),
+                               (384,93),(512,93),(640,94),(5000,109)):
+            self.assertEqual(walking_friendship(91,p,steps,seed),expected)
+        self.assertEqual(walking_friendship(254,p,128,seed),255)
+        self.assertEqual(walking_friendship(255,p,COUNTER_LIMIT,seed),255)
+        self.assertEqual(walking_friendship(0,p,COUNTER_LIMIT,seed),255)
+        # Luxury Ball +1, Soothe Bell *1.5 rounded down, not a free +1.
+        struct.pack_into("<H",p,0xA,218)
+        self.assertEqual(walking_friendship(91,p,128,seed),92)
+        p[0x83]=11
+        self.assertEqual(walking_friendship(91,p,128,seed),94)
+        struct.pack_into("<H",p,0xA,0)
+        self.assertEqual(walking_friendship(91,p,128,seed),93)
+        with self.assertRaisesRegex(ValueError,"seed"):
+            walking_friendship(91,p,128,b"short")
+        with self.assertRaisesRegex(ValueError,"step"):
+            walking_friendship(91,p,COUNTER_LIMIT+1,seed)
+
+    def test_walking_friendship_replaces_stroll_bonus_and_combines_with_xp(self):
+        p,raw=pk4(123)
+        seed=bytes(range(32))
+        auth=decrypt_pk4(companion_rewards(raw,5000))
+        enhanced=decrypt_pk4(companion_rewards(raw,5000,walking_friendship_seed=seed))
+        combined=decrypt_pk4(companion_rewards(raw,5000,uncapped_walking_xp=True,walking_friendship_seed=seed))
+        self.assertEqual((u32(auth,0x10),auth[0x14]),(17576,97))
+        self.assertEqual((u32(enhanced,0x10),enhanced[0x14]),(17576,114)) # 91+5+18; no +1
+        self.assertEqual((u32(combined,0x10),combined[0x14]),(20625,119)) # 91+5+5+18
+        self.assertEqual(companion_rewards(raw,5000,uncapped_walking_xp=True,walking_friendship_seed=seed),encrypt_pk4(combined))
+        expected=bytearray(p)
+        struct.pack_into("<I",expected,0x10,20625)
+        expected[0x14]=119
+        self.assertEqual(combined[:6]+combined[8:],expected[:6]+expected[8:])
+        # Maximum level still bonds from walking, and the original bonus is unchanged.
+        p=bytearray(p)
+        struct.pack_into("<I",p,0x10,experience("medium_fast",100))
+        p[0x14]=251
+        raw100=encrypt_pk4(p)
+        at100=decrypt_pk4(companion_rewards(raw100,5000,walking_friendship_seed=seed))
+        self.assertEqual((u32(at100,0x10),at100[0x14]),(1000000,255))
+        self.assertEqual(decrypt_pk4(companion_rewards(raw100,5000))[0x14],252)
 
     def test_bag_sort_stacking_and_unrelated_bytes(self):
         g=bytearray(HGSSSave(fixture()).general)

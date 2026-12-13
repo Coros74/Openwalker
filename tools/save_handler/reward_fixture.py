@@ -5,6 +5,7 @@ image atomically. No live save, cartridge or communication API is here.
 """
 from collections import Counter
 import csv
+import hmac
 from functools import lru_cache
 from pathlib import Path
 import struct
@@ -30,6 +31,7 @@ DEX_MAGIC = 0xBEEFCAFE
 SOOTHE_BELL = 218
 LUXURY_BALL = 11
 FARAWAY_PLACE = 3002
+FRIENDSHIP_STEP_INTERVAL = 128
 
 
 @lru_cache(maxsize=1)
@@ -131,7 +133,34 @@ def _friendship_after_level(friendship,plain):
     return min(255,friendship+increment)
 
 
-def companion_rewards(raw,steps,*,uncapped_walking_xp=False):
+def walking_friendship(friendship, plain, steps, seed):
+    """HGSS field-walking reward adapted to accepted real steps.
+
+    The field grants one point (all friendship tiers) on a 50% roll at
+    every 128 steps. Luxury Ball adds one; Soothe Bell multiplies by 1.5,
+    rounded down. A real-world walk has no in-game map section, so does
+    not grant the native same-location bonus.
+
+    Use independent domain-separated rolls from a host-derived walk seed.
+    Replaying or reloading the same walk always produces identical rolls.
+    """
+    if type(seed) is not bytes or len(seed)!=32:
+        raise ValueError("invalid walking friendship seed")
+    if type(steps) is not int or not 0<=steps<=COUNTER_LIMIT:
+        raise ValueError("invalid stroll step count")
+    increment=1+(plain[0x83]==LUXURY_BALL)
+    if u16(plain,0xA)==SOOTHE_BELL:
+        increment=increment*150//100
+    for index in range(steps//FRIENDSHIP_STEP_INTERVAL):
+        if friendship>=255:
+            break
+        draw=hmac.digest(seed,index.to_bytes(4,"little"),"sha256")
+        if draw[0]&1==0:
+            friendship=min(255,friendship+increment)
+    return friendship
+
+
+def companion_rewards(raw,steps,*,uncapped_walking_xp=False,walking_friendship_seed=None):
     """Preserve all native PK4 fields except XP, friendship and checksum."""
     if type(steps) is not int or not 0<=steps<=COUNTER_LIMIT:
         raise ValueError("invalid stroll step count")
@@ -157,7 +186,11 @@ def companion_rewards(raw,steps,*,uncapped_walking_xp=False):
         friendship=_friendship_after_level(friendship,decoded)
     # Native ov112_021EE970 grants one extra point once per >=5000-step
     # stroll, without held-item/ball multipliers and even at level 100.
-    if steps>=5000:
+    if walking_friendship_seed is not None:
+        # Enhanced field-style walking replaces the one-time stroll bonus;
+        # level-up friendship remains independent in both modes.
+        friendship=walking_friendship(friendship,decoded,steps,walking_friendship_seed)
+    elif steps>=5000:
         friendship=min(255,friendship+1)
     if new_exp==start_exp and friendship==decoded[0x14]:
         return raw
