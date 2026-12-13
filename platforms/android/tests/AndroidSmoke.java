@@ -1,9 +1,12 @@
 package org.openwalker.app;
 public class AndroidSmoke {
     static void check(boolean condition) { if (!condition) throw new AssertionError(); }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         String error=NativeWalker.init(args[0]); if(error!=null) throw new AssertionError(error);
         if (args.length > 1) {
+            int[] restoredPixels=new int[96*64];
+            check(NativeWalker.frame(0,false,restoredPixels));
+            check(restoredPixels[32]==0xff273027); // retained all-ink synthetic demo art
             check(NativeWalker.resetCounter());
             check(NativeWalker.sample(5000));
             check(NativeWalker.sample(5020));
@@ -34,6 +37,30 @@ public class AndroidSmoke {
         check(NativeWalker.theme(null,true)==null);
         check(NativeWalker.frame(0,false,pixels));
         check(pixels[6*96+7]==before);
+        check(NativeWalker.canImportDemoArt());
+        int[] defaultArt=pixels.clone();
+        byte[] art="3".repeat(7680).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        check(NativeWalker.demoArt(art,false)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(java.util.Arrays.equals(defaultArt,pixels));
+        check(NativeWalker.demoArt(art,true)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(!java.util.Arrays.equals(defaultArt,pixels));
+        int[] importedArt=pixels.clone();
+        art[0]='x';
+        check(NativeWalker.demoArt(art,true)!=null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(java.util.Arrays.equals(importedArt,pixels));
+        check(NativeWalker.demoArt(null,true)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(java.util.Arrays.equals(defaultArt,pixels));
+        check(NativeWalker.canSetDemoNoSleep());
+        check(!NativeWalker.noSleep());
+        check(NativeWalker.demoNoSleep(true));
+        check(NativeWalker.frame(90000,false,pixels));
+        check(NativeWalker.awake() && NativeWalker.noSleep());
+        check(NativeWalker.demoNoSleep(false));
+        check(!NativeWalker.noSleep());
         check(NativeWalker.press(1));
         check(NativeWalker.takeSound()>0);
         check(NativeWalker.tone(3).length==800);
@@ -56,7 +83,9 @@ public class AndroidSmoke {
         check(!NativeWalker.awake());
         check(NativeWalker.frame(1,true,pixels));
         check(NativeWalker.awake());
-        System.out.println("Host JNI step/render/audio/wake smoke passed");
+        // Simulate the Activity's atomic local-art persistence for the restart.
+        java.nio.file.Files.writeString(java.nio.file.Path.of(args[0],"walker.demo-art.txt"),"3".repeat(7680));
+        System.out.println("Host JNI step/render/audio/wake/demo-art smoke passed");
     }
 }
 

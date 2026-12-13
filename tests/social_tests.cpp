@@ -1,4 +1,5 @@
 #include "pwx/walker.hpp"
+#include "pwx/ui_theme.hpp"
 #include "pwx/hgss/routes.hpp"
 #include "local_profile.hpp"
 #include <cstdlib>
@@ -29,9 +30,31 @@ int main() {
     auto eligible=[&](WalkerGame& game,unsigned steps){
         game.observeTime({0,0,0,1});game.observeTime({0,1,0,1});game.addSteps(steps);wake(game);
     };
+    constexpr const char* feelingNames[]={"item","watts-50","watts-20","watts-10","bored","reserved","join"};
+    std::string feelingJson="{\"schema\":1,\"icons\":{";
+    for(std::size_t i=0;i<7;++i) {
+        if(i) feelingJson+=',';
+        std::string pixels(24*16,'0');
+        pixels[i]='3';pixels.back()='2';
+        feelingJson+="\"feeling."+std::string(feelingNames[i])+"\":\""+pixels+"\"";
+    }
+    std::string themeError;
+    auto feelings=parseUiTheme(feelingJson+"}}",themeError);
+    check(static_cast<bool>(feelings),"seven native-size feeling themes parse");
+    auto verifyFeeling=[&](WalkerGame& game,int index){
+        Framebuffer screen; screen.setUiTheme(feelings.get()); game.draw(screen);
+        for(int x=0;x<24;++x)
+            check(screen.at(4+x,4)==(x==index?Shade::Ink:Shade::Background),"home draws the correct event-specific bubble at (4,4)");
+        check(screen.at(27,19)==(index>=0?Shade::Mid:Shade::Background),"home bubble has exact original 24x16 dimensions");
+    };
+    WalkerGame idle(session);
+    verifyFeeling(idle,-1);
+    Framebuffer idleDefault;idle.draw(idleDefault);
+    check(idleDefault.at(6,5)==Shade::Background,"no permanent placeholder clock on idle home");
     Sequence rng;
     WalkerGame item(session,{},&rng); eligible(item,500);
     check(item.socialOffer()==SocialEvent::Item && rng.draws==1,"priority item at friendship 90 and 500 steps");
+    verifyFeeling(item,0);
     item.press(Button::Left);
     check(item.screen()==Screen::Social && item.socialItem()==course.items[8].id &&
           item.inventory().count()==1 && item.companionState().socialSeconds==0,"any button accepts exact item tier");
@@ -47,21 +70,26 @@ int main() {
     WalkerGame expiry(session,{},&rng);eligible(expiry,500);
     expiry.tick(kSocialOfferMs-1);check(expiry.socialOffer()==SocialEvent::Item,"offer still live");
     expiry.tick(1);check(expiry.socialOffer()==SocialEvent::None && expiry.inventory().count()==0,"expired offer no reward");
+    verifyFeeling(expiry,-1);
     expiry.press(Button::Left);check(expiry.screen()==Screen::Menu,"expired input navigates");
 
     session.friendship=80;WalkerGame high(session,{},&rng);eligible(high,250);
     check(high.socialOffer()==SocialEvent::Watts50,"friendship 80 at 250 steps");
+    verifyFeeling(high,1);
     const auto oldWatts=high.walkState().watts;
     high.press(Button::Right);check(high.walkState().watts==oldWatts+50,"50 watt reward settled");
     check(high.diary().entries[2].action==DiaryAction::FollowerWatts50,"watts diary");finish(high,3);
     session.friendship=79;WalkerGame middle(session,{},&rng);eligible(middle,250);
     check(middle.socialOffer()==SocialEvent::Watts20,"20 watt fallback");
+    verifyFeeling(middle,2);
     middle.press(Button::Confirm);check(middle.walkState().watts==32,"20 watt reward");finish(middle,3);
     WalkerGame low(session,{},&rng);eligible(low,100);
     check(low.socialOffer()==SocialEvent::Watts10,"100 steps for 10 watts");
+    verifyFeeling(low,3);
     low.press(Button::Confirm);check(low.walkState().watts==15,"10 watt reward");finish(low,3);
     WalkerGame bored(session,{},&rng);eligible(bored,50);
     check(bored.socialOffer()==SocialEvent::Bored,"60 minutes and 50 steps boredom");
+    verifyFeeling(bored,4);
     bored.press(Button::Confirm);finish(bored,1);
     WalkerGame between(session,{},&rng);eligible(between,51);
     check(between.socialOffer()==SocialEvent::None,"51..99 steps no event");
@@ -104,6 +132,7 @@ int main() {
     check(empty.socialOffer()==SocialEvent::None,"299 steps no join");
     empty.addSteps(1);wake(empty);
     check(empty.socialOffer()==SocialEvent::Join,"300 steps join without cooldown");
+    verifyFeeling(empty,6);
     empty.press(Button::Left);
     check(empty.walkingPokemon() && empty.companionState().generated && empty.friendship()==70 &&
         sameEncounter(empty.companion(),entries[2]) && empty.walkState().hourlySteps==0 &&

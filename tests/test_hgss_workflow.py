@@ -157,6 +157,30 @@ class Workflow(unittest.TestCase):
         self.assertEqual(HGSSSave.read(self.returned).mon(18,30).inspect()["experience"],27625)
         self.assertEqual(self.source.read_bytes(),self.original)
 
+    def test_no_sleep_is_independent_and_bound_to_session(self):
+        options=json.loads(self.cli("enhancements","--json").stdout)
+        no_sleep=next(entry for entry in options["options"] if entry["id"]=="no-sleep")
+        self.assertFalse(no_sleep["enabled"])
+        a=self.send("--enhancement","no-sleep")
+        locked=json.loads(self.journal.read_text())
+        self.assertEqual(WalkTransfer(self.journal).status()["enhancements"]["enabled"],["no-sleep"])
+        self.assertEqual(a["session"]["walk_rules"],{"schema":1,"no_sleep":True})
+        for other in (None,{"schema":1,"no_sleep":1},{"schema":1,"no_sleep":False}):
+            changed=json.loads(json.dumps(locked))
+            if other is None: del changed["session"]["walk_rules"]
+            else: changed["session"]["walk_rules"]=other
+            self.journal.write_text(json.dumps(changed),encoding="ascii")
+            with self.assertRaisesRegex(ValueError,"differs from the locked policy"):
+                WalkTransfer(self.journal).activation()
+        self.journal.write_text(json.dumps(locked),encoding="ascii")
+        b=a["session"]["transfer"]
+        payload={"schema":1,"kind":"walk_result","walk_id":b["walk_id"],"departure_sha256":b["departure_sha256"],
+                 "total_steps":12000,"watts":0,"items":[],"captures":[],"friend_gifts":[]}
+        self.result.write_text(json.dumps(authenticate(payload,bytes.fromhex(a["pair_key"]))))
+        self.cli(*self.return_args())
+        self.assertEqual(HGSSSave.read(self.returned).mon(18,30).inspect()["experience"],17576)
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_actual_desktop_receive_export_and_return(self):
         app=os.environ.get("OPENWALKER_SMOKE_EXE")
         fixture_exe=os.environ.get("OPENWALKER_TRANSFER_SMOKE")

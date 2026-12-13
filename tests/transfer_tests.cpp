@@ -76,6 +76,29 @@ int main(int argc,char** argv) {
     auto walker=std::make_unique<WalkerGame>(s->view());
     auto checkpoint=walker->checkpoint();
     check(checkpoint.has_value(),"activated checkpoint");
+    check(!walker->noSleep() && !walker->canSetDemoNoSleep() && !walker->setDemoNoSleep(true),
+          "legacy activated walk remains authentic and locked");
+    walker->tick(kWakeDisplayMs);
+    check(!walker->awake(),"legacy activated walk still sleeps");
+    check(walker->restore(*checkpoint),"restore authentic activated profile");
+    auto rules=doc;
+    rules.insert(rules.rfind('}'),",\"walk_rules\":{\"schema\":1,\"no_sleep\":true}");
+    auto keepAwake=parseWalkSession(rules,error);
+    check(keepAwake && keepAwake->view().noSleep && keepAwake->fingerprint()!=s->fingerprint(),
+          "activated no-sleep rule parsed and covered by profile fingerprint");
+    auto enhanced=std::make_unique<WalkerGame>(keepAwake->view());
+    check(enhanced->noSleep() && !enhanced->canSetDemoNoSleep() && !enhanced->setDemoNoSleep(false),
+          "activated enhancement cannot be changed through the demo switch");
+    enhanced->tick(kInputDisplayMs*3);
+    check(enhanced->awake(),"no-sleep activated walk does not power off");
+    check(enhanced->restore(*enhanced->checkpoint()) && enhanced->noSleep(),
+          "checkpoint restore preserves retained session rule");
+    auto wrongRules=doc;
+    wrongRules.insert(wrongRules.rfind('}'),",\"walk_rules\":{\"schema\":1,\"no_sleep\":1}");
+    check(!parseWalkSession(wrongRules,error),"nonboolean no-sleep rule rejected");
+    auto previewRules=read(argv[1]);
+    previewRules.insert(previewRules.rfind('}'),",\"walk_rules\":{\"schema\":1,\"no_sleep\":true}");
+    check(!parseWalkSession(previewRules,error),"unbound session cannot supply locked rules");
     check(!makeWalkReturnResult(*s,*checkpoint,demo->fingerprint(),error),"mismatched profile");
     walker->addSteps(40);
     checkpoint=walker->checkpoint();

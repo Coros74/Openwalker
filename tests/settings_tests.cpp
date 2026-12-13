@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 namespace {
 void check(bool yes,const char* message) { if(!yes) {std::cerr<<"FAIL: "<<message<<'\n';std::exit(1);} }
 class SoundLog final : public pwx::AudioOutput {
@@ -77,5 +78,17 @@ int main() {
     auto checkpoint=*game.checkpoint();
     checkpoint.settings.contrast=12;
     check(!game.restore(checkpoint) && game.settings().contrast==9,"invalid settings rejected transactionally");
+    auto demo=std::make_unique<WalkerGame>(demoSprites());
+    check(demo->canSetDemoNoSleep() && !demo->noSleep(),"new demo defaults to authentic sleep");
+    demo->tick(kWakeDisplayMs);
+    check(!demo->awake(),"untouched demo still sleeps");
+    check(demo->setDemoNoSleep(true) && demo->awake(),"demo option wakes without a hold");
+    demo->tick(kInputDisplayMs*3);
+    check(demo->awake() && demo->noSleep(),"demo option prevents virtual inactivity sleep");
+    demo->press(Button::Left);
+    check(demo->screen()==Screen::Menu,"no-sleep keeps normal inputs working");
+    check(demo->setDemoNoSleep(false),"re-enable original demo sleep");
+    demo->tick(kWakeDisplayMs);
+    check(!demo->awake(),"original sleep restored");
     std::cout<<"Settings, hold-to-wake, audio and step source tests passed\n";
 }

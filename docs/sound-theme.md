@@ -7,8 +7,8 @@ the exported file directly; no firmware image, audio converter, or music
 track is needed. Nothing from the original game is shipped in OpenWalker.
 The host selection-screen music is a separate setting.
 
-- Android: tap **Theme → Import sound theme JSON** and select the extracted
-  file. **Restore default sounds** removes only the audio replacement.
+- Android: tap **Settings (⚙) → Import sound effects (native-sound-scores.json)** and select the extracted
+  file. **Restore default sound effects** removes only the audio replacement.
 - 3DS: place `native-sound-scores.json` beside the walker profile in
   `/3ds/OpenWalker/` (or the existing legacy profile directory), then restart.
   Alternatively use `walker.sound.json`, which takes precedence.

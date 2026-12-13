@@ -16,6 +16,7 @@ python3 tools/hgss_transfer.py enhancements --json
 | Option | Default | Effect |
 |---|---|---|
 | Uncapped walking XP | Off | Continue earning experience past the next level, up to level 100. |
+| No Sleep | Off | Keep the walker's virtual LCD active without holding the wake button. Does not change device screen locking. |
 
 The original HGSS return grants one XP per step but stops exactly at the
 next level's threshold, not one point before the following level. It does
@@ -33,7 +34,7 @@ addressed by selecting Authentic.
 ## Selection and preferences
 
 Add `--enhancement uncapped-walking-xp` to the existing `send` command to
-opt in. Repeat the option for future features. Use no options (or explicit
+opt in. Use `--enhancement no-sleep` for No Sleep. Repeat the option to enable both. Use no options (or explicit
 `--authentic`) for the default. The complete copy-only command is documented
 in [HGSS workflow](hgss-copy-workflow.md).
 
@@ -56,10 +57,11 @@ offer a clear Authentic preset, and show the selected rules on confirmation.
 
 The host journals use schema 2 for new walks and a versioned policy
 `{"schema":1,"enabled":[...]}`. The host signs the policy alongside the walk ID
-and departure image digest before committing departure. The existing
-walker activation/result/receipt schema is unchanged: XP is computed only
-by the game-specific save handler and the walker sends the same existing
-step count, never a proposed XP amount or an enhancement choice.
+and departure image digest before committing departure. The existing return/result and receipt schemas are unchanged: XP is
+computed only by the game-specific save handler. No Sleep is carried in
+the retained session as the optional schema-1 `walk_rules` object, validated
+against the signed choice at the host. It is covered by the session
+fingerprint, and default walks omit it for compatibility.
 The host validates the locked policy on every journal load and ignores
 subsequent preference edits. Wrong or unknown rules fail closed. Recovery
 still returns the original Pokémon without granting walk rewards.
@@ -71,3 +73,9 @@ protect against a mismatched or modified result, accidental journal edits
 and preference changes; the private journal remains trusted host-owned
 data, not a defense against an owner intentionally altering their own
 entire save and journal. Store it with the host backup, never on the walker.
+
+Android's built-in Bulbasaur demo has a separate **Demo No Sleep** toggle
+under the Settings gear so the option can be tried without a host transfer.
+It is off by default and remembered only for demos; the gear does not permit
+changing rules in an activated walk. The OS can still lock and sleep
+normally.

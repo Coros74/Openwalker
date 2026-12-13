@@ -17,8 +17,7 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
         f.fill(x+1,y+1,6,1,S::Ink);f.fill(x+2,y+2,4,1,S::Ink);f.fill(x+3,y+3,2,2,S::Ink);break;
     case UiIcon::BatteryLow:
         f.fill(x,y,8,8,S::Background);outline(f,x+1,y+1,6,6);f.fill(x+7,y+3,1,2,S::Ink);f.fill(x+2,y+4,1,2,S::Ink);break;
-    case UiIcon::HomeClock:
-        outline(f,x,y,15,12);f.fill(x+9,y+3,1,6,S::Ink);f.fill(x+6,y+7,4,2,S::Ink);f.fill(x+9,y+3,3,1,S::Ink);break;
+    case UiIcon::HomeClock:break; // legacy explicit theme override only
     case UiIcon::HomeSteps:
         outline(f,x,y,7,7);f.fill(x,y+3,7,1,S::Ink);f.fill(x+3,y+2,1,3,S::Ink);break;
     case UiIcon::HomeWatts:
@@ -41,6 +40,17 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
     case UiIcon::SocialExclaim:case UiIcon::SocialBored:
         f.fill(x,y,24,17,S::Background);outline(f,x,y,24,17);f.text(x+9,y+4,id==UiIcon::SocialBored?"...":"!",id==UiIcon::SocialBored?1:2);
         f.fill(x+20,y+17,2,3,S::Ink);break;
+    case UiIcon::FeelingItem:case UiIcon::FeelingWatts50:case UiIcon::FeelingWatts20:
+    case UiIcon::FeelingWatts10:case UiIcon::FeelingBored:case UiIcon::FeelingReserved:case UiIcon::FeelingJoin:
+        f.fill(x,y,24,14,S::Background);outline(f,x,y,24,14);f.fill(x+20,y+14,2,2,S::Ink);
+        if(id==UiIcon::FeelingBored) f.text(x+7,y+4,"...");
+        else if(id==UiIcon::FeelingJoin || id==UiIcon::FeelingReserved) f.text(x+10,y+4,"!",2);
+        else {
+            // Original fallback art, not a copied native feeling raster.
+            f.fill(x+11,y+3,1,6,S::Ink);f.fill(x+12,y+4,3,1,S::Ink);
+            f.put(x+14,y+5,S::Ink);f.fill(x+8,y+8,3,2,S::Ink);
+        }
+        break;
     case UiIcon::ItemEmpty:outline(f,x,y,12,12);break;
     case UiIcon::Item:
         f.fill(x+4,y,4,3,S::Ink);outline(f,x+2,y+3,8,9);f.fill(x+3,y+6,6,3,S::Mid);f.fill(x+5,y+5,2,5,S::Ink);break;
@@ -71,6 +81,9 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
     case UiIcon::NavLeft:f.text(x,y,"<");break;
     case UiIcon::NavRight:f.text(x,y,">");break;
     case UiIcon::PeerNote:f.text(x,y,"*");break;
+    case UiIcon::PeerNoteFull:
+        f.fill(x+3,y+1,1,5,S::Ink);f.fill(x+4,y+2,2,1,S::Ink);
+        f.put(x+5,y+3,S::Ink);f.fill(x+1,y+5,2,2,S::Ink);break;
     case UiIcon::VolumeOff:case UiIcon::VolumeLow:case UiIcon::VolumeHigh:
         f.text(x+4,y+5,id==UiIcon::VolumeOff?"OFF":id==UiIcon::VolumeLow?"LOW":"HIGH");break;
     case UiIcon::Count:break;

@@ -42,5 +42,57 @@ int main(int argc,char** argv){
     game->draw(a);b.setUiTheme(defaultTheme.get());game->draw(b);
     check(a.pixels()==b.pixels(),"default theme identical in actual menu");
     check(game->walkState().totalSteps==0,"theme leaves gameplay unchanged");
+    // Use deliberately distinguishable pixels in the existing 8x8 item
+    // and ball slots. Older themes can style the home strip unchanged.
+    auto inventoryTheme=parseUiTheme("{\"schema\":1,\"icons\":{\"inventory.pokeball\":\""+std::string(64,'1')+
+        "\",\"inventory.item\":\""+std::string(64,'2')+"\",\"home.steps\":\""+std::string(49,'3')+
+        "\",\"home.watts\":\""+std::string(54,'3')+"\"}}",error);
+    check(inventoryTheme!=nullptr,"legacy inventory theme parses");
+    WalkerGame home(session->view());
+    home.addSteps(99999);
+    auto checkpoint=home.checkpoint();
+    check(checkpoint.has_value(),"home checkpoint");
+    a.setUiTheme(inventoryTheme.get());
+    b.setUiTheme(nullptr);
+    home.draw(b);
+    check(b.at(93,48)==Shade::Ink,"native-style home divider");
+    for(const auto captures:{0,1,3})for(const auto items:{0,2,3}) {
+        for(int i=0;i<3;++i) {
+            checkpoint->captures[i]=i<captures?static_cast<std::uint8_t>(i):kEmptyCapture;
+            checkpoint->items[i]=i<items?session->view().route.items[0].id:0;
+        }
+        check(home.restore(*checkpoint),"restore fixture inventory");
+        home.draw(a);
+        for(int y=49;y<64;++y)for(int x=0;x<48;++x) {
+            const auto want=y<56?Shade::Background:x<24?
+                (x/8<captures?Shade::Light:Shade::Background):
+                ((x-24)/8<items?Shade::Mid:Shade::Background);
+            if(a.at(x,y)!=want)std::cerr<<"capture "<<captures<<" item "<<items<<" x "<<x<<" y "<<y<<" expected "<<static_cast<int>(want)<<" actual "<<static_cast<int>(a.at(x,y))<<'\n';
+            check(a.at(x,y)==want,"home draw exact inventory slot or empty space");
+        }
+        for(int y=49;y<64;++y)for(int x=48;x<96;++x)
+            check(a.at(x,y)==b.at(x,y),"home inventory does not overlap max step counter");
+    }
+    // The note is rendered on the actual peer presentation, not just
+    // sampled from the theme table or isolated fallback drawer.
+    auto noteTheme=parseUiTheme("{\"schema\":1,\"icons\":{\"peer.note-full\":\""+std::string(64,'2')+
+        "\",\"peer.note\":\""+std::string(15,'1')+"\"}}",error);
+    auto legacyNote=parseUiTheme("{\"schema\":1,\"icons\":{\"peer.note\":\""+std::string(15,'1')+"\"}}",error);
+    check(noteTheme && legacyNote,"new and legacy musical note theme formats");
+    WalkerGame left(session->view()),right(session->view());
+    PeerId idA{},idB{};idA[0]=1;idB[0]=2;
+    check(left.setPeerIdentity(idA)&&right.setPeerIdentity(idB),"peer fixture identity");
+    for(auto* side:{&left,&right}) {
+        side->observeTime({1,1,0});
+        side->press(Button::Confirm);side->press(Button::Confirm);
+        check(side->outgoingPeer().has_value(),"peer fixture offer");
+    }
+    check(left.completePeer(*right.outgoingPeer())==PeerStatus::Ready,"enter peer presentation");
+    left.tick(4000);
+    const auto noteX=(96-8*left.lastPeerGift().notes)/2;
+    a.setUiTheme(noteTheme.get());left.draw(a);
+    check(a.at(noteX,8)==Shade::Mid && a.at(noteX+7,15)==Shade::Mid,"full native musical-note theme rendered intact");
+    a.setUiTheme(legacyNote.get());left.draw(a);
+    check(a.at(noteX+2,9)==Shade::Light && a.at(noteX+4,13)==Shade::Light,"older note artwork still rendered");
     std::cout<<kUiIconCount<<" named UI slots verified; default and partial runtime themes passed.\n";
 }

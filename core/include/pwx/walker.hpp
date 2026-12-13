@@ -35,6 +35,8 @@ struct SessionView {
     bool walkingPokemon=true;
     std::uint8_t friendship=70;
     std::string_view speciesNamespace="demo";
+    bool noSleep=false;
+    bool transferLocked=false;
 };
 
 enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending, PeerEncounter, FriendInventory };
@@ -55,6 +57,7 @@ public:
     explicit WalkerGame(const SessionView& session, WalkState initial={},RandomSource* random=nullptr) noexcept
         : WalkerGame(session.sprites,initial,session.route,random,session.encounters,session.walkingPokemon) {
         trainerName_=session.trainerName; companion_=session.companion; friendship_=session.friendship; speciesNamespace_=session.speciesNamespace;
+        noSleep_=session.noSleep; transferLocked_=session.transferLocked;
     }
     void press(Button button) noexcept;
     void tick(std::uint32_t elapsedMs, bool confirmHeld=false) noexcept;
@@ -81,12 +84,19 @@ public:
     const PeerState& peers() const noexcept { return peers_; }
     const PeerGift& lastPeerGift() const noexcept { return peerGift_; }
     void draw(Framebuffer& out) const noexcept;
+    // Device-local demo artwork only. The supplied borrowed views and name
+    // must outlive this game. Genuine activated walks retain their artwork.
+    bool setDemoCompanionArt(const WalkerSprites& art,std::string_view name) noexcept;
 
     Screen screen() const noexcept { return screen_; }
     std::string_view trainerName() const noexcept { return trainerName_; }
     const Encounter& companion() const noexcept { return companionState_.generated?encounters_[2]:companion_; }
     std::uint8_t friendship() const noexcept { return companionState_.generated?70:friendship_; }
     bool awake() const noexcept { return awake_; }
+    bool noSleep() const noexcept { return noSleep_; }
+    bool canSetDemoNoSleep() const noexcept { return !transferLocked_; }
+    // Presentation-only demo preference. Activated walks are immutable.
+    bool setDemoNoSleep(bool enabled) noexcept;
     const WalkerSettings& settings() const noexcept { return settings_; }
     SettingsPage settingsPage() const noexcept { return settingsPage_; }
     int settingsSelection() const noexcept { return settingsSelected_; }
@@ -178,6 +188,7 @@ private:
     int settingsSelected_=0;
     AudioOutput* audio_=nullptr;
     bool awake_=true, wakeNeedsRelease_=false;
+    bool noSleep_=false, transferLocked_=false;
     std::uint32_t displayMs_=kWakeDisplayMs, holdMs_=0;
     void sound(SoundCue cue) noexcept { if(audio_) audio_->play(cue,settings_.volume); }
     void sound(Button button) noexcept { sound(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move); }

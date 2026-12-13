@@ -16,7 +16,7 @@ from .hgss import HGSSSave, PK4_SIZE
 from .capture_fixture import CaptureContext
 from .native_fixture import stage_native_departure, return_native_fixture, trainer_identity
 from .preview import prepare
-from .enhancements import policy, validate_policy, legacy_policy, UNCAPPED_WALKING_XP
+from .enhancements import policy, validate_policy, legacy_policy, UNCAPPED_WALKING_XP, NO_SLEEP
 from .source import (Mutation, SaveSource, authenticate, verified, canonical, sha,
                      hexadecimal, read_bytes, durable_file)
 
@@ -136,7 +136,12 @@ class WalkTransfer:
         binding=r["session"]["transfer"]
         if binding!={"schema":1,"walk_id":r["walk_id"],"departure_sha256":r["departed_sha256"]}:
             raise ValueError("journal session binding differs")
-        enhancement_policy(r)
+        selected_policy=enhancement_policy(r)
+        if NO_SLEEP in selected_policy["enabled"]:
+            if canonical(r["session"].get("walk_rules"))!=canonical({"schema":1,"no_sleep":True}):
+                raise ValueError("session no-sleep rule differs from the locked policy")
+        elif "walk_rules" in r["session"]:
+            raise ValueError("unexpected session walk rules")
         def verify_receipt(name,operation,before,after):
             expected={"schema":1,"kind":"save_receipt","operation":operation,
                       "walk_id":r["walk_id"],"before_sha256":before,"after_sha256":after}
@@ -183,6 +188,10 @@ class WalkTransfer:
             # ID/SID, game and language stay on the host.
             session["trainer"]={"name":session["trainer"]["name"]}
             session["transfer"]={"schema":1,"walk_id":walk_id,"departure_sha256":m.after}
+            if NO_SLEEP in selected_policy["enabled"]:
+                # Host validates this session rule against the authenticated
+                # selection. Default walks keep the original wire document.
+                session["walk_rules"]={"schema":1,"no_sleep":True}
             raw=save.mon(box,slot).raw
             prior=save.walker
             record={"schema":2,"phase":"departing","walk_id":walk_id,

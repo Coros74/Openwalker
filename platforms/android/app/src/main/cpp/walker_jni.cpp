@@ -9,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <memory>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -44,6 +45,31 @@ struct Runtime {
     platform::SystemClock clock;
     Framebuffer framebuffer;
     bool healthy=true;
+    using DemoLarge=std::array<Shade,kPokemonWidth*kPokemonHeight>;
+    using DemoSmall=std::array<Shade,kSmallWidth*kSmallHeight>;
+    std::array<DemoLarge,2> demoLarge{};
+    std::array<DemoSmall,2> demoSmall{};
+    bool canImportDemoArt() const noexcept {
+        const auto view=session->view();
+        return !session->transfer() && session->catalog()=="hgss" && view.trainerName=="DEMO" &&
+            view.companion.species==1 && view.walkingPokemon;
+    }
+    static constexpr std::size_t demoArtBytes=2*(kPokemonWidth*kPokemonHeight+kSmallWidth*kSmallHeight);
+    bool demoArt(std::string_view text,bool apply) noexcept {
+        if(!canImportDemoArt())return false;
+        auto art=session->view().sprites;
+        if(text.empty())return !apply || game->setDemoCompanionArt(art,"BULBASAUR");
+        if(text.size()!=demoArtBytes)return false;
+        for(char c:text)if(c!='.' && (c<'0'||c>'3'))return false;
+        if(!apply)return true;
+        std::size_t offset=0;
+        const auto fill=[&](auto& dst){
+            for(auto& p:dst){const char c=text[offset++];p=c=='.'?Shade::Transparent:static_cast<Shade>(c-'0');}
+        };
+        for(unsigned f=0;f<2;++f){fill(demoLarge[f]);art.pokemon[f]={kPokemonWidth,kPokemonHeight,demoLarge[f].data(),demoLarge[f].size()};}
+        for(unsigned f=0;f<2;++f){fill(demoSmall[f]);art.small[f]={kSmallWidth,kSmallHeight,demoSmall[f].data(),demoSmall[f].size()};}
+        return game->setDemoCompanionArt(art,"BULBASAUR");
+    }
     void time() { if(auto now=clock.now()) game->observeTime(*now); }
     bool save() {
         if(!healthy) return false;
@@ -76,6 +102,16 @@ struct Runtime {
         game=std::make_unique<WalkerGame>(session->view());
         if(!game->restore(profile.walker)) return "Invalid walker profile.";
         game->setAudioOutput(&audio);
+        if(canImportDemoArt()){
+            demoArt({},true); // identify the test companion without corrupting saved session bytes
+            std::ifstream imported(base+".demo-art.txt",std::ios::binary);
+            if(imported){
+                std::array<char,demoArtBytes+1> bytes{};
+                imported.read(bytes.data(),bytes.size());
+                if(imported.gcount()==static_cast<std::streamsize>(demoArtBytes))
+                    demoArt(std::string_view(bytes.data(),demoArtBytes),true);
+            }
+        }
         theme=platform::loadUiTheme(base+".theme.json",error);
         framebuffer.setUiTheme(theme.get());
         soundTheme=platform::loadSoundTheme(base+".sound.json",error);
@@ -142,6 +178,28 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_soundTheme(JNIEnv
         if(apply){runtime->soundTheme=std::move(theme);runtime->audio.pending=0;}
         return nullptr;
     }catch(const std::exception&){return env->NewStringUTF("Could not load sound theme.");}
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_canImportDemoArt(JNIEnv*,jclass) {
+    return ready()&&runtime->canImportDemoArt();
+}
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_demoArt(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
+    if(!ready()||!runtime->canImportDemoArt())return env->NewStringUTF("Bulbasaur demo artwork is available only in the demo, not a transferred walk.");
+    if(!bytes)return runtime->demoArt({},apply)?nullptr:env->NewStringUTF("Unable to restore default artwork.");
+    const auto n=env->GetArrayLength(bytes);
+    if(n!=static_cast<jsize>(Runtime::demoArtBytes))return env->NewStringUTF("Expected two 64x48 and two 32x24 demo frames.");
+    std::array<char,Runtime::demoArtBytes> data{};
+    env->GetByteArrayRegion(bytes,0,n,reinterpret_cast<jbyte*>(data.data()));
+    if(env->ExceptionCheck())return nullptr;
+    return runtime->demoArt(std::string_view(data.data(),data.size()),apply)?nullptr:env->NewStringUTF("Invalid demo sprite pixels.");
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_canSetDemoNoSleep(JNIEnv*,jclass) {
+    return ready()&&runtime->game->canSetDemoNoSleep()&&runtime->canImportDemoArt();
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_demoNoSleep(JNIEnv*,jclass,jboolean enabled) {
+    return ready()&&runtime->canImportDemoArt()&&runtime->game->setDemoNoSleep(enabled);
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_noSleep(JNIEnv*,jclass) {
+    return ready()&&runtime->game->noSleep();
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_save(JNIEnv*,jclass) {
     if(!ready()) return JNI_FALSE;

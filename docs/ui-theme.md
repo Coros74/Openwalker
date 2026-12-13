@@ -1,6 +1,6 @@
 # Replaceable walker interface icons
 
-All 37 currently drawn discrete UI visuals have stable named slots in
+The 45 supported visual slots have stable names in
 [`ui_icons.def`](../core/include/pwx/ui_icons.def), covering menu pictograms
 and selections, home status, battery, inventory item and Poké Ball icons,
 cursors and arrows, follower emotion, dowsing grass, radar grass/indicators,
@@ -52,7 +52,7 @@ without these optional assets. No theme is needed for defaults.
 - 3DS: copy `walker.theme.json` to `/3ds/OpenWalker/` on the SD card (or
   the prior PokewalkerX folder if the app uses that legacy profile). Remove
   only this local theme file to restore defaults.
-- Android: use the device **Theme** button and choose the self-contained
+- Android: use the device **Settings (⚙)** button and choose the self-contained
   JSON file. Android validates the entire file before installing it in
   app-private storage. Restore default icons from the same button. This
   does not clear steps, Watts or the walk's Pokémon.
@@ -66,7 +66,7 @@ partial theme works even without any external species/route sprite pack.
 The optional Extractor's US HGSS menu UI mode resolves verified original
 overlay 112 source pointers from the supplied ROM, independently of the
 firmware. The game builds the entire EEPROM UI region and a 16-entry sound
-score archive at transfer time. The extractor exports a first set of 27
+score archive at transfer time. The extractor exports a set of 35
 mapped icons as a ready-to-use theme; native assets are resized only when
 necessary for the existing slot. Unsupported visuals retain our original
 default. It also exports all 16 native score records as a directly importable
@@ -80,3 +80,36 @@ current OpenWalker layout. Only named mapped HGSS icons are currently
 applied automatically; subsequent firmware-native cutscenes/font
 support remains separate. No ROM, firmware, proprietary icons or notes are
 bundled, and there is no live hardware reading/writing.
+
+The home status strip reuses `inventory.pokeball` and `inventory.item` at their
+native 8×8 size, so it works with existing themes. It displays three caught
+Pokémon slots followed by three item slots, leaving unoccupied slots empty.
+The old `home.steps` and `home.watts` keys are still accepted for compatibility,
+but no longer draw unrelated symbols in those slots.
+
+For the full 8×8 musical note, use `peer.note-full` from a new extraction.
+Older 3×5 `peer.note` artwork still loads; use the new key to avoid losing fine
+strokes in downscaling.
+
+The home speech bubble appears only during a follower offer, at the original
+24×16 dimensions and coordinates. The seven `feeling.*` slots are separate
+native rasters, selected by event rather than a static clock icon.
+Older `social.exclaim` and `social.bored` overrides work when the corresponding
+new slot is missing. The always-on placeholder clock is gone; only explicitly
+imported legacy `home.clock` art is still shown while idle.
+
+### Android Bulbasaur demo artwork test
+
+The Android demo uses species ID 1 (Bulbasaur), with the original placeholder
+art until you import local sprites. Open the Settings gear and choose
+**Import Bulbasaur demo art (sprite-pack folder)**. Select the extracted
+folder containing `manifest.json`, `large/` and `small/`. The app reads only
+the two 64×48 and two 32×24 indexed TXT frames named for base Bulbasaur in
+the national manifest, validates all four, and retains a compact local art
+copy. It does not open the ROM or alter the existing demo checkpoint.
+Restore placeholder demo art from Settings if desired. This is a targeted
+demo import, not yet the full graphical save/route picker or a general
+sprite-pack browser. Activated host sessions continue to supply their own
+pinned companion and route art. The extracted JSON theme files are for
+interface icons and sounds separately: choose `walker.theme.json` or
+`native-sound-scores.json` as indicated.

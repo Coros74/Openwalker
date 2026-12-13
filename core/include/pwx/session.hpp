@@ -42,7 +42,7 @@ private:
     std::string document_,catalog_,speciesNamespace_,routeId_,routeName_,trainer_,companionName_;
     std::uint64_t fingerprint_=0;
     std::optional<WalkTransferBinding> transfer_;
-    bool hasCompanion_=false,hasRouteArt_=false;
+    bool hasCompanion_=false,hasRouteArt_=false,noSleep_=false;
     Encounter companion_{};
     std::uint8_t friendship_=70;
     Art companionArt_;

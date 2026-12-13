@@ -290,6 +290,16 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
             return fail("invalid activated walk binding");
         session->transfer_=std::move(binding);
     }
+    if(const auto* rules=root.at("walk_rules")) {
+        std::uint32_t version=0;
+        if(!session->transfer_ || rules->kind!=Json::Kind::Object || rules->obj.size()!=2 ||
+           !number(rules->at("schema"),version) || version!=1)
+            return fail("invalid activated walk rules");
+        const auto* noSleep=rules->at("no_sleep");
+        if(!noSleep || noSleep->kind!=Json::Kind::Boolean || !noSleep->number)
+            return fail("invalid activated no-sleep rule");
+        session->noSleep_=true;
+    }
     session->document_=std::string(json);
     std::uint64_t h=UINT64_C(14695981039346656037);
     for(unsigned char c:json) h=(h^c)*UINT64_C(1099511628211);
@@ -307,7 +317,7 @@ SessionView WalkSession::view() const noexcept {
             sprites.wildSmall[i][f]=sprite(encounterArt_[i].small[f],kSmallWidth,kSmallHeight);
         if(encounterArt_[2].hasLarge) sprites.joiningLarge[f]=sprite(encounterArt_[2].large[f],kPokemonWidth,kPokemonHeight);
     }
-    return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_,speciesNamespace_};
+    return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_,speciesNamespace_,noSleep_,transfer_.has_value()};
 }
 std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
     const WalkerCheckpoint& checkpoint,std::uint64_t checkpointSessionFingerprint,std::string& error) {

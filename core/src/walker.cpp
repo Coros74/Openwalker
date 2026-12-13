@@ -41,10 +41,46 @@ void bagCursor(Framebuffer& fb,int x,int y,bool blink) noexcept {
 void batteryIcon(Framebuffer& fb,int x) noexcept {
     drawUiIcon(fb,UiIcon::BatteryLow,x,0);
 }
-void homeIcons(Framebuffer& fb) noexcept {
-    drawUiIcon(fb,UiIcon::HomeClock,6,5);
-    drawUiIcon(fb,UiIcon::HomeSteps,3,55);
-    drawUiIcon(fb,UiIcon::HomeWatts,15,53);
+void homeInventory(Framebuffer& fb,const CaptureInventory& captures,const ItemInventory& items) noexcept {
+    // The original status strip shares inventory artwork, and displays only
+    // occupied slots: three caught Pokémon followed by three found items.
+    for(std::size_t i=0;i<captures.slots().size();++i)
+        creatureIcon(fb,static_cast<int>(8*i),56,captures.slots()[i].species!=0);
+    for(std::size_t i=0;i<items.slots().size();++i)
+        bagIcon(fb,24+static_cast<int>(8*i),56,items.at(i)!=0);
+}
+void homeFeeling(Framebuffer& fb,SocialEvent event) noexcept {
+    UiIcon slot;
+    switch(event) {
+    case SocialEvent::Item:slot=UiIcon::FeelingItem;break;
+    case SocialEvent::Watts50:slot=UiIcon::FeelingWatts50;break;
+    case SocialEvent::Watts20:slot=UiIcon::FeelingWatts20;break;
+    case SocialEvent::Watts10:slot=UiIcon::FeelingWatts10;break;
+    case SocialEvent::Bored:slot=UiIcon::FeelingBored;break;
+    case SocialEvent::Join:slot=UiIcon::FeelingJoin;break;
+    default:
+        // Retain explicitly authored pre-feeling themes, but the original
+        // home has no always-on clock or note.
+        if(const auto* theme=fb.uiTheme()) fb.blit(theme->view(UiIcon::HomeClock),6,5);
+        return;
+    }
+    if(const auto* theme=fb.uiTheme();theme && !theme->view(slot).valid()) {
+        const auto legacy=theme->view(event==SocialEvent::Bored?UiIcon::SocialBored:UiIcon::SocialExclaim);
+        if(legacy.valid()){fb.blit(legacy,4,4);return;}
+    }
+    drawUiIcon(fb,slot,4,4);
+}
+void peerNote(Framebuffer& fb,int x,int y) noexcept {
+    if(const auto* theme=fb.uiTheme();theme && !theme->view(UiIcon::PeerNoteFull).valid()) {
+        // Accept older themes; sparse note art could vanish in their 3x5
+        // reduction. In that case use the readable fallback instead.
+        const auto legacy=theme->view(UiIcon::PeerNote);
+        if(legacy.valid() && std::any_of(legacy.pixels,legacy.pixels+legacy.count,
+            [](Shade p){return p!=Shade::Background && p!=Shade::Transparent;})) {
+            fb.blit(legacy,x+2,y+1);return;
+        }
+    }
+    drawUiIcon(fb,UiIcon::PeerNoteFull,x,y);
 }
 void pictogram(Framebuffer& fb,int index,int x,int y) noexcept {
     constexpr std::array<UiIcon,6> icons{UiIcon::MenuRadar,UiIcon::MenuDowsing,
@@ -68,6 +104,14 @@ bool WalkerSprites::valid() const noexcept {
     return route.valid() && route.width == kRouteWidth && route.height == kRouteHeight;
 }
 
+bool WalkerGame::setDemoCompanionArt(const WalkerSprites& art,std::string_view name) noexcept {
+    if(!canSetDemoNoSleep() || trainerName_!="DEMO" || companion_.species!=1 || !art.valid())
+        return false;
+    sprites_.pokemon=art.pokemon;
+    sprites_.small=art.small;
+    companion_.name=name;
+    return true;
+}
 std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     if (injectedRandom_) return std::nullopt; // externally owned RNG cannot be serialized
     WalkerCheckpoint out;
@@ -348,6 +392,14 @@ void WalkerGame::acceptSocialOffer() noexcept {
         socialVariant_=static_cast<int>((random().next()>>3)%3);
     screen_=Screen::Social; resetHomeMotion(); wasHome_=false;
 }
+bool WalkerGame::setDemoNoSleep(bool enabled) noexcept {
+    if(!canSetDemoNoSleep()) return false;
+    if(noSleep_==enabled) return true;
+    noSleep_=enabled;
+    awake_=true; wakeNeedsRelease_=false; displayMs_=kWakeDisplayMs; holdMs_=0;
+    return true;
+}
+
 void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
     if(!awake_) {
         motionMs_-=std::min(motionMs_,elapsedMs);
@@ -361,12 +413,14 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
     }
     // Only interactive time advances minigames. Elapsed time beyond the
     // inactivity deadline belongs to sleeping, not the radar/battle clocks.
-    const bool sleeping=elapsedMs>=displayMs_;
-    const auto asleepMs=elapsedMs>displayMs_?elapsedMs-displayMs_:0;
+    const bool sleeping=!noSleep_ && elapsedMs>=displayMs_;
+    const auto asleepMs=!noSleep_ && elapsedMs>displayMs_?elapsedMs-displayMs_:0;
     checkSocialOffer();
-    elapsedMs=std::min(elapsedMs,displayMs_);
-    displayMs_-=elapsedMs;
-    if(sleeping) { awake_=false; wakeNeedsRelease_=confirmHeld; holdMs_=0; }
+    if(!noSleep_) {
+        elapsedMs=std::min(elapsedMs,displayMs_);
+        displayMs_-=elapsedMs;
+        if(sleeping) { awake_=false; wakeNeedsRelease_=confirmHeld; holdMs_=0; }
+    }
     batteryMs_=(batteryMs_+elapsedMs%2000u)%2000u;
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
     if(screen_==Screen::Home) {
@@ -611,12 +665,12 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
                 }
             }
         }
-        if(offer_!=SocialEvent::None) {
-            drawUiIcon(out,offer_==SocialEvent::Bored?UiIcon::SocialBored:UiIcon::SocialExclaim,4,2);
-        }
-        out.fill(2, 48, kScreenWidth - 4, 1, Shade::Ink);
-        homeIcons(out);
-        number(out, 93, 52, walk_.steps);
+        homeFeeling(out,offer_);
+        out.fill(0,48,kScreenWidth,1,Shade::Ink);
+        homeInventory(out,captures_,inventory_);
+        // Standard 5-digit steps fit to the right of the six slots. Use
+        // the small digits for larger counters supplied by custom content.
+        number(out,93,52,walk_.steps,walk_.steps>99999?1:2);
         break;
     case Screen::Menu:
         centered(out, 4, kMenu[static_cast<std::size_t>(selected_)]);
@@ -827,7 +881,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         } else {
             constexpr std::array<std::string_view,4> text{"ARRIVING","HELLO!","PLAYING","A PRESENT!"};
             centered(out,47,text[phase]);
-            if(phase==2) for(int i=0;i<peerGift_.notes;++i) drawUiIcon(out,UiIcon::PeerNote,28+i*8,9);
+            if(phase==2) for(int i=0;i<peerGift_.notes;++i)
+                peerNote(out,(kScreenWidth-8*peerGift_.notes)/2+i*8,8);
         }
         break;
     }

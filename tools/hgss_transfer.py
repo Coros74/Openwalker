@@ -66,6 +66,9 @@ def validate_activation(a):
         type(b["schema"]) is not int or b["schema"]!=1 or not hexadecimal(b["walk_id"],32) or
         not hexadecimal(b["departure_sha256"],64) or "host_preview" in a["session"]):
         raise ValueError("activation does not bind a native departure")
+    if ("walk_rules" in a["session"] and
+        canonical(a["session"]["walk_rules"])!=canonical({"schema":1,"no_sleep":True})):
+        raise ValueError("invalid activated walk rules")
     return bytes.fromhex(a["pair_key"]),b
 
 
