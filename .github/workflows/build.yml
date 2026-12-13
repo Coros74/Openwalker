@@ -27,6 +27,8 @@ jobs:
           ctest --test-dir build --output-on-failure
       - name: Test HGSS preview through the actual desktop frontend
         run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_hgss_save.py
+      - name: Verify fixture transaction through the actual C++ return encoder
+        run: OPENWALKER_TRANSFER_SMOKE="$PWD/build/pwx_transfer_tests" python3 -m unittest discover -s tests -p test_save_transfer.py
       - name: Verify session-only desktop (no HGSS linkage)
         run: |
           cmake -S . -B build-session -DCMAKE_BUILD_TYPE=Release -DPWX_WITH_HGSS_DEMO=OFF -DPWX_BUILD_TESTS=OFF

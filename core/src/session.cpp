@@ -108,6 +108,11 @@ bool label(const Json* v,std::string& out,std::size_t max=22) {
     for(unsigned char c:v->str) if(c<32 || c>126) return false;
     out=v->str; return true;
 }
+bool hexToken(const Json* v,std::string& out,std::size_t length) {
+    if(!label(v,out,length) || out.size()!=length) return false;
+    for(char c:out) if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))) return false;
+    return true;
+}
 template<class T> bool number(const Json* v,T& out,std::uint32_t max=std::numeric_limits<T>::max()) {
     if(!v || v->kind!=Json::Kind::Number || v->number>max) return false;
     out=static_cast<T>(v->number); return true;
@@ -222,6 +227,18 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
            !art(*companion,session->companionArt_) || !optionalNumber(*companion,"friendship",session->friendship_)) return fail("invalid companion or sprite pair");
         session->hasCompanion_=true;
     }
+    if(const auto* transfer=root.at("transfer")) {
+        std::uint32_t version=0;
+        WalkTransferBinding binding;
+        const auto* preview=root.at("host_preview");
+        if(!session->hasCompanion_ || (preview && (preview->kind!=Json::Kind::Boolean || preview->number)) ||
+           transfer->kind!=Json::Kind::Object || transfer->obj.size()!=3 ||
+           !number(transfer->at("schema"),version) || version!=1 ||
+           !hexToken(transfer->at("walk_id"),binding.walkId,32) ||
+           !hexToken(transfer->at("departure_sha256"),binding.departureHash,64))
+            return fail("invalid activated walk binding");
+        session->transfer_=std::move(binding);
+    }
     session->document_=std::string(json);
     std::uint64_t h=UINT64_C(14695981039346656037);
     for(unsigned char c:json) h=(h^c)*UINT64_C(1099511628211);
@@ -240,6 +257,41 @@ SessionView WalkSession::view() const noexcept {
         if(encounterArt_[2].hasLarge) sprites.joiningLarge[f]=sprite(encounterArt_[2].large[f],kPokemonWidth,kPokemonHeight);
     }
     return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_,speciesNamespace_};
+}
+std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
+    const WalkerCheckpoint& checkpoint,std::uint64_t checkpointSessionFingerprint,std::string& error) {
+    error.clear();
+    if(!session.transfer() || checkpointSessionFingerprint!=session.fingerprint() ||
+       !checkpoint.walkingPokemon || checkpoint.companion.generated) {
+        error="checkpoint does not belong to an activated outgoing walk"; return std::nullopt;
+    }
+    // Reuse the same checkpoint validation as restart; validate route item
+    // IDs, selected capture indices, counters, and all settled state.
+    auto verifier=std::make_unique<WalkerGame>(session.view());
+    if(!verifier->restore(checkpoint) || checkpoint.walk.totalSteps>9999999 ||
+       checkpoint.walk.watts>9999) {
+        error="invalid settled return checkpoint"; return std::nullopt;
+    }
+    const auto& binding=*session.transfer();
+    std::string s="{\"schema\":1,\"kind\":\"walk_result\",";
+    field(s,"walk_id",std::string_view(binding.walkId));s+=',';
+    field(s,"departure_sha256",std::string_view(binding.departureHash));s+=',';
+    field(s,"total_steps",checkpoint.walk.totalSteps);s+=',';
+    field(s,"watts",checkpoint.walk.watts);
+    const auto appendList=[&](std::string_view name,const auto& values,unsigned empty) {
+        s+=',';quote(s,name);s+=":[";
+        bool first=true;
+        for(auto value:values) if(value!=empty) {
+            if(!first) s+=',';
+            s+=std::to_string(value);first=false;
+        }
+        s+=']';
+    };
+    appendList("items",checkpoint.items,0);
+    appendList("captures",checkpoint.captures,kEmptyCapture);
+    appendList("friend_gifts",checkpoint.peer.gifts,0);
+    s+='}';
+    return s;
 }
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
     std::string s="{\"schema\":1,";

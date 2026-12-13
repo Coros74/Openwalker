@@ -10,6 +10,12 @@ constexpr std::size_t kMaxSessionBytes=128*1024;
 constexpr std::size_t kMaxSessionItems=64;
 constexpr int kSmallWidth=32, kSmallHeight=24;
 
+// Host-created opaque binding. It conveys no game-specific save data and
+// no secret key; authenticated transport belongs to the adapter.
+struct WalkTransferBinding {
+    std::string walkId, departureHash;
+};
+
 // Owned, immutable, validated content for one walk. A view borrows this
 // object's storage; keep it alive for the entire WalkerGame lifetime.
 class WalkSession {
@@ -22,6 +28,7 @@ public:
     std::string_view routeId() const noexcept { return routeId_; }
     std::uint64_t fingerprint() const noexcept { return fingerprint_; }
     std::string_view document() const noexcept { return document_; }
+    const std::optional<WalkTransferBinding>& transfer() const noexcept { return transfer_; }
 private:
     WalkSession()=default;
     friend std::unique_ptr<WalkSession> parseWalkSession(std::string_view,std::string&);
@@ -34,6 +41,7 @@ private:
     };
     std::string document_,catalog_,speciesNamespace_,routeId_,routeName_,trainer_,companionName_;
     std::uint64_t fingerprint_=0;
+    std::optional<WalkTransferBinding> transfer_;
     bool hasCompanion_=false,hasRouteArt_=false;
     Encounter companion_{};
     std::uint8_t friendship_=70;
@@ -51,6 +59,11 @@ private:
 // or a route table ID that it must look up. JSON is an interchange boundary,
 // not the game's internal state representation.
 std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error);
+// Serialize a settled checkpoint tied to an activated session. The caller
+// must retain the profile until an authenticated host commit receipt is
+// verified. Result bytes are NOT authentication or a save-write command.
+std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
+    const WalkerCheckpoint& checkpoint,std::uint64_t checkpointSessionFingerprint,std::string& error);
 // Convenience for host-side demos only: serialize already selected entries.
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt={});

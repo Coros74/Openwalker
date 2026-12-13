@@ -75,16 +75,16 @@ repository.
   species/form/gender matching and embeds only the selected sprites.
   The C++ core still does not read saves or know which game produced them.
 
-## Follow-on milestones (not implemented)
+## Implementation roadmap
 
-1. Define a transport-neutral authenticated session/return envelope with unique
+1. **Implemented as a fixture library:** define a transport-neutral authenticated session/return envelope with unique
    transaction ID, originating save/trainer identity and return acknowledgement.
-2. Make a **copy-only** native send operation first. Use the original complete
+2. **Implemented for generated fixtures:** make a **copy-only** native send operation first. Use the original complete
    encrypted Pokémon record, native outgoing slot and game-native semantics;
    never reconstruct it from LCD fields. Preserve the untouched input backup
    and reject already-outgoing Pokémon, wrong source, invalid checksums,
    stale or conflicting save, and existing destination path.
-3. Return a copy with the *same* Pokémon identity and only legitimate earned
+3. **Next:** return a copy with the *same* Pokémon identity and only legitimate earned
    deltas. Map captured Pokémon and items on the host; validate space and
    native data, handle duplicate/replayed results and interrupted writes,
    and apply the user's approved uncapped stroll experience rule. Verify
@@ -114,3 +114,137 @@ sectors, all 32 shuffle bit values, all six experience curves, encrypted
 empty slots, eggs, exact source preservation, locked routes, sprite import
 and CLI output. Linux CI additionally runs the exported session through
 the real C++ SDL frontend. Testing on a real HGSS save copy remains required.
+
+## Experimental transaction lifecycle (fixture-only)
+
+The first transport-independent **send/return** lifecycle is now implemented
+as a library and regression fixture, not as a live save-editing command.
+`hgss_save.py` still exposes only inspection and read-only visual preview.
+Do not use the internal fixture adapter on an actual cartridge, flashcart or
+personal emulator save. Full native hardware behavior, reward writes and the
+player-facing source picker remain unverified/unfinished.
+
+### Boundaries
+
+- `tools/save_handler/source.py`: a `SaveSource` reads a native immutable
+  snapshot and conditionally commits a specific byte image. A snapshot is
+  identified by SHA-256. A device-specific implementation must preserve a
+  recovery copy and verify the committed bytes before signing its receipt.
+  The experimental `CopySaveSource` exclusively creates a **separate**
+  output file and refuses to overwrite or alias its input. Repeated commits
+  with the exact same output are safe. It uses a temporary file, file flush,
+  exclusive same-filesystem publication and directory flush on POSIX;
+  unsupported filesystems fail closed. It is not a physical or remote adapter.
+- `tools/save_handler/native_fixture.py`: pure native-image transformation.
+  Departs by copying the exact encrypted PK4 to the native outgoing slot,
+  selecting original course/box, and deleting the PC entry using the
+  encrypted representation of an empty box record. It writes the changed
+  general and storage chunks to the opposite sector with matching incremented
+  counters and native CRCs, preserving the previous coherent sector and
+  independent records. The touched PC box is marked modified for the game's
+  incremental-save behavior. Checks the result using the native reader.
+- `tools/save_handler/transfer.py`: host-owned journal and explicit phases
+  **departing → walking → returning → complete**. Persist staged bytes and
+  private transaction data before allowing a save commit. Journal writes
+  are atomic and guarded by an exclusive lock; restart loads the same
+  phase. A crash after commit but before acknowledgment can retry the same
+  pending image and get the same receipt from the copy adapter. An orphan
+  lock requires deliberate recovery, not automatically deleting a possible
+  live writer's lock. Store the private journal outside version control;
+  it contains the original PK4, transaction key and pending save image.
+- `core/include/pwx/session.hpp`: optional versioned opaque transfer
+  binding; the pure C++ core exports a settled result from a checkpoint
+  with the matching session fingerprint. It contains no HGSS-specific
+  data, file I/O, secret key or transport. A preview/demo cannot export a
+  bound return result. The application frontend must eventually handle
+  import/activation, checkpoint persistence, authenticated communication,
+  receipt verification and clearing a confirmed returned walk.
+
+### Message contract v1
+
+On confirmed departure, the activation contains the usual schema-1 walker
+session plus `transfer: {"schema":1,"walk_id":"<32 lowercase hex>",
+"departure_sha256":"<64 lowercase hex>"}`. The host releases the session to
+an adapter only after verifying its receipt. The private, random 256-bit
+session key is **separate** from the gameplay JSON. An actual future
+transport must establish and protect that key using an authenticated
+confidential connection; merely knowing the walk ID is not authentication.
+The core does not manage keys or devices.
+
+A settled C++ result has this shape (the IDs here are illustrative):
+
+```json
+{
+  "schema": 1,
+  "kind": "walk_result",
+  "walk_id": "0123456789abcdef0123456789abcdef",
+  "departure_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "total_steps": 40,
+  "watts": 2,
+  "items": [],
+  "captures": [],
+  "friend_gifts": []
+}
+```
+
+The v1 result describes a fresh single-stroll profile. The adapter must not
+start that profile with unrelated old/demo steps or balancing data; if
+lifetime statistics are carried across strolls in a future frontend, track
+the departure baseline separately. Watts here are the remaining earned
+balance, not the HGSS save's previous cumulative total. Captures are **indices
+0–2** into the immutable selected session encounters, not arbitrary Pokémon
+records supplied by the sender. Items and friend gifts must belong to the
+retained route; capacity bounds are checked. The return logic, not the result,
+will derive any XP/friendship and native captured data. It will preserve
+Isaac's requested uncapped stroll XP, subject to the original game's
+species level 100 maximum.
+
+A native durable save receipt uses `schema:1`, `kind:"save_receipt"`,
+`operation:"departure" | "return"`, the same walk ID, and the exact
+`before_sha256` / `after_sha256` image hashes. The host contract wraps
+both receipts and results in `{"payload":{...},"hmac_sha256":"..."}`.
+HMAC-SHA256 covers the UTF-8 canonical JSON payload (sorted keys, no
+extra spaces, ASCII escaping), using the private 32-byte session key.
+The generated fixture uses Python's standard-library HMAC as a test
+implementation. C++ emits the unsigned canonical data fields; the outer
+authenticated transport adapter must wrap/verify them in a real deployment.
+The receipt is meaningful only when the trusted source adapter actually
+read back the durably stored bytes. HMAC binds the transaction, not the
+truthfulness of a compromised endpoint or resistance to cheating.
+
+### Return safety and current limits
+
+The return independently reads the current save, checks raw stable trainer
+identity (including game and IDs), native counter not older than departure,
+native outgoing state, course/original box and exact encrypted PK4; refuses
+a matching PID/species/OT identity already present in PC storage. It does
+**not** require the entire current save to match the old outgoing hash;
+gameplay may have continued. It uses the original slot if empty, otherwise
+finds a free PC slot; refuses a full PC or corrupt records. The fixture
+return restores the original record byte-for-byte and clears the native
+outgoing slot. It explicitly rejects **any nonzero steps, Watts, captures,
+items or friend gifts** rather than dropping earned rewards or claiming
+a complete game return. No bag, Pokédex, native reward or pairing-metadata
+writes are exposed (the original handheld's complete IR pairing/receipt
+behavior is not being emulated by this fixture). A future reward writer
+must capacity-check the bag and all captured Pokémon before committing
+anything, preserve unrelated save changes, use the current cumulative
+native Watts, and ensure a committed result cannot be applied twice.
+The full receipt lifecycle requires durable sender and receiver records;
+restoring old game saves or duplicating host journals manually is not
+protected by this single-journal prototype.
+
+Tests generate fictional native saves, preserve exact source bytes, prove
+that the original PC entry exists in one native location only, exercise
+both native sectors, lost outbound and return receipts, recovery on restart,
+idempotent retries, stale counter, wrong trainer, wrong PK4, invalid signed
+result, full PC, occupied original slot and intervening save edits. Linux
+CI emits the actual C++ return result from the exact activation produced
+by the Python host, then authenticates and returns it with the copy-only
+adapter. This is **not** a claim of successful live HGSS or reward transfer.
+
+Native mutation references:
+[PC storage and empty-slot handling](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokemon_storage_system.c),
+[Pokéwalker native record functions](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokewalker.c),
+[native outgoing overlay](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/asm/overlay_112.s),
+[save sector and incremental PC writes](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/save.c).

@@ -1,0 +1,62 @@
+#include "pwx/session.hpp"
+#include <fstream>
+#include <iostream>
+#include <cstdlib>
+#include <sstream>
+
+using namespace pwx;
+void check(bool ok,const char* msg) {
+    if(!ok) { std::cerr<<"FAIL: "<<msg<<'\n'; std::exit(1); }
+}
+std::string read(const char* path) {
+    std::ifstream file(path,std::ios::binary);
+    std::ostringstream out;out<<file.rdbuf();return out.str();
+}
+int main(int argc,char** argv) {
+    std::string error;
+    // Test-only bridge through which the Python fixture emits a real host
+    // activation, and the C++ core emits its actual zero-reward result.
+    if(argc==3 && std::string(argv[1])=="--emit-zero") {
+        auto s=parseWalkSession(read(argv[2]),error);
+        check(s && s->transfer(),error.c_str());
+        auto g=std::make_unique<WalkerGame>(s->view());
+        auto checkpoint=g->checkpoint();
+        check(checkpoint.has_value(),"checkpoint");
+        auto result=makeWalkReturnResult(*s,*checkpoint,s->fingerprint(),error);
+        check(result.has_value(),error.c_str());
+        std::cout<<*result<<'\n'; return 0;
+    }
+    check(argc==2,"test session filename");
+    std::string doc=read(argv[1]);
+    auto demo=parseWalkSession(doc,error);
+    check(demo!=nullptr,"demo parse");
+    auto g=std::make_unique<WalkerGame>(demo->view());
+    check(!makeWalkReturnResult(*demo,*g->checkpoint(),demo->fingerprint(),error),"demo cannot return");
+    auto insert=doc.rfind('}');
+    check(insert!=std::string::npos,"fixture JSON");
+    doc.insert(insert,",\"transfer\":{\"schema\":1,\"walk_id\":\"0123456789abcdef0123456789abcdef\","
+               "\"departure_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}");
+    auto s=parseWalkSession(doc,error);
+    check(s && s->transfer(),"activated session");
+    auto walker=std::make_unique<WalkerGame>(s->view());
+    auto checkpoint=walker->checkpoint();
+    check(checkpoint.has_value(),"activated checkpoint");
+    check(!makeWalkReturnResult(*s,*checkpoint,demo->fingerprint(),error),"mismatched profile");
+    walker->addSteps(40);
+    checkpoint=walker->checkpoint();
+    auto result=makeWalkReturnResult(*s,*checkpoint,s->fingerprint(),error);
+    check(result && result->find("\"total_steps\":40")!=std::string::npos &&
+          result->find("\"watts\":2")!=std::string::npos,"real earned counters exported");
+    checkpoint->items[0]=65535;
+    check(!makeWalkReturnResult(*s,*checkpoint,s->fingerprint(),error),"unknown item rejected");
+    checkpoint=walker->checkpoint();
+    checkpoint->captures[0]=3;
+    check(!makeWalkReturnResult(*s,*checkpoint,s->fingerprint(),error),"unselected capture rejected");
+    auto preview=doc;
+    preview.insert(preview.rfind('}'),",\"host_preview\":true");
+    check(!parseWalkSession(preview,error),"preview cannot present as activated");
+    auto corrupted=doc;
+    corrupted[corrupted.find("0123456789abcdef")]='X';
+    check(!parseWalkSession(corrupted,error),"invalid transfer token rejected");
+    std::cout<<"Transfer binding and settled return result tests passed\n";
+}

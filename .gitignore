@@ -32,3 +32,7 @@ signing.properties
 *.dsv
 *.pk4
 /preview-session*.json
+
+# Private walk transfer journals contain authentication keys and native records.
+*.pwx-journal.json
+*.pwx-journal.json.lock

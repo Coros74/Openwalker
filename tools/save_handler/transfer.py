@@ -1,0 +1,245 @@
+"""Host-owned experimental send/return transaction state machine.
+
+Only generated fixture / separate copy operations are implemented here.
+Actual save-source adapters, physical transport and reward writes are not
+enabled. The journal owns private key, complete PK4 and pending image.
+"""
+import base64
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+
+from .hgss import HGSSSave, PK4_SIZE
+from .native_fixture import stage_native_departure, return_native_fixture, trainer_identity
+from .preview import prepare
+from .source import (Mutation, SaveSource, authenticate, verified, canonical, sha,
+                     hexadecimal, read_bytes, durable_file)
+
+JOURNAL_LIMIT=2*1024*1024
+RESULT_FIELDS={"schema","kind","walk_id","departure_sha256","total_steps","watts",
+               "items","captures","friend_gifts"}
+
+
+def encode_blob(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+def decode_blob(data):
+    return base64.b64decode(data,validate=True)
+
+
+def key_of(record):
+    key=record["key"]
+    if not hexadecimal(key,64):
+        raise ValueError("invalid stored transaction key")
+    return bytes.fromhex(key)
+
+
+def pending(record):
+    p=record["pending"]
+    mutation=Mutation(p["operation"],record["walk_id"],p["before"],decode_blob(p["image"]))
+    if mutation.after!=p["after"]:
+        raise ValueError("invalid staged image hash")
+    return mutation
+
+
+def pending_record(m):
+    return {"operation":m.operation,"before":m.before,"after":m.after,"image":encode_blob(m.image)}
+
+
+def validate_result(payload,record):
+    # All values in a result are data, not permission to write a save. Bind
+    # returned reward IDs to the original host-selected route/encounters.
+    if (set(payload)!=RESULT_FIELDS or type(payload["schema"]) is not int or
+        payload["schema"]!=1 or payload["kind"]!="walk_result" or
+        payload["walk_id"]!=record["walk_id"] or
+        payload["departure_sha256"]!=record["departed_sha256"]):
+        raise ValueError("result belongs to another walk or unsupported schema")
+    def bounded(value,maximum):
+        return type(value) is int and 0<=value<=maximum
+    if not bounded(payload["total_steps"],9999999) or not bounded(payload["watts"],9999):
+        raise ValueError("result counters out of range")
+    allowed={i["id"] for i in record["session"]["route"]["items"]}
+    for field,maximum in (("items",3),("friend_gifts",10),("captures",3)):
+        data=payload[field]
+        if type(data) is not list or len(data)>maximum:
+            raise ValueError("result inventory limit exceeded")
+        if field=="captures":
+            if not all(bounded(i,2) for i in data):
+                raise ValueError("capture index was not selected for this session")
+        elif not all(bounded(i,65535) and i in allowed for i in data):
+            raise ValueError("result item was not supplied by this route")
+    return payload
+
+
+class WalkTransfer:
+    """Single host-owned journal; operations lock and persist before commit.
+
+    Caller must keep the journal and backups until acknowledged return.
+    This implementation has no command capable of editing a live save.
+    """
+    def __init__(self,path):
+        self.path=Path(path)
+        self.lock=self.path.with_name(self.path.name+".lock")
+
+    @contextmanager
+    def locked(self):
+        # No automatic stale-lock deletion; a crashed process must be
+        # verified stopped before the owner removes its lock.
+        fd=os.open(self.lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+        try:
+            os.close(fd)
+            yield
+        finally:
+            self.lock.unlink()
+
+    def _load(self):
+        def unique(pairs):
+            obj={}
+            for k,v in pairs:
+                if k in obj: raise ValueError("duplicate journal key")
+                obj[k]=v
+            return obj
+        r=json.loads(read_bytes(self.path,JOURNAL_LIMIT),object_pairs_hook=unique)
+        if (type(r) is not dict or type(r.get("schema")) is not int or r.get("schema")!=1 or
+            not hexadecimal(r.get("walk_id"),32) or r.get("phase") not in
+            ("departing","walking","returning","complete")):
+            raise ValueError("invalid host journal")
+        key_of(r)
+        if not hexadecimal(r.get("departed_sha256"),64) or not hexadecimal(r.get("source_sha256"),64):
+            raise ValueError("invalid journal departure digest")
+        if len(decode_blob(r["original_pk4"]))!=PK4_SIZE:
+            raise ValueError("invalid original boxed record")
+        binding=r["session"]["transfer"]
+        if binding!={"schema":1,"walk_id":r["walk_id"],"departure_sha256":r["departed_sha256"]}:
+            raise ValueError("journal session binding differs")
+        def verify_receipt(name,operation,before,after):
+            expected={"schema":1,"kind":"save_receipt","operation":operation,
+                      "walk_id":r["walk_id"],"before_sha256":before,"after_sha256":after}
+            if canonical(verified(r[name],key_of(r)))!=canonical(expected):
+                raise ValueError("stored transaction receipt mismatch")
+        if r["phase"]!="departing":
+            verify_receipt("departure_receipt","departure",r["source_sha256"],r["departed_sha256"])
+        if r["phase"]=="complete":
+            verify_receipt("return_receipt","return",r["return_before"],r["return_after"])
+        if r["phase"] in ("departing","returning"):
+            p=pending(r)
+            if p.operation!=("departure" if r["phase"]=="departing" else "return"):
+                raise ValueError("journal phase/mutation mismatch")
+            if p.operation=="departure" and (p.before!=r["source_sha256"] or p.after!=r["departed_sha256"]):
+                raise ValueError("journal departure hash mismatch")
+            if p.operation=="return" and (p.before!=r["return_before"] or p.after!=r["return_after"]):
+                raise ValueError("journal return hash mismatch")
+        elif "pending" in r:
+            raise ValueError("unexpected pending mutation in journal")
+        return r
+
+    def _save(self,r,*,replace):
+        data=canonical(r)+b"\n"
+        if len(data)>JOURNAL_LIMIT:
+            raise ValueError("host journal exceeds size limit")
+        durable_file(self.path,data,replace=replace)
+
+    def begin(self,source:SaveSource,box,slot,course,*,seed,sprite_pack=None):
+        """Stage a new outgoing copy; nothing is delivered or activated."""
+        with self.locked():
+            if self.path.exists():
+                raise ValueError("walk journal already exists")
+            snapshot=source.read()
+            save=HGSSSave(snapshot.data)
+            session=prepare(save,box,slot,course,seed=seed,sprite_pack=sprite_pack)
+            staged=stage_native_departure(save,box,slot,course)
+            walk_id=secrets.token_hex(16)
+            m=Mutation("departure",walk_id,snapshot.hash,staged.data)
+            # Native identifiers/PK4 remain in the private journal, while
+            # the released session contains only opaque binding and art.
+            session.pop("host_preview",None)
+            session["transfer"]={"schema":1,"walk_id":walk_id,"departure_sha256":m.after}
+            raw=save.mon(box,slot).raw
+            prior=save.walker
+            record={"schema":1,"phase":"departing","walk_id":walk_id,
+                    "key":secrets.token_hex(32),"trainer_id":trainer_identity(save),
+                    "original_pk4":encode_blob(raw),"original_box":box,"original_slot":slot,
+                    "course":course,"prior_state":prior["state"],"prior_box":prior["original_box"],
+                    "prior_course":prior["course"],"source_sha256":m.before,"departed_sha256":m.after,
+                    "departure_counter":staged.counter,
+                    "session":session,"pending":pending_record(m)}
+            self._save(record,replace=False)
+            return walk_id
+
+    def activation(self):
+        """Return a session only after a verified, durable departure receipt."""
+        with self.locked():
+            r=self._load()
+            if r["phase"]!="walking":
+                raise ValueError("walk is not active")
+            return {"session":r["session"],"key":key_of(r)}
+
+    def deliver_departure(self,source:SaveSource):
+        with self.locked():
+            r=self._load()
+            if r["phase"]=="walking":
+                return r["departure_receipt"]
+            if r["phase"]!="departing":
+                raise ValueError("departure cannot be committed in this phase")
+            m=pending(r)
+            receipt=source.commit(m,key_of(r))
+            if canonical(verified(receipt,key_of(r)))!=canonical(m.receipt_payload()):
+                raise ValueError("unexpected departure receipt")
+            r["departure_receipt"]=receipt
+            r["phase"]="walking"
+            del r["pending"]
+            self._save(r,replace=True)
+            return receipt
+
+    def stage_return(self,source:SaveSource,envelope):
+        """Authenticate result, check current game, stage no-reward fixture return."""
+        with self.locked():
+            r=self._load()
+            payload=validate_result(verified(envelope,key_of(r)),r)
+            fingerprint=sha(canonical(envelope))
+            if r["phase"]=="returning" and r.get("result_hash")==fingerprint:
+                return tuple(r["return_slot"])  # exact retry before receipt
+            if r["phase"]!="walking":
+                raise ValueError("walk already returned, pending, or not active")
+            # Never silently discard actual earned rewards. This checkpoint
+            # proves transaction ownership only; reward editing is separate.
+            if any(payload[k] for k in ("total_steps","watts","items","friend_gifts","captures")):
+                raise ValueError("reward write-back not implemented; walk and rewards remain active")
+            snapshot=source.read()
+            save=HGSSSave(snapshot.data)
+            # Same counter is allowed for editors that preserve it. Reject
+            # older native transactions, including wraparound; current save
+            # may otherwise differ from the outbound one as play continues.
+            advance=(save.counter-r["departure_counter"])&0xffffffff
+            if advance>=0x80000000:
+                raise ValueError("current save counter predates departure")
+            changed,pos=return_native_fixture(save,expected_trainer=r["trainer_id"],
+                expected_pk4=decode_blob(r["original_pk4"]),course=r["course"],
+                original_box=r["original_box"],original_slot=r["original_slot"],
+                prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"])
+            m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
+            r.update(phase="returning",pending=pending_record(m),
+                     return_before=m.before,return_after=m.after,
+                     result_hash=fingerprint,return_slot=list(pos))
+            self._save(r,replace=True)
+            return pos
+
+    def deliver_return(self,source:SaveSource):
+        with self.locked():
+            r=self._load()
+            if r["phase"]=="complete":
+                return r["return_receipt"]
+            if r["phase"]!="returning":
+                raise ValueError("return not staged")
+            m=pending(r)
+            receipt=source.commit(m,key_of(r))
+            if canonical(verified(receipt,key_of(r)))!=canonical(m.receipt_payload()):
+                raise ValueError("unexpected return receipt")
+            r["return_receipt"]=receipt
+            r["phase"]="complete"
+            del r["pending"]
+            self._save(r,replace=True)
+            return receipt
