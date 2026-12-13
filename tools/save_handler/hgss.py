@@ -165,6 +165,11 @@ class BoxMon:
 
     @property
     def form(self):
+        if self.species == 493 and self.data[0x15] == 121:  # Multitype
+            item = u16(self.data, 0xA)
+            # Plates 298..313 have the original Gen IV type IDs in this order.
+            plate_types = (10, 11, 13, 12, 15, 1, 3, 4, 2, 14, 6, 5, 7, 16, 17, 8)
+            return plate_types[item-298] if 298 <= item <= 313 else 0
         return self.data[0x40] >> 3
 
     @property
@@ -176,7 +181,7 @@ class BoxMon:
             b = 4 if self.form == 1 else 8
         elif self.species == 492 and self.form == 1:
             b = 2
-        elif self.species == 493 and self.form <= 17:
+        elif self.species == 493 and self.data[0x15] == 121:
             a = b = self.form
         return a, b
 

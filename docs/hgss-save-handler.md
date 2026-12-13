@@ -60,7 +60,7 @@ repository.
   outgoing companion blocks preview. Species type and experience curve
   metadata is host-only. All six curves match the Gen IV reference
   thresholds. Gen IV form-specific types are handled (Wormadam, Shaymin and
-  Arceus); Rotom's original appliance forms remain Electric/Ghost.
+  Arceus using the held plate with Multitype); Rotom's original appliance forms remain Electric/Ghost.
 - LCD labels support Latin ASCII and fullwidth Latin digits/letters. Other
   glyphs currently display as question marks, without changing the save.
   Full native multilingual names and all unmodeled fields will remain in

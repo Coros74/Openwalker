@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from save_handler.hgss import HGSSSave, decrypt_pk4, experience, get_level
+from save_handler.hgss import HGSSSave, BoxMon, decrypt_pk4, experience, get_level
 from save_handler.preview import prepare
 
 # Independent fixture writer: physical order is the lexicographic permutation
@@ -22,11 +22,11 @@ def text4(value, size):
     return struct.pack("<"+"H"*(size//2), *(codes+[0xFFFF]*(size//2-len(codes))))
 
 
-def pk4(pid, species=25, egg=False, form=0, gender=1):
+def pk4(pid, species=25, egg=False, form=0, gender=1, held_item=149, ability=9):
     plain = bytearray(136)
     struct.pack_into("<I", plain, 0, pid)
-    struct.pack_into("<HHHHI", plain, 8, species, 149, 123, 456, 15625)
-    plain[0x14:0x1E] = bytes([91, 9, 0, 2, 1, 2, 3, 4, 5, 6])
+    struct.pack_into("<HHHHI", plain, 8, species, held_item, 123, 456, 15625)
+    plain[0x14:0x1E] = bytes([91, ability, 0, 2, 1, 2, 3, 4, 5, 6])
     struct.pack_into("<4H", plain, 0x28, 84, 86, 98, 0)
     iv = sum((i+10) << (5*i) for i in range(6)) | ((1<<30) if egg else 0)
     struct.pack_into("<I", plain, 0x38, iv)
@@ -146,6 +146,16 @@ class HGSSSaveTests(unittest.TestCase):
             HGSSSave(self.raw[:-1])
         with self.assertRaises(ValueError):
             HGSSSave(bytes(0x80000))
+
+    def test_generation_four_form_types(self):
+        for species, form, item, ability, expected in (
+            (413,1,0,9,(6,4)), (413,2,0,9,(6,8)),
+            (479,1,0,9,(13,7)), (492,1,0,9,(12,2)),
+            (493,0,300,121,(13,13)), (493,10,0,121,(0,0)),
+        ):
+            plain, raw = pk4(15<<13, species=species, form=form, held_item=item, ability=ability)
+            mon = BoxMon(raw,decrypt_pk4(raw),1,1)
+            self.assertEqual(mon.types, expected)
 
     def test_experience_boundaries(self):
         for growth, maximum in (("medium_fast",1000000), ("fast",800000),
