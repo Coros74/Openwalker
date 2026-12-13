@@ -39,6 +39,8 @@ def raster(file,width,height):
         return "".join("." if a<128 else str(3-min(3,(299*r+587*g+114*b)*4//256000)) for r,g,b,a in pixels)
 
 def parse_pack(path):
+    path=pathlib.Path(path)
+    if path.is_dir(): path=path/"manifest.json"
     manifest=load_json(path,limit=1024*1024)
     if not isinstance(manifest,dict) or manifest.get("schema")!=1: raise ValueError("invalid sprite manifest schema")
     namespace=label(manifest.get("species_namespace"),"species namespace",80)

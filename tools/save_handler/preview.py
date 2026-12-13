@@ -27,12 +27,17 @@ def resolve_pack(path, background):
     if manifest.is_dir():
         manifest = manifest / "manifest.json"
     # The extractor's species manifest and route background index are separate.
-    index = load_json(manifest.parent / "route-backgrounds.json")
+    index_path = manifest.parent / "route-backgrounds.json"
+    if not index_path.exists():
+        return manifest, None  # species-only pack; use built-in route placeholder
+    index = load_json(index_path)
     if not isinstance(index, dict) or index.get("schema") != 1 or index.get("catalog") != "hgss":
         raise ValueError("invalid extractor route background index")
     backgrounds = index.get("backgrounds")
-    if not isinstance(backgrounds, dict) or str(background) not in backgrounds:
-        raise ValueError("selected route's background is missing in sprite pack")
+    if not isinstance(backgrounds, dict):
+        raise ValueError("invalid route background mapping")
+    if str(background) not in backgrounds:
+        return manifest, None  # partial route pack; use built-in route placeholder
     return manifest, within(manifest.parent, backgrounds[str(background)])
 
 

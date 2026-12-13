@@ -25,7 +25,10 @@ On Windows use `py -3` instead of `python3`, and
 `OpenWalker.exe --session preview-session.json --profile preview-walk`.
 Choose a box, slot and unlocked course from the inspect output. Box/slot IDs
 are one-based; course IDs are the original zero-based IDs. `--json` prints
-structured inspector output locally. Omit `--sprite-pack` for placeholder art.
+structured inspector output locally. Omit `--sprite-pack` for built-in placeholder art, or
+[generate the complete editable placeholder pack](session-format.md#sprite-pack).
+Use `tools/sprite_pack.py import` to validate and install ZIPs or folders before
+selecting one. The player-facing import picker will use the same host API.
 `--seed` can make encounter selection repeatable in tests.
 
 **Preview is not transfer.** This stage does not remove the Pokémon from its

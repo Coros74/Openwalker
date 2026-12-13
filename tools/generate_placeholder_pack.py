@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Generate a complete original HGSS-compatible placeholder sprite pack."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import struct
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGINAL = ROOT / "examples/sprite-pack"
+
+README = """# OpenWalker placeholder sprite pack
+
+This is original OpenWalker placeholder artwork, not extracted game graphics.
+
+- Every National species ID 1–493 uses the same original little creature.
+- The large pair is 64×48 pixels per frame; the small pair is 32×24.
+- Eight original 32×24 route backgrounds cover HGSS background IDs 1–8.
+- All canonical artwork is indexed TXT (0 = light background, 1 = light shade,
+  2 = mid shade, 3 = dark ink, . = transparent). Exactly one row per line.
+- PNG companions are previews of the identical frames. PNG may also be used
+  directly in manifests; the current Python importer requires Pillow for PNG.
+- Edit manifest.json to reference your own art. For example, change the
+  species 25 record's large/small paths to unique filenames, and optionally
+  add a more-specific entry with form, gender (0 male, 1 female, 2 genderless)
+  or shiny selectors. Every path is relative to this pack's directory.
+- route-backgrounds.json maps route background IDs to artwork. Routes that
+  share a background intentionally reuse the same file.
+
+Import this folder (or a ZIP of it) through the host-side sprite pack importer.
+The core receives only the selected Pokémon, encounter, and route art.
+You can freely adapt this original artwork under the project's MIT license.
+"""
+
+
+def png(path, rows):
+    shades = {"0": (255,255,255,255), "1": (170,170,170,255),
+              "2": (85,85,85,255), "3": (0,0,0,255), ".": (0,0,0,0)}
+    raw = b"".join(b"\0" + bytes(v for c in row for v in shades[c]) for row in rows)
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind+data) & 0xffffffff))
+    data = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", data)
+                    + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def background(number):
+    pixels = [["0"]*32 for _ in range(24)]
+    def put(x,y,shade):
+        if 0 <= x < 32 and 0 <= y < 24:
+            pixels[y][x] = str(shade)
+    def rectangle(x0,y0,x1,y1,shade):
+        for y in range(y0,y1):
+            for x in range(x0,x1): put(x,y,shade)
+    def tree(x, y, height=9):
+        for py in range(height-2):
+            half = min(4, py//2+1)
+            rectangle(x-half,y+py,x+half+1,y+py+1,2)
+        rectangle(x-1,y+height-2,x+1,y+height+1,3)
+    def mountain(x, y, height):
+        for dy in range(height):
+            half=dy
+            rectangle(x-half,y+dy,x+half+1,y+dy+1,1 if dy<3 else 2)
+    rectangle(0,18,32,24,1)
+    for x in range(0,32,4):
+        put(x,21+(x%3),2)
+    if number == 1:  # bright meadow
+        for x in range(3,32,8):
+            put(x,16,3); put(x-1,17,2); put(x+1,17,2)
+        rectangle(5,4,9,8,1)
+    elif number == 2:  # forest
+        for x,y,h in [(4,5,11),(13,3,13),(22,6,10),(29,4,12)]:
+            tree(x,y,h)
+    elif number == 3:  # town
+        for x,y in [(2,10),(13,7),(24,11)]:
+            rectangle(x,y,x+7,18,2)
+            rectangle(x+1,y+2,x+3,y+4,0)
+            rectangle(x+4,15,x+6,18,3)
+            rectangle(x-1,y-1,x+8,y,3)
+    elif number == 4:  # waves
+        rectangle(0,12,32,24,1)
+        for y in (14,17,20,23):
+            for x in range((y%4),32,8): rectangle(x,y,x+5,y+1,2)
+    elif number == 5:  # mountains
+        mountain(7,3,15); mountain(23,5,13)
+    elif number == 6:  # cavern
+        rectangle(0,0,32,4,3)
+        for x in range(1,32,5):
+            for y in range(4,8+x%4):
+                rectangle(x-(8-y)//3,y,x+(8-y)//3+1,y+1,2)
+        rectangle(0,18,32,24,2)
+        for x in range(0,32,7): rectangle(x,19,x+4,20,3)
+    elif number == 7:  # shore
+        rectangle(0,12,32,17,1)
+        for x in range(1,32,6): rectangle(x,14,x+4,15,2)
+        for x in (4,22): tree(x,5,12)
+    else:  # night
+        rectangle(0,0,32,18,2)
+        rectangle(23,3,28,8,0); rectangle(25,3,29,6,2)
+        for x,y in [(4,3),(8,9),(14,2),(19,11),(29,14)]: put(x,y,0)
+        for x in (5,16,29): tree(x,10,8)
+    return ["".join(row) for row in pixels]
+
+
+def generate(out):
+    out = Path(out)
+    out.mkdir(parents=False, exist_ok=False)
+    try:
+        (out/"creature").mkdir()
+        (out/"routes").mkdir()
+        for size in ("large","small"):
+            for frame in range(2):
+                name=f"{size}-{frame}.txt"
+                dest=out/"creature"/name
+                shutil.copyfile(ORIGINAL/name,dest)
+                png(dest.with_suffix(".png"),dest.read_text(encoding="ascii").splitlines())
+        entries=[{"species": i, "large":["creature/large-0.txt","creature/large-1.txt"],
+                  "small":["creature/small-0.txt","creature/small-1.txt"]}
+                 for i in range(1,494)]
+        (out/"manifest.json").write_text(json.dumps({"schema":1,"species_namespace":"national",
+                 "entries":entries},indent=2)+"\n",encoding="ascii")
+        backgrounds={}
+        for i in range(1,9):
+            name=f"routes/background-{i}.txt"
+            rows=background(i)
+            (out/name).write_text("\n".join(rows)+"\n",encoding="ascii")
+            png((out/name).with_suffix(".png"),rows)
+            backgrounds[str(i)]=name
+        (out/"route-backgrounds.json").write_text(json.dumps({"schema":1,"catalog":"hgss",
+                "backgrounds":backgrounds},indent=2)+"\n",encoding="ascii")
+        (out/"README.md").write_text(README,encoding="utf-8")
+        shutil.copyfile(ROOT/"LICENSE",out/"LICENSE")
+    except Exception:
+        shutil.rmtree(out)
+        raise
+    return out
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out",required=True,type=Path)
+    args=parser.parse_args()
+    try:
+        print(f"Generated {generate(args.out)}")
+    except (OSError,ValueError) as e:
+        parser.exit(1,f"Pack error: {e}\n")
+
+
+if __name__=="__main__":
+    main()

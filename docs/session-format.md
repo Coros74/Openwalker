@@ -65,7 +65,41 @@ art. It does not need the sprite database. No extracted Pokémon artwork is
 bundled in this repository.
 
 The [example sprite pack](../examples/sprite-pack/manifest.json) is original
-placeholder art for fictional creatures.
+placeholder art for fictional creatures. For a complete HGSS-compatible template
+covering all 493 species, generate the original placeholder pack:
+
+```sh
+python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack
+python3 tools/sprite_pack.py validate placeholder-sprite-pack
+```
+
+It includes four shared creature frames, eight route backgrounds, PNG previews,
+a species manifest and a route-background index. No game artwork is included.
+All species use the same creature until a creator replaces specific manifest
+paths. The placeholder is optional; a user may import their own pack instead.
+
+To install an external folder, `manifest.json`, or ZIP into a fresh local
+pack directory:
+
+```sh
+python3 tools/sprite_pack.py import /path/to/pack.zip --out my-sprite-pack
+```
+
+The import checks every distinct referenced frame and route image for correct
+dimensions and indexed pixels, validates the manifest selectors and safe
+relative paths, refuses to overwrite an installed pack, and copies only
+referenced assets plus required metadata. User-created source files are
+untouched. ZIPs may contain one manifest at their root or inside one top-level
+folder; archive links, traversal, unsafe paths, oversized or encrypted
+members, and duplicate case-conflicting paths are rejected. The optional
+route-background index is mapped by the save adapter; missing backgrounds
+fall back to built-in placeholder art. A partial species pack is valid and
+unlisted species use the default placeholder. The import API and CLI are
+ready for the future platform-specific import/selection UI.
+
+Choose an installed directory or manifest using `--sprite-pack` on
+`tools/hgss_save.py preview`. The generic `tools/build_session.py` accepts
+a directory or manifest, and an explicit `--route-sprite` if applicable.
 
 ## Self-contained session JSON
 

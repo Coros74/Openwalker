@@ -6,7 +6,10 @@ An independent, open-source reimplementation of the Pokéwalker experience, desi
 The new, separate host-side reader validates a local raw HGSS save, lists PC-box Pokémon
 and unlocked courses, and creates a test session using your selected Pokémon and
 the [OpenWalker Extractor](https://github.com/Coros74/Openwalker-Extractor/releases/latest)
-sprite pack. It runs offline with Python 3.10+ on Windows and Linux. It **never modifies
+sprite pack or a [custom/placeholder pack](docs/session-format.md#sprite-pack).
+The complete original placeholder pack is generated using
+`python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack`;
+validate and import external ZIPs or folders with `tools/sprite_pack.py`. It runs offline with Python 3.10+ on Windows and Linux. It **never modifies
 the source save** at this stage. See [save handler usage and safety design](docs/hgss-save-handler.md).
 
 ## Walker game core
