@@ -36,3 +36,7 @@ signing.properties
 # Private walk transfer journals contain authentication keys and native records.
 *.pwx-journal.json
 *.pwx-journal.json.lock
+
+# Independent capture legality oracle, test build output only.
+/tests/capture_oracle/bin/
+/tests/capture_oracle/obj/

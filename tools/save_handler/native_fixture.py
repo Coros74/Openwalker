@@ -50,14 +50,17 @@ def occupied_slots(save, identity=None):
                 yield box, slot
 
 
-def _publish_image(save, general, storage, box):
+def _publish_image(save, general, storage, boxes):
     # Original HGSS writes the next counter to the opposite flash sector.
     # Copy both active chunks in full so any older stale boxes are replaced.
     # Keep all other bytes, including the previous coherent sector and
     # independent Hall of Fame/other records; mark touched PC box dirty so
     # the game's next incremental save copies it back to the other sector.
-    struct.pack_into("<I", storage, MODIFIED_BOXES,
-                     u32(storage, MODIFIED_BOXES) | (1 << (box-1)))
+    flags=u32(storage,MODIFIED_BOXES)
+    for box in boxes:
+        if not 1<=box<=BOX_COUNT:raise ValueError("invalid modified PC box")
+        flags|=1<<(box-1)
+    struct.pack_into("<I",storage,MODIFIED_BOXES,flags)
     target = 1-save.sector
     count = (save.counter+1)&0xFFFFFFFF
     image = bytearray(save.data)
@@ -101,7 +104,7 @@ def stage_native_departure(save, box, slot, course):
     struct.pack_into("<H",general,COURSE,course)
     # Native ZeroBoxMonData encrypts the all-zero payload with checksum 0.
     storage[off:off+PK4_SIZE] = bytes(8)+crypt_payload(bytes(128),0)
-    changed = _publish_image(save,general,storage,box)
+    changed = _publish_image(save,general,storage,[box])
     if changed.mon(box,slot) is not None or changed.general[OUTGOING:OUTGOING+PK4_SIZE] != mon.raw:
         raise ValueError("outbound Pokémon ownership verification failed")
     return changed
@@ -122,40 +125,57 @@ def verify_native_return(save, expected_trainer, expected_pk4, course, original_
 
 def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
                           original_box, original_slot, prior_state, prior_box, prior_course,
-                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=()):
-    """Experimental no-capture return; publish companion+rewards as one image."""
+                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=(),capture_context=None):
+    """Experimental captured and companion return; one indivisible image."""
     from .reward_fixture import companion_rewards, apply_bag_rewards, apply_native_progress
-    if captures:
-        raise ValueError("captured Pokémon write-back not implemented; entire walk remains active")
-    if len(items)>3 or len(friend_gifts)>10:
+    from .capture_fixture import make_captures, register_capture
+    if len(items)>3 or len(friend_gifts)>10 or len(captures)>3:
         raise ValueError("walk inventory exceeds native reward capacity")
     verify_native_return(save,expected_trainer,expected_pk4,course,original_box)
-    # Prefer the departed slot, but the player may have kept playing and
-    # filled it. Search each PC box beginning with the original box.
-    choices = [(original_box,original_slot)]
+    # Prefer the departed slot, then scan the original box and following
+    # boxes, reserving all required PC slots (companion plus catches).
+    choices=[(original_box,original_slot)]
     choices.extend((1+((original_box-1+b)%BOX_COUNT),s)
                    for b in range(BOX_COUNT) for s in range(1,BOX_SLOTS+1)
                    if (1+((original_box-1+b)%BOX_COUNT),s)!=(original_box,original_slot))
-    target = next(((b,s) for b,s in choices if save.mon(b,s) is None),None)
-    if target is None:
-        raise ValueError("not enough PC box capacity")
+    targets=[]
+    for b,s in choices:
+        if save.mon(b,s) is None:
+            targets.append((b,s))
+            if len(targets)==1+len(captures):break
+    if len(targets)!=1+len(captures):
+        raise ValueError("not enough PC box capacity for companion and captures; entire walk remains active")
     if prior_state not in (0,1):
         raise ValueError("invalid stored prior walker state")
-    box,slot=target
     general,storage=bytearray(save.general),bytearray(save.storage)
-    # Rewards preflight on private copies. Any capacity or format failure
-    # aborts this whole operation before the pending image is published.
+    # Private copy only: capacity, legality or identity failure aborts this
+    # whole operation before the pending image can be staged or published.
     returned_pk4=companion_rewards(expected_pk4,total_steps)
+    captured=make_captures(save,course,captures,capture_context,expected_pk4)
+    if captured:
+        existing={save.mon(b,s).raw for b,s in occupied_slots(save)}
+        new=set()
+        for raw in captured:
+            # Duplicate PIDs with different IVs are possible in the native
+            # walker algorithm. Refuse exact encoded record collisions,
+            # not merely identical species/PID/OT among separate catches.
+            if raw in existing or raw in new or raw==returned_pk4:
+                raise ValueError("captured record would duplicate an existing Pokémon; entire walk remains active")
+            new.add(raw)
+            register_capture(general,raw)
     apply_bag_rewards(general,tuple(items)+tuple(friend_gifts))
     apply_native_progress(general,total_steps,watts)
     struct.pack_into("<HH",general,WALKER,prior_state,prior_box)
     general[OUTGOING:OUTGOING+PK4_SIZE]=bytes(PK4_SIZE)
     struct.pack_into("<H",general,COURSE,prior_course)
-    off=box_offset(box,slot)
-    storage[off:off+PK4_SIZE]=returned_pk4
-    changed=_publish_image(save,general,storage,box)
-    if changed.walker["native_companion_present"] or changed.mon(box,slot).raw!=returned_pk4:
+    records=[returned_pk4,*captured]
+    for (box,slot),raw in zip(targets,records):
+        off=box_offset(box,slot)
+        storage[off:off+PK4_SIZE]=raw
+    changed=_publish_image(save,general,storage,[b for b,_ in targets])
+    if changed.walker["native_companion_present"] or any(changed.mon(*pos).raw!=raw
+            for pos,raw in zip(targets,records)):
         raise ValueError("return ownership verification failed")
-    if list(occupied_slots(changed,original_identity(expected_pk4)))!=[(box,slot)]:
-        raise ValueError("return did not produce exactly one PC Pokémon")
-    return changed,target
+    if list(occupied_slots(changed,original_identity(expected_pk4)))!=[targets[0]]:
+        raise ValueError("return did not produce exactly one PC companion")
+    return changed,targets[0],targets[1:]

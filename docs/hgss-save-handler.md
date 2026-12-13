@@ -84,13 +84,14 @@ repository.
    never reconstruct it from LCD fields. Preserve the untouched input backup
    and reject already-outgoing Pokémon, wrong source, invalid checksums,
    stale or conflicting save, and existing destination path.
-3. **Implemented for no-capture generated fixtures:** return the same
+3. **Implemented for supported generated fixtures:** return the same
    Pokémon identity with uncapped stroll XP (up to level 100), friendship,
-   ordinary bag and friend-gift items, native step and Watt progress, and
-   one eligible ordinary course unlock, in a single verified write.
-   Interrupted commits and duplicate receipts are safe. **Next:** legal
-   captured PK4 generation, native Pokédex updates and full capacity
-   preflight. Reject the entire return until these can be applied together.
+   ordinary bag and friend-gift items, native step and Watt progress,
+   one eligible ordinary course unlock, and native stock HGSS captures
+   with Pokédex registration in a single verified write. Interrupted
+   commits and duplicate receipts are safe. Non-English capture generation,
+   unsupported custom encounters and unverified native seeds are refused
+   as an entire return, without consuming any earned reward.
 4. Build a friendly box/course picker and separate platform transport adapters.
    Other games can implement their own adapter and companion progression
    without changing the portable walker.
@@ -122,9 +123,9 @@ The first transport-independent **send/return** lifecycle is now implemented
 as a library and regression fixture, not as a live save-editing command.
 `hgss_save.py` still exposes only inspection and read-only visual preview.
 Do not use the internal fixture adapter on an actual cartridge, flashcart or
-personal emulator save. Ordinary reward writes are verified on generated
-fixtures only. Full native hardware behavior, captured Pokémon, and the
-player-facing source picker remain unverified/unfinished.
+personal emulator save. Ordinary reward and supported captured Pokémon
+writes are verified on generated fixtures only. Full native hardware
+behavior and the player-facing source picker remain unverified/unfinished.
 
 ### Boundaries
 
@@ -151,6 +152,10 @@ player-facing source picker remain unverified/unfinished.
   changed pockets and the returning PC slot before staging a replacement.
   The original save, previous coherent sector and unrelated fields remain
   unchanged.
+- `tools/save_handler/capture_fixture.py`: generate supported original stock
+  HGSS caught records and register the native Pokédex. Independent PKHeX
+  legality oracle accepts all 162 fictional original encounter records
+  as Pokéwalker encounters; verification only, not an application dependency.
 - `tools/save_handler/transfer.py`: host-owned journal and explicit phases
   **departing → walking → returning → complete**. Persist staged bytes and
   private transaction data before allowing a save commit. Journal writes
@@ -202,8 +207,7 @@ the departure baseline separately. Watts here are the remaining earned
 balance, not the HGSS save's previous cumulative total. Captures are **indices
 0–2** into the immutable selected session encounters, not arbitrary Pokémon
 records supplied by the sender. Items and friend gifts must belong to the
-retained route; capacity bounds are checked. The return logic, not the result, derives XP/friendship and will derive
-native captured data in a later milestone. It preserves Isaac's requested
+retained route; capacity bounds are checked. The return logic, not the result, derives XP/friendship and native captured data. It preserves Isaac's requested
 uncapped stroll XP, subject to the original game's species level 100 maximum.
 
 A native durable save receipt uses `schema:1`, `kind:"save_receipt"`,
@@ -233,11 +237,15 @@ experience, friendship and checksum; the encrypted record is re-shuffled
 and re-encrypted with the new checksum. It clears the native outgoing slot.
 Ordinary rewards are indivisible: if a bag stack/pocket or the PC is full,
 the result stays active, no image is staged, and the player can retry after
-freeing space in their current save. **Any captured Pokémon still causes
-the entire result to be refused**, including its ordinary rewards. Native
-capture/Pokédex registration, special lifetime-step reward delivery, move/evolution
-handling, and physical pairing-metadata writes remain deferred. The original
-handheld's complete IR pairing/receipt behavior is not emulated here.
+freeing space in their current save. Supported captured Pokémon occupy
+separate reserved PC slots and update native seen/caught/gender/form/language
+records. Every affected box is marked dirty. Unsupported captures (including
+a non-English game or missing valid native time-of-day seed) cause **the
+entire result** to be refused, including its ordinary rewards. Special
+lifetime-step reward delivery, move/evolution handling, additional language
+capture names and physical pairing-metadata writes remain deferred.
+The original handheld's complete IR pairing/receipt behavior is not
+emulated here.
 The full receipt lifecycle requires durable sender and receiver records;
 restoring old game saves or duplicating host journals manually is not
 protected by this single-journal prototype.
@@ -254,8 +262,10 @@ and stock route items, proves earned reward writes, intervening bag/money
 updates, and lost acknowledgment/replay safety. Tests verify all 32 PK4
 shuffle values round-trip exactly, capped stacks and counters, full bag
 and retry, sorted pockets, friendship bonuses, multiple-level XP and
-National Dex route gates. This is **not** a claim of successful live HGSS
-reward transfer.
+National Dex route gates. A third real C++ result exercises three captured
+Pokémon and rewards together, multiple PC boxes, native caught/seen/language
+marks and replay-safe write-back. This is **not** a claim of successful live
+HGSS reward transfer.
 
 ### Native ordinary reward rules
 
@@ -299,3 +309,63 @@ Native mutation references:
 [Pokéwalker native record functions](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokewalker.c),
 [native outgoing overlay](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/asm/overlay_112.s),
 [save sector and incremental PC writes](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/save.c).
+
+
+### Native capture generation (English HGSS fixture only)
+
+For a new native walk, retain the actual original-format time-of-day seed
+(0–86399 seconds since midnight) in the private host journal. Generic preview
+and older native fixtures with other/absent seeds remain readable and can
+return ordinary rewards, but may not generate captures. Verify the three
+host-selected encounter records against that seed and stock HGSS route.
+After the three selection RNG advancements, use two successive 15-bit
+Gen IV LCRNG draws per registered caught Pokémon to assign all six IVs.
+Choose a stable, keyed host nature draw from the original 24 permitted
+natures (not Quirky), and derive a nonshiny PID from trainer ID and gender
+ratio, matching the native personality conversion. Invalid boundary cases
+choose another valid nature without changing captured species or IVs.
+Ability comes from native PID parity and recorded species abilities.
+Avoid collisions with the outgoing identity or an exact duplicate boxed
+record; two legitimate records with identical species/OT/PID but distinct
+IVs are otherwise permitted.
+
+The exact encounter species, level, moves, held item and form are host-selected.
+All 162 source records were cross-checked against PKHeX's native encounter
+table; genderless Staryu is normalized from the overlay's raw zero to
+actual genderless. The generated PK4 carries the actual trainer name and
+IDs, gender, game, English language, encoded uppercase nonnicknamed species
+name, native base friendship, level XP, current host capture date, Poké Ball,
+met level and Pokéwalker location 233 (extended field, with Faraway Place
+3002 in the DP field). PP comes from Gen IV move data. Preserve the rare
+fourth-slot residual PP of 20 for the native Pikachu/Geodude encounters
+that overwrite their fourth level-up move with an empty move. Actual
+met date/time will use the receiving device when physical adapters exist.
+
+Every catch gets a reserved free PC slot before any commit. Register native
+seen/caught bits, first/second seen gender and the English caught-language
+bit without overwriting prior discoveries. The sole special form index
+among the stock routes, base-form Shellos, updates its native two-bit
+form-order byte while retaining an existing opposite form. No other species
+or forms are invented. The private journal stages exact capture bytes,
+return position(s) and the complete resulting save image before delivery;
+retry after a lost receipt cannot generate new PIDs or duplicate rewards.
+
+The capture metadata tables contain factual species gender thresholds,
+abilities, base friendship, English names, and move PP for the 118 species
+and 213 moves in the stock routes. Checked against pret native personal data,
+ability constants and move table, plus PKHeX English names, MoveInfo4 and
+all 162 stock Pokéwalker encounter records. No third-party code or game art
+is linked into OpenWalker. Linux CI runs an independently fetched pinned
+PKHeX legality oracle as a **test only**, using 162 fictional PK4 records
+covering every slot of all 27 courses. PKHeX accepted all 162 as native
+Pokéwalker encounters. This oracle cannot establish live cartridge or
+emulator save compatibility; controlled real-save-copy testing is still
+required.
+
+Capture references:
+[native Pokémon creation and personality conversion](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokemon.c),
+[Gen IV native trainer memo](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/trainer_memo.c),
+[native Pokédex registration](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/src/pokedex.c),
+[PKHeX Pokéwalker RNG oracle](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Legality/RNG/ClassicEra/Gen4/PokewalkerRNG.cs),
+[PKHeX native encounter verifier](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Legality/Encounters/Templates/Gen4/EncounterStatic4Pokewalker.cs),
+[Gen IV PP table](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Moves/MoveInfo4.cs).

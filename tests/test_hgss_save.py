@@ -74,6 +74,8 @@ def fixture():
         # Native Pokédex struct signature and pre-National progression.
         struct.pack_into("<I",data,start+0x12B8,0xBEEFCAFE)
         data[start+0x15EF]=0
+        data[start+0x12B8+0x108:start+0x12B8+0x144]=bytes([0xFF])*60
+        data[start+0x12B8+0x338:start+0x12B8+0x33F]=bytes([0xFF])*7
         struct.pack_into("<III", data, start+0xE704, 123456, 42, (1<<0)|(1<<1)|(1<<22))
         # Slot 1 of box 1 is an encrypted empty record; box 18 last slot occupied.
         # Encrypt an all-zero payload with seed zero, matching ZeroBoxMonData.

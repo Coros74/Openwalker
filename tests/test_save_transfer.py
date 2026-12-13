@@ -142,8 +142,6 @@ class TransferTests(unittest.TestCase):
             self.tx.stage_return(output,authenticate({**payload,"walk_id":"f"*32},key))
         with self.assertRaisesRegex(ValueError,"capture index"):
             self.tx.stage_return(output,authenticate({**payload,"captures":[3]},key))
-        with self.assertRaisesRegex(ValueError,"captured Pokémon write-back not implemented"):
-            self.tx.stage_return(output,authenticate({**payload,"total_steps":40,"watts":2,"captures":[0]},key))
         sent=HGSSSave.read(self.departed)
         changed=bytearray(sent.data)
         changed[sent.sector*SECTOR+0x74]^=1
@@ -258,18 +256,13 @@ class TransferTests(unittest.TestCase):
         path=self.root/"full-bag.sav";path.write_bytes(current)
         source=CopySaveSource(path,self.returned)
         payload={**self.result(activation),"total_steps":8000,"watts":400,
-                 "items":[149,236],"friend_gifts":[150]}
+                 "items":[149,236],"friend_gifts":[150],"captures":[1]}
         from hashlib import sha256
         prior_journal=sha256(self.journal.read_bytes()).digest()
         with self.assertRaisesRegex(ValueError,"not enough bag capacity"):
             self.tx.stage_return(source,authenticate(payload,key))
         self.assertFalse(self.returned.exists())
         self.assertEqual(path.read_bytes(),current)
-        self.assertEqual(sha256(self.journal.read_bytes()).digest(),prior_journal)
-        normal=CopySaveSource(self.departed,self.returned)
-        with self.assertRaisesRegex(ValueError,"entire walk remains active"):
-            self.tx.stage_return(normal,authenticate({**payload,"captures":[1]},key))
-        self.assertFalse(self.returned.exists())
         self.assertEqual(sha256(self.journal.read_bytes()).digest(),prior_journal)
         self.assertEqual(self.tx.activation()["session"],activation["session"])
         # Player frees one slot and saves again, then retries the *same*
@@ -285,6 +278,86 @@ class TransferTests(unittest.TestCase):
         berries=BAG+POCKETS["berries"][0]
         self.assertEqual(struct.unpack_from("<4H",out.general,berries),(149,1,150,1))
         self.assertEqual(out.walker["watts"],442)
+        self.assertEqual(out.mon(18,1).species,activation["session"]["encounters"][1]["species"])
+
+    def test_captures_and_rewards_return_once_across_multiple_boxes(self):
+        activation=self.activate()
+        key=activation["key"]
+        payload={**self.result(activation),"total_steps":12000,"watts":600,
+                 "items":[236],"friend_gifts":[83],"captures":[0,1,2]}
+        executable=os.environ.get("OPENWALKER_TRANSFER_SMOKE")
+        if executable:
+            run=subprocess.run([executable,"--emit-captures",str(self.root/"activated.json")],
+                               capture_output=True,text=True,check=True)
+            self.assertEqual(json.loads(run.stdout),payload)
+        sent=HGSSSave.read(self.departed)
+        base=sent.sector*SECTOR
+        current=bytearray(sent.data)
+        # Fill box 18 except the original slot; catches must spill into box 1.
+        _,other=pk4(0x125ab3,species=16)
+        for i in range(29):
+            off=base+STORAGE_START+17*BOX_STRIDE+i*PK4_SIZE
+            current[off:off+PK4_SIZE]=other
+        finish(current,base+STORAGE_START,0x12310,sent.counter,1)
+        path=self.root/"current.sav";path.write_bytes(current)
+        source=CopySaveSource(path,self.returned)
+        envelope=authenticate(payload,key)
+        self.assertEqual(self.tx.stage_return(source,envelope),(18,30))
+        journal=json.loads(self.journal.read_text())
+        self.assertEqual(journal["capture_slots"],[[1,1],[1,3],[1,4]])
+        self.assertEqual(self.tx.stage_return(source,envelope),(18,30))
+        with self.assertRaises(OSError):self.tx.deliver_return(LoseReceipt(source))
+        tx=WalkTransfer(self.journal)
+        receipt=tx.deliver_return(source)
+        self.assertEqual(tx.deliver_return(source),receipt)
+        with self.assertRaises(ValueError):tx.stage_return(source,envelope)
+        out=HGSSSave.read(self.returned)
+        self.assertEqual(out.mon(18,30).inspect()["experience"],27625)
+        self.assertEqual(out.walker["steps"],135456)
+        self.assertEqual(out.walker["watts"],642)
+        self.assertEqual(struct.unpack_from("<4H",out.general,BAG),(236,1,83,1))
+        for g,pos in enumerate(journal["capture_slots"]):
+            mon=out.mon(*pos)
+            e=activation["session"]["encounters"][g]
+            self.assertEqual((mon.species,mon.level,mon.companion()["moves"],mon.companion()["held_item"]),
+                             (e["species"],e["level"],e["moves"],e["held_item"]))
+            self.assertEqual(mon.inspect()["tid"],123)
+            self.assertFalse(mon.companion()["shiny"])
+            self.assertEqual(struct.unpack_from("<H",mon.data,0x46)[0],233)
+            self.assertEqual(struct.unpack_from("<H",mon.data,0x80)[0],3002)
+        self.assertEqual(len({out.mon(*p).raw for p in journal["capture_slots"]}),3)
+        # Yellow Forest Pikachu was registered, male/female both seen.
+        self.assertTrue(out.general[0x12B8+4+3]&1)
+        self.assertTrue(out.general[0x12B8+4+0x40+3]&1)
+        self.assertFalse(out.general[0x12B8+4+0x80+3]&1)
+        self.assertTrue(out.general[0x12B8+4+0xC0+3]&1)
+        self.assertTrue(out.general[0x12B8+0x144+25]&2)
+        self.assertEqual(struct.unpack_from("<I",out.storage,MODIFIED_BOXES)[0]&((1<<17)|1),(1<<17)|1)
+        self.assertEqual(path.read_bytes(),current)
+        self.assertEqual(self.input.read_bytes(),self.raw)
+
+    def test_capture_invalid_seed_and_language_fail_without_consumption(self):
+        for tag,seed,lang in (("non-native-seed",0xFFFFFFFF,2),("language",0,3)):
+            with self.subTest(tag=tag):
+                raw=bytearray(self.raw)
+                raw[SECTOR+0x7D]=lang
+                finish(raw,SECTOR,0xF628,3,0)
+                original=self.root/f"{tag}.sav";original.write_bytes(raw)
+                sent=self.root/f"{tag}-sent.sav"
+                output=self.root/f"{tag}-out.sav"
+                journal=self.root/f"{tag}.pwx-journal.json"
+                tx=WalkTransfer(journal)
+                src=CopySaveSource(original,sent)
+                tx.begin(src,18,30,22,seed=seed)
+                tx.deliver_departure(src)
+                a=tx.activation()
+                payload={**self.result(a),"total_steps":12000,"watts":600,"captures":[0]}
+                prior=journal.read_bytes()
+                with self.assertRaisesRegex(ValueError,"entire walk remains active"):
+                    tx.stage_return(CopySaveSource(sent,output),authenticate(payload,a["key"]))
+                self.assertEqual(journal.read_bytes(),prior)
+                self.assertFalse(output.exists())
+                self.assertEqual(original.read_bytes(),raw)
 
     def test_full_box_capacity_blocks_without_creating_return(self):
         activation=self.activate()
@@ -294,11 +367,12 @@ class TransferTests(unittest.TestCase):
         _,other=pk4(0xabc123,species=16)
         for b in range(18):
             for s in range(30):
+                if (b,s)==(17,29):continue
                 off=base+STORAGE_START+b*BOX_STRIDE+s*PK4_SIZE
                 changed[off:off+PK4_SIZE]=other
         finish(changed,base+STORAGE_START,0x12310,sent.counter,1)
         current=self.root/"full.sav";current.write_bytes(changed)
-        envelope=authenticate(self.result(activation),activation["key"])
+        envelope=authenticate({**self.result(activation),"captures":[0]},activation["key"])
         with self.assertRaisesRegex(ValueError,"PC box capacity"):
             self.tx.stage_return(CopySaveSource(current,self.returned),envelope)
         self.assertFalse(self.returned.exists())

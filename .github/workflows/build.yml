@@ -29,6 +29,20 @@ jobs:
         run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_hgss_save.py
       - name: Verify fixture transaction through the actual C++ return encoder
         run: OPENWALKER_TRANSFER_SMOKE="$PWD/build/pwx_transfer_tests" python3 -m unittest discover -s tests -p test_save_transfer.py
+      - name: Fetch pinned independent PKHeX legality oracle (test only)
+        uses: actions/checkout@v4
+        with:
+          repository: kwsch/PKHeX
+          ref: 86d58edd5280da16f0bd7d2b9db105b36eadccb4
+          path: build/pkhex-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check all 162 generated native Pokéwalker encounters
+        run: |
+          python3 tests/generate_capture_oracle_fixtures.py build/capture-oracle-fixtures
+          dotnet run --project tests/capture_oracle/CaptureOracle.csproj -c Release --property:PKHeXRoot="$PWD/build/pkhex-reference" -- "$PWD/build/capture-oracle-fixtures"
       - name: Verify session-only desktop (no HGSS linkage)
         run: |
           cmake -S . -B build-session -DCMAKE_BUILD_TYPE=Release -DPWX_WITH_HGSS_DEMO=OFF -DPWX_BUILD_TESTS=OFF

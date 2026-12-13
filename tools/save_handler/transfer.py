@@ -1,8 +1,8 @@
 """Host-owned experimental send/return transaction state machine.
 
 Only generated fixture / separate copy operations are implemented here.
-Actual save-source adapters, physical transport and captured Pokémon
-write-back are not enabled. Ordinary reward writes are fixture-only. The journal owns private key, complete PK4 and pending image.
+Actual save-source adapters and physical transport are not enabled.
+Ordinary reward and supported capture writes are fixture-only. The journal owns private key, complete PK4 and pending image.
 """
 import base64
 from contextlib import contextmanager
@@ -10,8 +10,10 @@ import json
 import os
 from pathlib import Path
 import secrets
+from datetime import date
 
 from .hgss import HGSSSave, PK4_SIZE
+from .capture_fixture import CaptureContext
 from .native_fixture import stage_native_departure, return_native_fixture, trainer_identity
 from .preview import prepare
 from .source import (Mutation, SaveSource, authenticate, verified, canonical, sha,
@@ -165,6 +167,7 @@ class WalkTransfer:
                     "course":course,"prior_state":prior["state"],"prior_box":prior["original_box"],
                     "prior_course":prior["course"],"source_sha256":m.before,"departed_sha256":m.after,
                     "departure_counter":staged.counter,
+                    "native_seed":seed if type(seed) is int and 0<=seed<86400 else None,
                     "session":session,"pending":pending_record(m)}
             self._save(record,replace=False)
             return walk_id
@@ -204,10 +207,6 @@ class WalkTransfer:
                 return tuple(r["return_slot"])  # exact retry before receipt
             if r["phase"]!="walking":
                 raise ValueError("walk already returned, pending, or not active")
-            # Captured PK4 and Pokédex legality are not done yet. Fail closed
-            # for the entire result, even if the other rewards are supported.
-            if payload["captures"]:
-                raise ValueError("captured Pokémon write-back not implemented; entire walk remains active")
             snapshot=source.read()
             save=HGSSSave(snapshot.data)
             # Same counter is allowed for editors that preserve it. Reject
@@ -216,16 +215,19 @@ class WalkTransfer:
             advance=(save.counter-r["departure_counter"])&0xffffffff
             if advance>=0x80000000:
                 raise ValueError("current save counter predates departure")
-            changed,pos=return_native_fixture(save,expected_trainer=r["trainer_id"],
+            capture_context=None
+            if payload["captures"]:
+                capture_context=CaptureContext(r.get("native_seed"),key_of(r),r["session"]["encounters"],date.today())
+            changed,pos,capture_slots=return_native_fixture(save,expected_trainer=r["trainer_id"],
                 expected_pk4=decode_blob(r["original_pk4"]),course=r["course"],
                 original_box=r["original_box"],original_slot=r["original_slot"],
                 prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"],
                 total_steps=payload["total_steps"],watts=payload["watts"],items=payload["items"],
-                friend_gifts=payload["friend_gifts"],captures=payload["captures"])
+                friend_gifts=payload["friend_gifts"],captures=payload["captures"],capture_context=capture_context)
             m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
             r.update(phase="returning",pending=pending_record(m),
                      return_before=m.before,return_after=m.after,
-                     result_hash=fingerprint,return_slot=list(pos))
+                     result_hash=fingerprint,return_slot=list(pos),capture_slots=[list(x) for x in capture_slots])
             self._save(r,replace=True)
             return pos
 
