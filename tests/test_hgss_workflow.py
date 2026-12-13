@@ -42,9 +42,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(run.returncode==0,ok,run.stdout+run.stderr)
         return run
 
-    def send(self):
+    def send(self,*options):
         self.cli("send",self.source,"--journal",self.journal,"--out",self.departed,
-                 "--activation",self.activation,"--box",18,"--slot",30,"--course",22,"--seed",0)
+                 "--activation",self.activation,"--box",18,"--slot",30,"--course",22,"--seed",0,*options)
         a=json.loads(self.activation.read_text())
         self.assertEqual(set(a),{"schema","kind","session","pair_key"})
         self.assertNotIn("original_pk4",a["session"])
@@ -129,6 +129,34 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.activation.read_bytes(),old)
         self.assertEqual(self.source.read_bytes(),self.original)
 
+    def test_pre_walk_enhancements_preferences_and_immutable_return(self):
+        default=json.loads(self.cli("enhancements","--json").stdout)
+        self.assertEqual(default["policy"],{"schema":1,"enabled":[]})
+        self.assertFalse(default["options"][0]["enabled"])
+        prefs=self.host/"enhancements.json"
+        self.cli("enhancements","--save-preferences",prefs,ok=False)
+        self.cli("enhancements","--enhancement","uncapped-walking-xp","--save-preferences",prefs)
+        summary=json.loads(self.cli("enhancements","--preferences",prefs,"--json").stdout)
+        self.assertTrue(summary["options"][0]["enabled"])
+        a=self.send("--enhancement-preferences",prefs)
+        tx=WalkTransfer(self.journal)
+        self.assertEqual(tx.status()["enhancements"]["enabled"],["uncapped-walking-xp"])
+        # Preferences changed during this walk do not affect its signed policy.
+        self.cli("enhancements","--authentic","--save-preferences",prefs)
+        self.assertEqual(json.loads(prefs.read_text())["enabled"],[])
+        self.assertEqual(tx.status()["enhancements"]["enabled"],["uncapped-walking-xp"])
+        b=a["session"]["transfer"]
+        payload={"schema":1,"kind":"walk_result","walk_id":b["walk_id"],"departure_sha256":b["departure_sha256"],
+                 "total_steps":12000,"watts":600,"items":[],"captures":[],"friend_gifts":[]}
+        key=bytes.fromhex(a["pair_key"])
+        self.result.write_text(json.dumps(authenticate({**payload,"enhancements":{"schema":1,"enabled":[]}},key)))
+        self.cli(*self.return_args(),ok=False)
+        self.assertFalse(self.returned.exists())
+        self.result.write_text(json.dumps(authenticate(payload,key)))
+        self.cli(*self.return_args())
+        self.assertEqual(HGSSSave.read(self.returned).mon(18,30).inspect()["experience"],27625)
+        self.assertEqual(self.source.read_bytes(),self.original)
+
     def test_actual_desktop_receive_export_and_return(self):
         app=os.environ.get("OPENWALKER_SMOKE_EXE")
         fixture_exe=os.environ.get("OPENWALKER_TRANSFER_SMOKE")
@@ -150,7 +178,7 @@ class Workflow(unittest.TestCase):
         self.cli(*self.return_args())
         self.cli(*self.return_args())
         out=HGSSSave.read(self.returned)
-        self.assertEqual(out.mon(18,30).inspect()["experience"],27625)
+        self.assertEqual(out.mon(18,30).inspect()["experience"],17576)
         self.assertEqual(out.walker["watts"],642)
         self.assertEqual(struct.unpack_from("<4H",out.general,BAG),(236,1,83,1))
         self.assertEqual([out.mon(18,n).species for n in (1,2,3)], [25,25,25])

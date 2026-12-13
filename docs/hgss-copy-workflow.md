@@ -33,6 +33,12 @@ python3 tools/hgss_save.py inspect host/original.sav
 
 ### 1. Send from the host
 
+List optional rules before departure with `python3 tools/hgss_transfer.py enhancements`.
+New walks default to authentic XP (at most one level). To enable uncapped
+walking experience, add `--enhancement uncapped-walking-xp` to the Send
+command. The host locks the chosen rules in the private journal before
+departure; the walker result cannot change them. See [enhancement options](walk-enhancements.md).
+
 ```sh
 python3 tools/hgss_transfer.py send host/original.sav --box 1 --slot 3 --course 0 --journal host/walk.json --out host/departed.sav --activation exchange/activation.json
 ```

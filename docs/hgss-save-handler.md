@@ -87,7 +87,7 @@ repository.
    and reject already-outgoing Pokémon, wrong source, invalid checksums,
    stale or conflicting save, and existing destination path.
 3. **Implemented for supported generated fixtures:** return the same
-   Pokémon identity with uncapped stroll XP (up to level 100), friendship,
+   Pokémon identity with original one-level-per-stroll XP (or opt-in uncapped XP up to level 100), friendship,
    ordinary bag and friend-gift items, native step and Watt progress,
    one eligible ordinary course unlock, and native stock HGSS captures
    with Pokédex registration in a single verified write. Interrupted
@@ -210,8 +210,11 @@ the departure baseline separately. Watts here are the remaining earned
 balance, not the HGSS save's previous cumulative total. Captures are **indices
 0–2** into the immutable selected session encounters, not arbitrary Pokémon
 records supplied by the sender. Items and friend gifts must belong to the
-retained route; capacity bounds are checked. The return logic, not the result, derives XP/friendship and native captured data. It preserves Isaac's requested
-uncapped stroll XP, subject to the original game's species level 100 maximum.
+retained route; capacity bounds are checked. The return logic, not the result, derives XP/friendship and native captured data.
+New walks default to the original one-level-per-stroll reward. The optional
+uncapped walking XP enhancement lifts that per-walk limit but still caps
+at level 100. See [enhancement choices](walk-enhancements.md). Neither mode
+changes the companion's moves or species; the native stroll return does neither.
 
 A native durable save receipt uses `schema:1`, `kind:"save_receipt"`,
 `operation:"departure" | "return"`, the same walk ID, and the exact

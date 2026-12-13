@@ -131,10 +131,12 @@ def _friendship_after_level(friendship,plain):
     return min(255,friendship+increment)
 
 
-def companion_rewards(raw,steps):
+def companion_rewards(raw,steps,*,uncapped_walking_xp=False):
     """Preserve all native PK4 fields except XP, friendship and checksum."""
     if type(steps) is not int or not 0<=steps<=COUNTER_LIMIT:
         raise ValueError("invalid stroll step count")
+    if type(uncapped_walking_xp) is not bool:
+        raise ValueError("invalid walking XP rule")
     decoded=decrypt_pk4(raw)
     if decoded is None:
         raise ValueError("empty outgoing PK4")
@@ -144,8 +146,11 @@ def companion_rewards(raw,steps):
     growth=personal_table()[mon.species][2]
     start_exp=u32(decoded,0x10)
     old_level=get_level(growth,start_exp)
-    # One XP per accepted step, no per-stroll level cap; still cap at L100.
-    new_exp=min(experience(growth,100),start_exp+steps)
+    # Native ov112_021EE8BC caps the accepted XP at the exact next-level
+    # threshold, not the final XP before a second level. Level 100 gains none.
+    # The explicitly selected enhancement alone lifts this per-walk cap.
+    cap=experience(growth,100 if uncapped_walking_xp else min(100,old_level+1))
+    new_exp=min(cap,start_exp+steps)
     new_level=get_level(growth,new_exp)
     friendship=decoded[0x14]
     for _ in range(new_level-old_level):

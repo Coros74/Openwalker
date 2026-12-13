@@ -16,6 +16,7 @@ from .hgss import HGSSSave, PK4_SIZE
 from .capture_fixture import CaptureContext
 from .native_fixture import stage_native_departure, return_native_fixture, trainer_identity
 from .preview import prepare
+from .enhancements import policy, validate_policy, legacy_policy, UNCAPPED_WALKING_XP
 from .source import (Mutation, SaveSource, authenticate, verified, canonical, sha,
                      hexadecimal, read_bytes, durable_file)
 
@@ -49,6 +50,24 @@ def pending(record):
 
 def pending_record(m):
     return {"operation":m.operation,"before":m.before,"after":m.after,"image":encode_blob(m.image)}
+
+
+def enhancement_policy(record):
+    """Validate the host's locked departure rules; never read return preferences.
+
+    Legacy schema-1 journals had no policy and always used uncapped XP.
+    New schema-2 journals must include a signed policy bound to this walk.
+    """
+    if record["schema"]==1:
+        if "enhancement_rules" in record:
+            raise ValueError("legacy journal has unexpected enhancement rules")
+        return legacy_policy()
+    payload=verified(record.get("enhancement_rules"),key_of(record))
+    expected={"schema":1,"kind":"walk_enhancement_rules","walk_id":record["walk_id"],
+              "departure_sha256":record["departed_sha256"],"policy":payload.get("policy")}
+    if canonical(payload)!=canonical(expected):
+        raise ValueError("enhancement rules belong to another walk")
+    return validate_policy(payload["policy"])
 
 
 def validate_result(payload,record):
@@ -105,7 +124,7 @@ class WalkTransfer:
                 obj[k]=v
             return obj
         r=json.loads(read_bytes(self.path,JOURNAL_LIMIT),object_pairs_hook=unique)
-        if (type(r) is not dict or type(r.get("schema")) is not int or r.get("schema")!=1 or
+        if (type(r) is not dict or type(r.get("schema")) is not int or r.get("schema") not in (1,2) or
             not hexadecimal(r.get("walk_id"),32) or r.get("phase") not in
             ("departing","walking","returning","complete")):
             raise ValueError("invalid host journal")
@@ -117,6 +136,7 @@ class WalkTransfer:
         binding=r["session"]["transfer"]
         if binding!={"schema":1,"walk_id":r["walk_id"],"departure_sha256":r["departed_sha256"]}:
             raise ValueError("journal session binding differs")
+        enhancement_policy(r)
         def verify_receipt(name,operation,before,after):
             expected={"schema":1,"kind":"save_receipt","operation":operation,
                       "walk_id":r["walk_id"],"before_sha256":before,"after_sha256":after}
@@ -144,8 +164,9 @@ class WalkTransfer:
             raise ValueError("host journal exceeds size limit")
         durable_file(self.path,data,replace=replace)
 
-    def begin(self,source:SaveSource,box,slot,course,*,seed,sprite_pack=None):
+    def begin(self,source:SaveSource,box,slot,course,*,seed,sprite_pack=None,enhancements=()):
         """Stage a new outgoing copy; nothing is delivered or activated."""
+        selected_policy=policy(enhancements)
         with self.locked():
             if self.path.exists():
                 raise ValueError("walk journal already exists")
@@ -164,7 +185,7 @@ class WalkTransfer:
             session["transfer"]={"schema":1,"walk_id":walk_id,"departure_sha256":m.after}
             raw=save.mon(box,slot).raw
             prior=save.walker
-            record={"schema":1,"phase":"departing","walk_id":walk_id,
+            record={"schema":2,"phase":"departing","walk_id":walk_id,
                     "key":secrets.token_hex(32),"trainer_id":trainer_identity(save),
                     "original_pk4":encode_blob(raw),"original_box":box,"original_slot":slot,
                     "course":course,"prior_state":prior["state"],"prior_box":prior["original_box"],
@@ -172,6 +193,9 @@ class WalkTransfer:
                     "departure_counter":staged.counter,
                     "native_seed":seed if type(seed) is int and 0<=seed<86400 else None,
                     "session":session,"pending":pending_record(m)}
+            rule_payload={"schema":1,"kind":"walk_enhancement_rules","walk_id":walk_id,
+                          "departure_sha256":m.after,"policy":selected_policy}
+            record["enhancement_rules"]=authenticate(rule_payload,key_of(record))
             self._save(record,replace=False)
             return walk_id
 
@@ -204,8 +228,10 @@ class WalkTransfer:
         """Return only non-secret transaction metadata for the host CLI."""
         with self.locked():
             r=self._load()
-            return {k:r[k] for k in ("phase","walk_id","source_sha256","departed_sha256",
+            info={k:r[k] for k in ("phase","walk_id","source_sha256","departed_sha256",
                 "return_before","return_after","return_slot","capture_slots","result_hash","return_kind") if k in r}
+            info["enhancements"]=enhancement_policy(r)
+            return info
 
     def stage_recovery(self,source:SaveSource):
         """Recover original companion without any walk rewards or remote device."""
@@ -256,7 +282,8 @@ class WalkTransfer:
                 original_box=r["original_box"],original_slot=r["original_slot"],
                 prior_state=r["prior_state"],prior_box=r["prior_box"],prior_course=r["prior_course"],
                 total_steps=payload["total_steps"],watts=payload["watts"],items=payload["items"],
-                friend_gifts=payload["friend_gifts"],captures=payload["captures"],capture_context=capture_context)
+                friend_gifts=payload["friend_gifts"],captures=payload["captures"],capture_context=capture_context,
+                uncapped_walking_xp=UNCAPPED_WALKING_XP in enhancement_policy(r)["enabled"])
             m=Mutation("return",r["walk_id"],snapshot.hash,changed.data)
             r.update(phase="returning",pending=pending_record(m),
                      return_before=m.before,return_after=m.after,

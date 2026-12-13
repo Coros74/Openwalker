@@ -125,7 +125,8 @@ def verify_native_return(save, expected_trainer, expected_pk4, course, original_
 
 def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
                           original_box, original_slot, prior_state, prior_box, prior_course,
-                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=(),capture_context=None, recovery=False):
+                          total_steps=0,watts=0,items=(),friend_gifts=(),captures=(),capture_context=None, recovery=False,
+                          uncapped_walking_xp=False):
     """Experimental captured and companion return; one indivisible image."""
     from .reward_fixture import companion_rewards, apply_bag_rewards, apply_native_progress
     from .capture_fixture import make_captures, register_capture
@@ -152,7 +153,7 @@ def return_native_fixture(save, *, expected_trainer, expected_pk4, course,
     # whole operation before the pending image can be staged or published.
     if recovery and (total_steps or watts or items or friend_gifts or captures):
         raise ValueError("recovery cannot grant walk rewards")
-    returned_pk4=expected_pk4 if recovery else companion_rewards(expected_pk4,total_steps)
+    returned_pk4=expected_pk4 if recovery else companion_rewards(expected_pk4,total_steps,uncapped_walking_xp=uncapped_walking_xp)
     captured=make_captures(save,course,captures,capture_context,expected_pk4)
     if captured:
         existing={save.mon(b,s).raw for b,s in occupied_slots(save)}

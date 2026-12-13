@@ -75,6 +75,56 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(json.loads(run.stdout),payload)
         return payload
 
+    def _simulate_legacy_journal(self):
+        # Exact old schema shape: the original implementation lacked the
+        # policy envelope entirely and used uncapped XP for every walk.
+        legacy=json.loads(self.journal.read_text())
+        legacy["schema"]=1
+        del legacy["enhancement_rules"]
+        self.journal.write_text(json.dumps(legacy),encoding="ascii")
+        self.tx=WalkTransfer(self.journal)
+
+    def test_legacy_resume_and_return_preserves_uncapped_rule(self):
+        self._simulate_legacy_journal()
+        self.assertEqual(self.tx.status()["enhancements"]["enabled"],["uncapped-walking-xp"])
+        with self.assertRaises(OSError): self.tx.deliver_departure(LoseReceipt(self.source))
+        activation=self.activate()
+        payload=self.result(activation)
+        payload["total_steps"]=12000
+        ret=CopySaveSource(self.departed,self.returned)
+        self.tx.stage_return(ret,authenticate(payload,activation["key"]))
+        self.tx.deliver_return(ret)
+        self.assertEqual(HGSSSave.read(self.returned).mon(18,30).inspect()["experience"],27625)
+
+    def test_legacy_recovery_preserves_original_record(self):
+        self._simulate_legacy_journal()
+        self.activate()
+        ret=CopySaveSource(self.departed,self.returned)
+        self.tx.stage_recovery(ret)
+        self.tx.deliver_return(ret)
+        self.assertEqual(HGSSSave.read(self.returned).mon(18,30).raw,self.original)
+        self.assertEqual(self.tx.status()["enhancements"]["enabled"],["uncapped-walking-xp"])
+
+    def test_host_policy_is_departure_bound_and_authenticated(self):
+        original=json.loads(self.journal.read_text())
+        self.assertEqual(original["schema"],2)
+        self.assertEqual(self.tx.status()["enhancements"]["enabled"],[])
+        for kind in ("missing","tampered","wrong_walk","unknown","downgrade"):
+            changed=json.loads(json.dumps(original))
+            if kind=="missing":del changed["enhancement_rules"]
+            elif kind=="tampered":changed["enhancement_rules"]["payload"]["policy"]["enabled"]=["uncapped-walking-xp"]
+            elif kind=="downgrade":changed["schema"]=1
+            else:
+                p=changed["enhancement_rules"]["payload"]
+                if kind=="wrong_walk":p["walk_id"]="0"*32
+                else:p["policy"]["enabled"]=["unrecognized"]
+                changed["enhancement_rules"]=authenticate(p,bytes.fromhex(changed["key"]))
+            self.journal.write_text(json.dumps(changed),encoding="ascii")
+            with self.assertRaises(ValueError):self.tx.deliver_departure(self.source)
+            self.assertFalse(self.departed.exists())
+        self.journal.write_text(json.dumps(original),encoding="ascii")
+        self.activate()
+
     def test_copy_roundtrip_lost_receipts_and_replay(self):
         self.assertFalse(self.departed.exists())
         with self.assertRaises(ValueError): self.tx.activation()
@@ -228,12 +278,12 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I",out.general,0x78)[0],9999)
         self.assertEqual(struct.unpack_from("<4H",out.general,BAG),(236,3,83,1))
         mon=out.mon(*pos)
-        self.assertEqual(mon.inspect()["experience"],23625)
-        self.assertEqual(mon.level,28)
-        self.assertEqual(mon.inspect()["friendship"],105)
+        self.assertEqual(mon.inspect()["experience"],17576)
+        self.assertEqual(mon.level,26)
+        self.assertEqual(mon.inspect()["friendship"],97)
         expected=bytearray(decrypt_pk4(self.original))
-        struct.pack_into("<I",expected,0x10,23625)
-        expected[0x14]=105
+        struct.pack_into("<I",expected,0x10,17576)
+        expected[0x14]=97
         dec=mon.data
         self.assertEqual(dec[:6]+dec[8:],expected[:6]+expected[8:])
         self.assertEqual(out.data[:SECTOR],current[:SECTOR])
@@ -312,7 +362,7 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(tx.deliver_return(source),receipt)
         with self.assertRaises(ValueError):tx.stage_return(source,envelope)
         out=HGSSSave.read(self.returned)
-        self.assertEqual(out.mon(18,30).inspect()["experience"],27625)
+        self.assertEqual(out.mon(18,30).inspect()["experience"],17576)
         self.assertEqual(out.walker["steps"],135456)
         self.assertEqual(out.walker["watts"],642)
         self.assertEqual(struct.unpack_from("<4H",out.general,BAG),(236,1,83,1))

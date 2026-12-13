@@ -13,6 +13,7 @@ import subprocess
 from save_handler.source import (CopySaveSource, authenticate, canonical, durable_file,
     hexadecimal, read_bytes, sha, verified)
 from save_handler.transfer import WalkTransfer, RESULT_FIELDS
+from save_handler.enhancements import available, policy, load_preferences, save_preferences
 
 PACKAGE_LIMIT=256*1024
 
@@ -73,6 +74,35 @@ def output_matches(path,digest):
         raise ValueError("expected committed output copy missing or changed")
 
 
+def enhancement_options(args):
+    """List supported choices; optionally save explicitly selected preferences."""
+    if args.save_preferences and not (args.authentic or args.enhancement):
+        raise ValueError("saving preferences requires explicit --authentic or --enhancement selection")
+    selected=policy(args.enhancement or ())
+    if args.preferences:
+        selected=load_preferences(args.preferences)
+    if args.save_preferences:
+        save_preferences(args.save_preferences,selected)
+    options=[{"id":item.id,"title":item.title,"description":item.description,
+              "enabled":item.id in selected["enabled"],"default":False}
+             for item in available()]
+    if args.json:
+        print(json.dumps({"policy":selected,"options":options},indent=2))
+    else:
+        print("Enhancements (all off by default; new walks use original rules):")
+        for item in options:
+            print(f"[{'x' if item['enabled'] else ' '}] {item['id']}: {item['title']} — {item['description']}")
+        print("Selection: "+(", ".join(selected["enabled"]) or "Authentic (no enhancements)"))
+        if args.save_preferences:
+            print("Saved preferences for future walks only.")
+
+
+def selected_enhancements(args):
+    if args.enhancement_preferences:
+        return load_preferences(args.enhancement_preferences)["enabled"]
+    return policy(args.enhancement or ())["enabled"]
+
+
 def send(args):
     distinct(args.save,args.out,args.journal,args.activation)
     tx=WalkTransfer(args.journal)
@@ -83,7 +113,8 @@ def send(args):
         now=datetime.now()
         seed=now.hour*3600+now.minute*60+now.second if args.seed is None else args.seed
         if not 0<=seed<86400: raise ValueError("native seed must be seconds since midnight (0-86399)")
-        tx.begin(source,args.box,args.slot,args.course,seed=seed,sprite_pack=args.sprite_pack)
+        tx.begin(source,args.box,args.slot,args.course,seed=seed,sprite_pack=args.sprite_pack,
+                 enhancements=selected_enhancements(args))
     info=tx.status()
     if info["phase"] not in ("departing","walking"):
         raise ValueError("departure no longer active")
@@ -92,6 +123,7 @@ def send(args):
     tx.deliver_departure(source)
     output_matches(args.out,info["departed_sha256"])
     publish(args.activation,activation_bundle(tx))
+    print("Walk rules locked: "+(", ".join(info["enhancements"]["enabled"]) or "Authentic (no enhancements)"))
     print("Departure copy committed. Keep the journal and save files on the host.")
     print("Send ONLY the confidential activation package to the walker.")
 
@@ -200,6 +232,11 @@ def main():
                 for name in ("box","slot","course"): p.add_argument("--"+name,type=int,required=True)
                 p.add_argument("--seed",type=int)
                 p.add_argument("--sprite-pack",type=Path)
+                rules=p.add_mutually_exclusive_group()
+                rules.add_argument("--enhancement",action="append",choices=[x.id for x in available()],
+                                   help="enable a named enhancement (repeat for multiple)")
+                rules.add_argument("--authentic",action="store_true",help="disable all optional enhancements (default)")
+                rules.add_argument("--enhancement-preferences",type=Path,help="read explicit saved preferences")
         else:
             p.add_argument("--receipt",type=Path,required=True)
             if command=="return": p.add_argument("--result",type=Path,required=True)
@@ -211,9 +248,17 @@ def main():
         elif command=="export": p.add_argument("--out",type=Path,required=True)
         else: p.add_argument("receipt",type=Path)
         if command!="ack": p.add_argument("--app",type=Path,required=True)
+    p=sub.add_parser("enhancements",help="list or save pre-walk enhancement choices")
+    rules=p.add_mutually_exclusive_group()
+    rules.add_argument("--enhancement",action="append",choices=[x.id for x in available()])
+    rules.add_argument("--authentic",action="store_true")
+    rules.add_argument("--preferences",type=Path,help="show the selection from existing preferences")
+    p.add_argument("--save-preferences",type=Path,help="save explicitly selected rules for later walks")
+    p.add_argument("--json",action="store_true",help="machine-readable options for a graphical picker")
     a=parser.parse_args()
     try:
-        if a.action in ("send","resume-send"): send(a)
+        if a.action=="enhancements": enhancement_options(a)
+        elif a.action in ("send","resume-send"): send(a)
         elif a.action=="receive": receive(a)
         elif a.action=="export": export(a)
         elif a.action=="ack": ack(a)

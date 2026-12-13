@@ -31,7 +31,7 @@ class RewardTests(unittest.TestCase):
         for i in range(32):
             plain,raw=pk4((i<<13)+123)
             self.assertEqual(companion_rewards(raw,0),raw)
-            new=companion_rewards(raw,5000)
+            new=companion_rewards(raw,5000,uncapped_walking_xp=True)
             dec=decrypt_pk4(new)
             # Pikachu starts level 25, gains two levels with 5000 steps.
             # Friendship 91 -> 96 -> 101 plus native >=5000 bonus.
@@ -50,11 +50,11 @@ class RewardTests(unittest.TestCase):
         struct.pack_into("<H",p,0x7E,3002)
         struct.pack_into("<H",p,0x44,8)
         raw=encrypt_pk4(p)
-        decoded=decrypt_pk4(companion_rewards(raw,5000))
+        decoded=decrypt_pk4(companion_rewards(raw,5000,uncapped_walking_xp=True))
         # (5+luxury+egg)*1.5=10, then (3+luxury+egg)*1.5=7, then +1.
         self.assertEqual(decoded[0x14],117)
         self.assertEqual(u32(decoded,0x10),20625)
-        capped=decrypt_pk4(companion_rewards(raw,COUNTER_LIMIT))
+        capped=decrypt_pk4(companion_rewards(raw,COUNTER_LIMIT,uncapped_walking_xp=True))
         self.assertEqual(u32(capped,0x10),experience("medium_fast",100))
         self.assertEqual(capped[0x14],255)
         struct.pack_into("<I",p,0x10,experience("medium_fast",100))
@@ -64,6 +64,38 @@ class RewardTests(unittest.TestCase):
         at100=decrypt_pk4(companion_rewards(encrypt_pk4(p),5000))
         self.assertEqual(at100[0x14],201)
         self.assertEqual(u32(at100,0x10),1000000)
+
+    def test_authentic_next_level_threshold_and_friendship(self):
+        plain,raw=pk4(123)
+        # Start level 25. Native gain caps at the exact level-26 threshold.
+        remaining=experience("medium_fast",26)-u32(plain,0x10)
+        for steps in (0,1,remaining-1,remaining,remaining+1,5000,COUNTER_LIMIT):
+            result=decrypt_pk4(companion_rewards(raw,steps))
+            self.assertEqual(u32(result,0x10),min(u32(plain,0x10)+steps,experience("medium_fast",26)))
+            self.assertEqual(result[0x14],91+(5 if steps>=remaining else 0)+(1 if steps>=5000 else 0))
+            expected=bytearray(plain)
+            struct.pack_into("<I",expected,0x10,u32(result,0x10))
+            expected[0x14]=result[0x14]
+            self.assertEqual(result[:6]+result[8:],expected[:6]+expected[8:])
+        # Non-threshold starting XP, all six curves, level 99 and 100.
+        from save_handler.hgss import personal_table
+        species_by_growth={}
+        for species,metadata in personal_table().items():
+            species_by_growth.setdefault(metadata[2],species)
+        self.assertEqual(len(species_by_growth),6)
+        for growth,species in species_by_growth.items():
+            p=bytearray(plain)
+            struct.pack_into("<H",p,8,species)
+            for level in (5,99,100):
+                start=experience(growth,level)+(3 if level<100 else 0)
+                struct.pack_into("<I",p,0x10,start)
+                original=encrypt_pk4(p)
+                end=decrypt_pk4(companion_rewards(original,COUNTER_LIMIT))
+                self.assertEqual(u32(end,0x10),experience(growth,min(level+1,100)))
+                self.assertEqual(end[0x14],91+(5 if level<100 else 0)+1)
+                # No new moves, evolution, or any unrelated native fields.
+                self.assertEqual(end[8:10],p[8:10])
+                self.assertEqual(end[0x28:0x30],p[0x28:0x30])
 
     def test_bag_sort_stacking_and_unrelated_bytes(self):
         g=bytearray(HGSSSave(fixture()).general)
