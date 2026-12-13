@@ -19,6 +19,21 @@ public class AndroidSmoke {
         int[] pixels=new int[96*64];
         check(NativeWalker.frame(33,false,pixels));
         check(java.util.Arrays.stream(pixels).distinct().count()>1);
+        int before=pixels[6*96+7]; // blank interior of original home clock
+        byte[] theme=("{\"schema\":1,\"icons\":{\"home.clock\":\""+ "3".repeat(180)+"\"}}")
+            .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        check(NativeWalker.theme(theme,false)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[6*96+7]==before);
+        check(NativeWalker.theme(theme,true)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[6*96+7]!=before);
+        check(NativeWalker.theme("{}".getBytes(java.nio.charset.StandardCharsets.US_ASCII),true)!=null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[6*96+7]!=before);
+        check(NativeWalker.theme(null,true)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[6*96+7]==before);
         check(NativeWalker.press(1));
         check(NativeWalker.takeSound()>0);
         check(NativeWalker.tone(3).length==800);

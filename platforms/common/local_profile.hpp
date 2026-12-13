@@ -1,6 +1,7 @@
 #pragma once
 #include "pwx/walker.hpp"
 #include "pwx/session.hpp"
+#include "pwx/ui_theme.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -36,6 +37,10 @@ std::optional<LocalProfile> decodeProfile(const ProfileBytes& bytes,std::size_t 
 std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
     const char* base,const char* incoming,bool incomingOptional,
     std::string_view legacyOrDemo,std::string& error);
+
+// Optional local visual theme. Missing or invalid returns null; error is
+// nonempty only for invalid data. Never alter profile/session files.
+std::unique_ptr<UiTheme> loadUiTheme(const std::string& path,std::string& error);
 
 // Non-destructive branding/path compatibility. An unreadable existing
 // file is treated as present so callers don't silently start a new walk.

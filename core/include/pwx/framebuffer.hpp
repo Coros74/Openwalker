@@ -24,6 +24,8 @@ struct SpriteView {
     bool valid() const noexcept;
 };
 
+class UiTheme;
+
 class Framebuffer {
 public:
     using Pixels = std::array<Shade, kScreenWidth * kScreenHeight>;
@@ -38,9 +40,12 @@ public:
     static int textWidth(std::string_view value, int scale = 1) noexcept;
     const Pixels& pixels() const noexcept { return pixels_; }
     Shade at(int x, int y) const noexcept;
+    void setUiTheme(const UiTheme* theme) noexcept { theme_=theme; }
+    const UiTheme* uiTheme() const noexcept { return theme_; }
 
 private:
     Pixels pixels_{};
+    const UiTheme* theme_=nullptr; // borrowed device-local visual assets
 };
 
 // Platforms can map LCD shades to their native color format.

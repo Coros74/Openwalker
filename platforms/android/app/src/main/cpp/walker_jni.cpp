@@ -36,6 +36,7 @@ struct Runtime {
     std::string base;
     platform::LocalProfile profile;
     std::unique_ptr<WalkSession> session;
+    std::unique_ptr<UiTheme> theme;
     std::unique_ptr<WalkerGame> game;
     AndroidAudio audio;
     AndroidSteps steps;
@@ -74,6 +75,8 @@ struct Runtime {
         game=std::make_unique<WalkerGame>(session->view());
         if(!game->restore(profile.walker)) return "Invalid walker profile.";
         game->setAudioOutput(&audio);
+        theme=platform::loadUiTheme(base+".theme.json",error);
+        framebuffer.setUiTheme(theme.get());
         time();
         // A new registration starts at an observed hardware baseline.
         // Do not claim steps when our service was stopped or killed.
@@ -101,6 +104,27 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,
     } catch(const std::exception&) {
         return env->NewStringUTF("Unable to initialize walker.");
     }
+}
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_theme(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
+    if(!ready())return env->NewStringUTF("Walker is not ready.");
+    if(!bytes){
+        if(apply){runtime->framebuffer.setUiTheme(nullptr);runtime->theme.reset();}
+        return nullptr;
+    }
+    const auto length=env->GetArrayLength(bytes);
+    if(length<=0 || static_cast<std::size_t>(length)>kMaxUiThemeBytes)return env->NewStringUTF("Theme file size outside limit.");
+    try {
+        std::string doc(static_cast<std::size_t>(length),'\0'),error;
+        env->GetByteArrayRegion(bytes,0,length,reinterpret_cast<jbyte*>(doc.data()));
+        if(env->ExceptionCheck())return nullptr;
+        auto theme=parseUiTheme(doc,error);
+        if(!theme)return env->NewStringUTF(error.c_str());
+        if(apply){
+            runtime->theme=std::move(theme);
+            runtime->framebuffer.setUiTheme(runtime->theme.get());
+        }
+        return nullptr;
+    } catch(const std::exception&){return env->NewStringUTF("Could not load theme.");}
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_save(JNIEnv*,jclass) {
     if(!ready()) return JNI_FALSE;

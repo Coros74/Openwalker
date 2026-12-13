@@ -1,4 +1,5 @@
 #include "pwx/radar_view.hpp"
+#include "pwx/ui_theme.hpp"
 #include <cstdio>
 namespace pwx {
 namespace {
@@ -12,7 +13,7 @@ void message(Framebuffer& out,std::string_view a,std::string_view b={}) noexcept
     center(out,b.empty()?53:50,a); if(!b.empty()) center(out,57,b);
 }
 void hp(Framebuffer& out,int x,int y,int n) noexcept {
-    for(int i=0;i<4;++i) out.fill(x+i*8,y,7,4,i<n?Shade::Ink:Shade::Light);
+    for(int i=0;i<4;++i) drawUiIcon(out,i<n?UiIcon::BattleHpFull:UiIcon::BattleHpEmpty,x+i*8,y);
 }
 void scaleHalf(Framebuffer& out,SpriteView sprite,int x,int y) noexcept {
     if(!sprite.valid()) return;
@@ -36,32 +37,18 @@ std::string_view outcomeLabel(BattleOutcome value) noexcept {
 }
 void drawEncounterIcon(Framebuffer& out,int x,int y,const Encounter& e) noexcept {
     if (!e.species) return;
-    // Original placeholder silhouette; actual species art supplied later.
-    out.fill(x+7,y+4,18,15,Shade::Ink);
-    out.fill(x+4,y+8,24,11,Shade::Mid);
-    out.fill(x+8,y+5,17,12,Shade::Light);
-    out.fill(x+8,y+1,4,6,Shade::Ink);
-    out.fill(x+20,y+1,4,6,Shade::Ink);
-    out.fill(x+20,y+9,2,2,Shade::Ink);
-    out.fill(x+8,y+19,5,3,Shade::Ink);
-    out.fill(x+21,y+19,5,3,Shade::Ink);
+    drawUiIcon(out,UiIcon::EncounterFallback,x,y);
 }
 void drawRadar(Framebuffer& out,const RadarGame& game) noexcept {
     out.clear();
     constexpr int xs[4]={8,16,56,64};
     for(int i=0;i<4;++i) {
         const int x=xs[i], y=(i%2)*24;
-        for(int j=0;j<9;++j) {
-            int h=7+(j%3)*3;
-            out.fill(x+1+j*3,y+23-h,2,h,Shade::Ink);
-            out.put(x+j*3,y+23-h,Shade::Mid);
-        }
-        out.fill(x,y+23,30,1,Shade::Ink);
-        if(i==game.cursor() && game.phase()!=RadarPhase::Escaped) out.text(x-7,y+15,">");
+        drawUiIcon(out,UiIcon::RadarGrass,x,y);
+        if(i==game.cursor() && game.phase()!=RadarPhase::Escaped) drawUiIcon(out,UiIcon::NavRight,x-7,y+15);
         if(i==game.visiblePatch()) {
-            out.fill(x+12,y,15,9,Shade::Background);
-            const auto marks=game.round()<2?"!":game.round()==2?"!!":"!!!";
-            out.text(x+13,y+1,marks);
+            const auto indicator=game.round()<2?UiIcon::RadarOne:game.round()==2?UiIcon::RadarTwo:UiIcon::RadarThree;
+            drawUiIcon(out,indicator,x+12,y);
         }
     }
     switch(game.phase()) {
@@ -81,7 +68,7 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
             const auto group=encounterIndex(entries,inventory.slots()[i]);
             if(group>=0 && wild[group].valid()) out.blit(wild[group],i*32,20);
             else drawEncounterIcon(out,i*32,20,inventory.slots()[i]);
-            if(i==game.replacementSlot()) out.fill(i*32+8,43,16,2,Shade::Ink);
+            if(i==game.replacementSlot()) drawUiIcon(out,UiIcon::BattleReplace,i*32+8,43);
         }
         message(out,inventory.slots()[game.replacementSlot()].name,"CONFIRM OR LEFT");
         return;
@@ -101,8 +88,7 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
     case BattlePhase::Choose: message(out,outcomeLabel(game.outcome()),"ATK  CATCH  EVADE"); break;
     case BattlePhase::Action: message(out,outcomeLabel(game.outcome())); break;
     case BattlePhase::Shake: case BattlePhase::Caught:
-        out.fill(19,33,12,11,Shade::Ink); out.fill(21,35,8,7,Shade::Light);
-        out.fill(19,38,12,2,Shade::Ink);
+        drawUiIcon(out,UiIcon::BattleBall,19,33);
         if(game.phase()==BattlePhase::Caught) message(out,game.opponent().name,"CAUGHT!");
         else {
             char s[16]{}; std::snprintf(s,sizeof(s),"SHAKES: %d",game.shakes());

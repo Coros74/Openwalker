@@ -123,6 +123,12 @@ Choose an installed directory or manifest using `--sprite-pack` on
 `tools/hgss_save.py preview`. The generic `tools/build_session.py` accepts
 a directory or manifest, and an explicit `--route-sprite` if applicable.
 
+## Walker interface theme
+
+The optional `ui` field in a sprite pack names individually replaceable static walker
+icons. See [UI themes](ui-theme.md) for the local, independent theme manifest,
+platform loading and editable source format. It never changes session content.
+
 ## Local menu music
 
 [Host-menu music import](menu-music.md) is a separate local configuration.

@@ -1,6 +1,7 @@
 #include "pwx/walker.hpp"
 #include "pwx/dowsing_view.hpp"
 #include "pwx/radar_view.hpp"
+#include "pwx/ui_theme.hpp"
 #include <cstdio>
 #include <array>
 #include <algorithm>
@@ -26,63 +27,29 @@ void outline(Framebuffer& fb, int x, int y, int w, int h) noexcept {
     fb.fill(x, y, w, 1, Shade::Ink); fb.fill(x, y+h-1, w, 1, Shade::Ink);
     fb.fill(x, y, 1, h, Shade::Ink); fb.fill(x+w-1, y, 1, h, Shade::Ink);
 }
-// Eight-pixel original-style slot markers, using newly drawn placeholder art.
+// Discrete interface icons use named, replaceable visual slots. Empty
+// inventory markers remain intentionally blank as in the default renderer.
 void bagIcon(Framebuffer& fb,int x,int y,bool filled) noexcept {
-    if(!filled) return;
-    outline(fb,x+1,y+2,6,6);
-    fb.fill(x+3,y,2,2,Shade::Ink);
-    fb.fill(x+3,y+4,2,2,Shade::Mid);
+    if(filled) drawUiIcon(fb,UiIcon::BagFilled,x,y);
 }
 void creatureIcon(Framebuffer& fb,int x,int y,bool filled) noexcept {
-    if(!filled) return;
-    outline(fb,x,y+1,8,7);fb.fill(x+1,y+4,6,1,Shade::Ink);
-    fb.fill(x+3,y+3,2,3,Shade::Ink);
+    if(filled) drawUiIcon(fb,UiIcon::CreatureFilled,x,y);
 }
 void bagCursor(Framebuffer& fb,int x,int y,bool blink) noexcept {
-    if(!blink) return;
-    fb.fill(x+1,y+1,6,1,Shade::Ink);
-    fb.fill(x+2,y+2,4,1,Shade::Ink);
-    fb.fill(x+3,y+3,2,2,Shade::Ink);
+    if(blink) drawUiIcon(fb,UiIcon::BagCursor,x,y);
 }
 void batteryIcon(Framebuffer& fb,int x) noexcept {
-    // Occupies the same corner/8x8 area as the low-battery LCD glyph.
-    fb.fill(x,0,8,8,Shade::Background);
-    outline(fb,x+1,1,6,6);
-    fb.fill(x+7,3,1,2,Shade::Ink);
-    fb.fill(x+2,4,1,2,Shade::Ink);
+    drawUiIcon(fb,UiIcon::BatteryLow,x,0);
 }
 void homeIcons(Framebuffer& fb) noexcept {
-    outline(fb, 6, 5, 15, 12);
-    fb.fill(15, 8, 1, 6, Shade::Ink);
-    fb.fill(12, 12, 4, 2, Shade::Ink);
-    fb.fill(15, 8, 3, 1, Shade::Ink);
-    outline(fb, 3, 55, 7, 7);
-    fb.fill(3, 58, 7, 1, Shade::Ink);
-    fb.fill(6, 57, 1, 3, Shade::Ink);
-    outline(fb, 15, 55, 6, 7);
-    fb.fill(17, 53, 2, 2, Shade::Ink);
+    drawUiIcon(fb,UiIcon::HomeClock,6,5);
+    drawUiIcon(fb,UiIcon::HomeSteps,3,55);
+    drawUiIcon(fb,UiIcon::HomeWatts,15,53);
 }
-// Original 16x16 placeholder pictograms, each in its own 16px menu slot.
-void pictogram(Framebuffer& fb, int index, int x, int y) noexcept {
-    switch (index) {
-    case kRadar:
-        outline(fb,x+2,y+3,12,10); fb.fill(x+7,y+2,2,12,Shade::Ink);
-        fb.fill(x+1,y+7,14,2,Shade::Ink); break;
-    case kDowsing:
-        fb.fill(x+2,y+10,12,3,Shade::Ink); fb.fill(x+5,y+7,8,3,Shade::Mid);
-        fb.fill(x+8,y+2,2,5,Shade::Ink); break;
-    case kConnect:
-        outline(fb,x+1,y+5,6,8); outline(fb,x+9,y+5,6,8);
-        fb.fill(x+7,y+7,2,2,Shade::Mid); break;
-    case kTrainer:
-        outline(fb,x+1,y+3,14,11); fb.fill(x+3,y+5,3,5,Shade::Ink);
-        fb.fill(x+8,y+5,5,1,Shade::Mid); fb.fill(x+8,y+8,5,1,Shade::Mid); break;
-    case kInventory:
-        outline(fb,x+3,y+5,10,10); outline(fb,x+6,y+2,4,5); fb.fill(x+4,y+9,8,2,Shade::Mid); break;
-    case kSettings:
-        outline(fb,x+4,y+4,8,8); fb.fill(x+7,y+1,2,14,Shade::Ink);
-        fb.fill(x+1,y+7,14,2,Shade::Ink); fb.fill(x+6,y+6,4,4,Shade::Background); break;
-    }
+void pictogram(Framebuffer& fb,int index,int x,int y) noexcept {
+    constexpr std::array<UiIcon,6> icons{UiIcon::MenuRadar,UiIcon::MenuDowsing,
+        UiIcon::MenuConnect,UiIcon::MenuTrainer,UiIcon::MenuInventory,UiIcon::MenuSettings};
+    if(index>=0 && index<static_cast<int>(icons.size()))drawUiIcon(fb,icons[index],x,y);
 }
 } // namespace
 
@@ -611,9 +578,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             }
         }
         if(offer_!=SocialEvent::None) {
-            out.fill(4,2,24,17,Shade::Background); outline(out,4,2,24,17);
-            out.text(13,6,offer_==SocialEvent::Bored?"...":"!",offer_==SocialEvent::Bored?1:2);
-            out.fill(24,19,2,3,Shade::Ink);
+            drawUiIcon(out,offer_==SocialEvent::Bored?UiIcon::SocialBored:UiIcon::SocialExclaim,4,2);
         }
         out.fill(2, 48, kScreenWidth - 4, 1, Shade::Ink);
         homeIcons(out);
@@ -621,15 +586,14 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         break;
     case Screen::Menu:
         centered(out, 4, kMenu[static_cast<std::size_t>(selected_)]);
-        out.text(1, 4, "<");
-        out.text(92, 4, ">");
+        drawUiIcon(out,UiIcon::NavLeft,1,4);
+        drawUiIcon(out,UiIcon::NavRight,92,4);
         for (int i=0; i<6; ++i) {
             const int x=i*16;
             const int y=21+(i==2||i==3?4:i==1||i==4?2:0);
             if (i==selected_) {
-                out.fill(x+7,y-6,3,2,Shade::Ink);
-                out.fill(x+8,y-4,1,2,Shade::Ink);
-                out.fill(x+1,y+17,14,1,Shade::Ink);
+                drawUiIcon(out,UiIcon::MenuTop,x+7,y-6);
+                drawUiIcon(out,UiIcon::MenuBottom,x+1,y+17);
             }
             pictogram(out,i,x,y);
         }
@@ -652,7 +616,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             centered(out,28,"LIFETIME STEPS");
             number(out,93,40,walk_.elapsedHours,2);
             centered(out,54,"HOURS");
-            out.text(91,57,">");
+            drawUiIcon(out,UiIcon::NavRight,91,57);
             break;
         }
         if(trainerPage_==TrainerPage::Reward) {
@@ -660,12 +624,12 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             outline(out,0,32,96,32);
             centered(out,36,"CONGRATULATIONS!");
             centered(out,47,"REWARD UNLOCKED");
-            out.text(91,57,">");
+            drawUiIcon(out,UiIcon::NavRight,91,57);
             break;
         }
         centered(out, 3, "TRAINER CARD");
-        out.text(1,3,"<");
-        if(historyPage_<static_cast<int>(walk_.history.size())) out.text(92,3,">");
+        drawUiIcon(out,UiIcon::NavLeft,1,3);
+        if(historyPage_<static_cast<int>(walk_.history.size())) drawUiIcon(out,UiIcon::NavRight,92,3);
         if (historyPage_ == 0) {
             out.text(4,12,"TRAINER:");
             out.text(4,20,trainerName_);
@@ -690,8 +654,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         break;
     case Screen::Inventory: {
         centered(out,1,"POKEMON ITEMS");
-        out.text(1,1,"<");
-        if(inventoryPage_+1<inventoryCount() || peers_.giftCount()) out.text(92,1,">");
+        drawUiIcon(out,UiIcon::NavLeft,1,1);
+        if(inventoryPage_+1<inventoryCount() || peers_.giftCount()) drawUiIcon(out,UiIcon::NavRight,92,1);
         const auto slot=inventorySlot();
         const int frame=pokemonFrame();
         creatureIcon(out,8,24,walkingPokemon_);
@@ -739,13 +703,13 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         break;
     case Screen::Settings:
         centered(out,5,"SETTINGS");
-        out.text(1,5,"<");
+        drawUiIcon(out,UiIcon::NavLeft,1,5);
         out.text(8,20,"SOUND"); out.text(56,20,"CONTRAST");
         outline(out,settingsSelected_==0?6:54,17,42,12);
         if(settingsPage_==SettingsPage::Volume) {
-            constexpr std::array<std::string_view,3> levels{"OFF","LOW","HIGH"};
+            constexpr std::array<UiIcon,3> levels{UiIcon::VolumeOff,UiIcon::VolumeLow,UiIcon::VolumeHigh};
             for(int i=0;i<3;++i) {
-                out.text(i*32+7,44,levels[i]);
+                drawUiIcon(out,levels[i],i*32+3,39);
                 if(i==settings_.volume) outline(out,i*32+3,39,26,15);
             }
         } else if(settingsPage_==SettingsPage::Contrast) {
@@ -753,7 +717,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
                 const int x=8+8*i;
                 out.fill(x,41,7,12,static_cast<Shade>(i*3/9));
                 out.text(x+2,54,std::string_view("0123456789"+i,1));
-                if(i==settings_.contrast) out.text(x+2,33,">");
+                if(i==settings_.contrast) drawUiIcon(out,UiIcon::NavRight,x+2,33);
             }
         } else centered(out,44,"CHOOSE SETTING");
         if(settingsPage_!=SettingsPage::Select) centered(out,59,"CONFIRM TO SAVE");
@@ -788,13 +752,13 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             else centered(out,37,socialEvent_==SocialEvent::Watts50?"50 WATTS":socialEvent_==SocialEvent::Watts20?"20 WATTS":"10 WATTS");
             centered(out,50,"FOUND!");
         }
-        if(frame==0) out.text(91,57,">");
+        if(frame==0) drawUiIcon(out,UiIcon::NavRight,91,57);
         break;
     }
     case Screen::FriendInventory:
         centered(out,1,"FRIEND ITEMS");
-        out.text(1,1,"<");
-        if(friendPage_+1<static_cast<int>(peers_.giftCount())) out.text(92,1,">");
+        drawUiIcon(out,UiIcon::NavLeft,1,1);
+        if(friendPage_+1<static_cast<int>(peers_.giftCount())) drawUiIcon(out,UiIcon::NavRight,92,1);
         for(int i=0;i<static_cast<int>(kFriendSlots);++i) {
             const int x=16+(i%5)*8,y=24+(i/5)*16;
             bagIcon(out,x,y,peers_.gifts[i]!=0);
@@ -829,7 +793,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         } else {
             constexpr std::array<std::string_view,4> text{"ARRIVING","HELLO!","PLAYING","A PRESENT!"};
             centered(out,47,text[phase]);
-            if(phase==2) for(int i=0;i<peerGift_.notes;++i) out.text(28+i*8,9,"*");
+            if(phase==2) for(int i=0;i<peerGift_.notes;++i) drawUiIcon(out,UiIcon::PeerNote,28+i*8,9);
         }
         break;
     }

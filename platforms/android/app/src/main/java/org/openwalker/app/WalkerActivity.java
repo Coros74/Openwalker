@@ -26,10 +26,15 @@ import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.util.AtomicFile;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, THEME_REQUEST = 22;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
     private final AudioTrack[] tones = new AudioTrack[4];
@@ -109,11 +114,70 @@ public final class WalkerActivity extends Activity {
         tracking.setAllCaps(false);
         tracking.setText("Start walking");
         tracking.setOnClickListener(view -> toggleWalking());
-        layout.addView(tracking, new LinearLayout.LayoutParams(-1, dp(48)));
+        LinearLayout controls=new LinearLayout(this);
+        controls.addView(tracking,new LinearLayout.LayoutParams(0,dp(48),2));
+        Button theme=new Button(this);
+        theme.setAllCaps(false);
+        theme.setText("Theme");
+        theme.setOnClickListener(view -> chooseTheme());
+        controls.addView(theme,new LinearLayout.LayoutParams(0,dp(48),1));
+        layout.addView(controls);
         setContentView(layout);
         layout.requestApplyInsets();
         lastFrame = lastSave = SystemClock.elapsedRealtime();
         updateStatus();
+    }
+
+    private AtomicFile themeFile() {
+        return new AtomicFile(new File(getFilesDir(),"walker.theme.json"));
+    }
+
+    private void chooseTheme() {
+        new AlertDialog.Builder(this).setTitle("Walker appearance")
+            .setItems(new String[]{"Import theme JSON","Restore default icons"},(dialog,choice)->{
+                if(choice==0) {
+                    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.setType("*/*");intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(intent,THEME_REQUEST);
+                } else {
+                    themeFile().delete();
+                    NativeWalker.theme(null,true);
+                }
+            }).show();
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request!=THEME_REQUEST || result!=RESULT_OK || data==null || data.getData()==null)return;
+        try {
+            byte[] bytes;
+            try (InputStream in=getContentResolver().openInputStream(data.getData());
+                 ByteArrayOutputStream output=new ByteArrayOutputStream()) {
+                if(in==null)throw new java.io.IOException("Unable to read selected file.");
+                byte[] buffer=new byte[4096];
+                for(int n;(n=in.read(buffer))!=-1;){
+                    if(output.size()+n>65536)throw new java.io.IOException("Theme is larger than 64 KiB.");
+                    output.write(buffer,0,n);
+                }
+                bytes=output.toByteArray();
+            }
+            String error=NativeWalker.theme(bytes,false);
+            if(error!=null)throw new java.io.IOException(error);
+            AtomicFile file=themeFile();
+            FileOutputStream stream=file.startWrite();
+            try {
+                stream.write(bytes);
+                file.finishWrite(stream);
+            } catch(java.io.IOException e) {
+                file.failWrite(stream);
+                throw e;
+            }
+            error=NativeWalker.theme(bytes,true);
+            if(error!=null)throw new java.io.IOException(error);
+        } catch(Exception e) {
+            new AlertDialog.Builder(this).setTitle("Theme not imported")
+                .setMessage(e.getMessage()).setPositiveButton("OK",null).show();
+        }
     }
 
     private Button key(String label, String description, int id) {

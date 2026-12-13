@@ -1,0 +1,42 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
+from ui_theme import compile_theme,validate_theme,write_author_assets,slot_specs
+
+
+class UiThemeTests(unittest.TestCase):
+    def test_author_template_and_bad_asset(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            paths=write_author_assets(root)
+            self.assertEqual(len(paths),len(slot_specs()))
+            (root/"manifest.json").write_text(json.dumps({"schema":1,"ui":paths}))
+            expected=json.loads((ROOT/"examples/ui-theme.json").read_text())
+            self.assertEqual(compile_theme(root),expected)
+            (root/paths["menu.radar"]).write_text("bad pixels")
+            with self.assertRaises(ValueError):compile_theme(root)
+            with self.assertRaises(ValueError):validate_theme({"schema":1,"icons":{"unknown":"0"}})
+
+    def test_actual_desktop_snapshot(self):
+        exe=os.environ.get("OPENWALKER_SMOKE_EXE")
+        if not exe:self.skipTest("desktop executable required")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            custom=root/"theme.json"
+            custom.write_text(json.dumps({"schema":1,"icons":{"home.clock":"3"*180}}))
+            env={**os.environ,"SDL_VIDEODRIVER":"dummy","SDL_AUDIODRIVER":"dummy"}
+            for name,args in (("default",[]),("custom",["--theme",str(custom)])):
+                subprocess.run([exe,*args,"--snapshot",str(root/(name+".bmp"))],env=env,check=True,timeout=30)
+            self.assertNotEqual((root/"default.bmp").read_bytes(),(root/"custom.bmp").read_bytes())
+            actual=subprocess.run([exe,"--dump-theme"],capture_output=True,check=True,text=True)
+            self.assertEqual(json.loads(actual.stdout),json.loads((ROOT/"examples/ui-theme.json").read_text()))
+
+
+if __name__=="__main__":unittest.main()

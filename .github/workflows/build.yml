@@ -29,6 +29,8 @@ jobs:
         run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_hgss_save.py
       - name: Verify fixture transaction through the actual C++ return encoder
         run: OPENWALKER_TRANSFER_SMOKE="$PWD/build/pwx_transfer_tests" python3 -m unittest discover -s tests -p test_save_transfer.py
+      - name: Render actual desktop theme replacement
+        run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_ui_theme.py
       - name: Round trip through real desktop export and host copy-only CLI
         run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" OPENWALKER_TRANSFER_SMOKE="$PWD/build/pwx_transfer_tests" python3 -m unittest discover -s tests -p test_hgss_workflow.py
       - name: Fetch pinned independent PKHeX legality oracle (test only)

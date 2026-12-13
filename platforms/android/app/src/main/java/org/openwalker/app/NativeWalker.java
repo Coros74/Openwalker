@@ -5,6 +5,7 @@ final class NativeWalker {
     static { System.loadLibrary("openwalker"); }
     static native String init(String filesDir);
     static native boolean save();
+    static native String theme(byte[] document, boolean apply);
     static native boolean resetCounter();
     static native boolean sample(long total);
     static native boolean press(int button);

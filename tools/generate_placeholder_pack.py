@@ -16,7 +16,7 @@ This is original OpenWalker placeholder artwork, not extracted game graphics.
 
 - Every National species ID 1–493 uses the same original little creature,
   but has its own individually replaceable frame files.
-- The folder layout matches the extractor: large/, small/, box/, and routes/.
+- The folder layout matches the extractor: large/, small/, box/, ui/, and routes/.
   Filenames use NNN-0 and NNN-1 for animation frames 0 and 1.
   In this template, the base species index is National ID minus one;
   the extractor's real archive indices can differ, so always use manifest.json.
@@ -24,6 +24,9 @@ This is original OpenWalker placeholder artwork, not extracted game graphics.
 - Optional full-color box icons have two 32×32 RGBA8 frames and use the .rgba
   format: 32 rows of 32 RRGGBBAA pixels. The PNG previews preserve color/alpha.
   Older packs without box icons fall back to centered small art.
+- The ui/ directory contains individually named editable walker UI icons.
+  Compile a standalone walker.theme.json with tools/ui_theme.py; they remain
+  independent of the walk session.
 - Eight original 32×24 route backgrounds cover HGSS background IDs 1–8.
 - All canonical artwork is indexed TXT (0 = light background, 1 = light shade,
   2 = mid shade, 3 = dark ink, . = transparent). Exactly one row per line.
@@ -162,8 +165,10 @@ def generate(out):
                   "small":[f"small/{i-1:03d}-{f}.txt" for f in range(2)],
                   "box":[f"box/{i-1:03d}-{f}.rgba" for f in range(2)]}
                  for i in range(1,494)]
+        from ui_theme import write_author_assets
+        ui=write_author_assets(out)
         (out/"manifest.json").write_text(json.dumps({"schema":1,"species_namespace":"national",
-                 "entries":entries},indent=2)+"\n",encoding="ascii")
+                 "entries":entries,"ui":ui},indent=2)+"\n",encoding="ascii")
         backgrounds={}
         for i in range(1,9):
             name=f"routes/background-{i}.txt"

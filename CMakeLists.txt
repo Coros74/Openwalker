@@ -7,6 +7,7 @@ option(PWX_WITH_HGSS_DEMO "Include the optional built-in HGSS demo catalog" ON)
 
 add_library(pwx_core
     core/src/framebuffer.cpp
+    core/src/ui_theme.cpp
     core/src/walker.cpp
     core/src/walk_state.cpp
     core/src/demo_assets.cpp
@@ -99,12 +100,15 @@ if(PWX_BUILD_TESTS)
     add_executable(pwx_transfer_tests tests/transfer_tests.cpp)
     target_link_libraries(pwx_transfer_tests PRIVATE pwx_local_profile)
     add_test(NAME pwx_transfer COMMAND pwx_transfer_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json)
+    add_executable(pwx_ui_theme_tests tests/ui_theme_tests.cpp)
+    target_link_libraries(pwx_ui_theme_tests PRIVATE pwx_core)
+    add_test(NAME pwx_ui_theme COMMAND pwx_ui_theme_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-theme.json ${CMAKE_CURRENT_SOURCE_DIR}/examples/custom-session.json)
     if(MSVC)
         # Regression fixtures keep many complete walkers and checkpoints live
         # at once. Reserve more stack for these test executables only.
         foreach(target pwx_tests pwx_dowsing_tests pwx_radar_tests pwx_course_tests
                 pwx_profile_tests pwx_settings_tests pwx_social_tests pwx_diary_tests
-                pwx_menu_tests pwx_peer_tests pwx_session_tests pwx_transfer_tests)
+                pwx_menu_tests pwx_peer_tests pwx_session_tests pwx_transfer_tests pwx_ui_theme_tests)
             target_link_options(${target} PRIVATE /STACK:4194304)
         endforeach()
     endif()

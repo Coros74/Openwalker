@@ -1,4 +1,5 @@
 #include "pwx/session.hpp"
+#include "pwx/ui_theme.hpp"
 #include <map>
 #include <vector>
 #include <limits>
@@ -173,6 +174,27 @@ void writeEncounter(std::string& s,const Encounter& e) {
     for(std::size_t i=0;i<e.moves.size();++i) { if(i)s+=',';s+=std::to_string(e.moves[i]); }
     s+="],\"shiny\":";s+=e.shiny?"true":"false";if(e.fixedFacing) s+=",\"fixed_facing\":true";s+=',';field(s,"minimum_steps",e.minimumSteps);s+=',';field(s,"chance",e.chance);s+='}';
 }
+}
+std::unique_ptr<UiTheme> parseUiTheme(std::string_view json,std::string& error) {
+    error.clear();
+    const auto fail=[&](const char* why)->std::unique_ptr<UiTheme>{error=why;return {};};
+    if(json.empty() || json.size()>kMaxUiThemeBytes)return fail("theme file size outside limit");
+    Json root;
+    std::uint32_t schema=0;
+    if(!Parser(json).parse(root) || root.kind!=Json::Kind::Object || root.obj.size()!=2 ||
+       !number(root.at("schema"),schema) || schema!=1)return fail("invalid UI theme schema");
+    const auto* icons=root.at("icons");
+    if(!icons || icons->kind!=Json::Kind::Object || icons->obj.size()>kUiIconCount)return fail("invalid UI icon table");
+    auto theme=std::make_unique<UiTheme>();
+    for(const auto& entry:icons->obj){
+        std::size_t i=0;
+        while(i<kUiIconCount && kUiIconSpecs[i].name!=entry.first)++i;
+        if(i==kUiIconCount)return fail("unknown UI icon slot");
+        const auto& spec=kUiIconSpecs[i];
+        auto& frame=theme->pixels_[i];frame.resize(static_cast<std::size_t>(spec.width*spec.height));
+        if(!pixels(&entry.second,frame))return fail("invalid UI icon dimensions or pixels");
+    }
+    return theme;
 }
 std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error) {
     error.clear();

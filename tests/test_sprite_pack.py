@@ -29,9 +29,9 @@ class SpritePackTests(unittest.TestCase):
             pack=generate(root/"original")
             info=validate(pack)
             self.assertEqual(info,{"species_namespace":"national","entries":493,
-                             "species":493,"assets":2966,"backgrounds":8,"box_entries":493})
+                             "species":493,"assets":2966+37,"backgrounds":8,"box_entries":493,"ui_icons":37})
             self.assertEqual({d.name for d in pack.iterdir() if d.is_dir()},
-                             {"large","small","box","routes"})
+                             {"large","small","box","ui","routes"})
             self.assertTrue((pack/"large/000-0.png").is_file() and
                             (pack/"small/492-1.png").is_file())
             data=parse_pack(pack)
@@ -58,6 +58,7 @@ class SpritePackTests(unittest.TestCase):
             self.assertEqual(len(session["route"]["art"]),768)
             self.assertEqual(len(session["companion"]["art"]["large"][1]),3072)
             self.assertTrue(all(len(e["art"]["small"][0])==768 for e in session["encounters"]))
+            self.assertNotIn("ui",session)
             self.assertNotIn("box",session["companion"]["art"])
             self.assertTrue(all("box" not in e["art"] for e in session["encounters"]))
             self.assertEqual(box_artwork({"species":25},parse_pack(installed)),box_artwork({"species":25},data))

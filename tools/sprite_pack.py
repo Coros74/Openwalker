@@ -13,6 +13,7 @@ import zipfile
 
 from build_session import parse_pack, raster, within
 from box_art import rgba_frame
+from ui_theme import slot_specs
 from route_data import label, load_json
 
 MAX_FILES = 20000
@@ -125,6 +126,13 @@ def inspect_manifest(manifest):
             for name in entry[size]:
                 asset(name,w,h,color=size=="box")
 
+    ui=raw.get("ui",{})
+    if type(ui) is not dict:raise ValueError("invalid UI icon mapping")
+    specs=slot_specs()
+    for name,value in ui.items():
+        if name not in specs:raise ValueError(f"unknown UI icon slot {name}")
+        asset(value,*specs[name])
+
     index_path=manifest.parent/"route-backgrounds.json"
     route_index=None
     if index_path.exists():
@@ -141,7 +149,7 @@ def inspect_manifest(manifest):
     return {"species_namespace":namespace,"entries":len(parsed),
             "species":len({e["species"] for e in parsed}),
             "assets":len(paths),"backgrounds":len(route_index["backgrounds"]) if route_index else 0,
-            "box_entries":box_selectors},raw,route_index,paths
+            "box_entries":box_selectors,"ui_icons":len(ui)},raw,route_index,paths
 
 
 def validate(source):

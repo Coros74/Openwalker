@@ -312,7 +312,7 @@ int sessionOperation(const char* base,const char* incoming,bool exporting) {
     return store.save(profile)?0:1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession) {
+int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession, const char* themePath) {
     SimulatedSteps stepSource;
     SDLController controller(stepSource);
     SDLAudio audio;
@@ -363,6 +363,13 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     if(!game.restore(profile.walker)) return 1;
     game.setAudioOutput(&audio);
     pwx::Framebuffer framebuffer;
+    std::unique_ptr<pwx::UiTheme> theme;
+    const auto path=themePath?std::string(themePath):profilePath?std::string(profilePath)+".theme.json":std::string{};
+    if(!path.empty()){
+        theme=pwx::platform::loadUiTheme(path,error);
+        if(!error.empty())std::fprintf(stderr,"UI theme ignored; using default: %s\n",error.c_str());
+        framebuffer.setUiTheme(theme.get());
+    }
     if (dowsingSnapshot) { game.press(pwx::Button::Right); game.press(pwx::Button::Right); game.press(pwx::Button::Confirm); }
     pwx::platform::SystemClock clock;
     if(auto time=clock.now()) game.observeTime(*time);
@@ -485,17 +492,19 @@ int main(int argc, char** argv) {
     bool initialize=false, exporting=false, explicitSteps=false;
     const char* explicitProfile=nullptr;
     const char* incomingSession=nullptr;
+    const char* themePath=nullptr;
     bool explicitCourse=false;
     const char* snapshot=nullptr;
     std::uint8_t selected=0;
     std::uint32_t steps=367;
     const auto usage=[] {
-        std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--snapshot FILE | --snapshot-dowsing FILE]\n"
+        std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--theme FILE] [--snapshot FILE | --snapshot-dowsing FILE]\n"
                             "       OpenWalker --initialize-session --profile BASE --session FILE\n"
                             "       OpenWalker --export-result --profile BASE\n"
-                            "       OpenWalker --list-courses\n");
+                            "       OpenWalker --dump-theme | --list-courses\n");
         return 2;
     };
+    if(argc==2 && std::string_view(argv[1])=="--dump-theme"){std::puts(pwx::defaultUiThemeJson().c_str());return 0;}
     if(argc==2 && std::string_view(argv[1])=="--list-courses") {
 #if PWX_WITH_HGSS_DEMO
         for(const auto& course:pwx::hgss::courses()) {
@@ -516,6 +525,7 @@ int main(int argc, char** argv) {
             if(snapshot || i+1>=argc) return usage();
             snapshot=argv[++i]; dowsingSnapshot=arg=="--snapshot-dowsing"; continue;
         }
+        if(arg=="--theme") {if(themePath || i+1>=argc)return usage();themePath=argv[++i];if(!*themePath)return usage();continue;}
         if(arg=="--session") {
             if(incomingSession || i+1>=argc) return usage();
             incomingSession=argv[++i]; if(!*incomingSession) return usage(); demoOverride=true; continue;
@@ -546,7 +556,7 @@ int main(int argc, char** argv) {
         return usage();
     }
     if(initialize || exporting) {
-        if(initialize==exporting || !explicitProfile || smoke || snapshot || explicitCourse || explicitSteps ||
+        if(initialize==exporting || !explicitProfile || smoke || snapshot || explicitCourse || explicitSteps || themePath ||
            (initialize && !incomingSession) || (exporting && incomingSession)) return usage();
         return sessionOperation(explicitProfile,incomingSession,exporting);
     }
@@ -585,7 +595,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"Walk already sealed for return; retain this profile until confirmed.\n");
         else {
             SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-            result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession);
+            result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession,themePath);
         }
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());

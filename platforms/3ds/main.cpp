@@ -198,6 +198,9 @@ int main() {
     game.setAudioOutput(&audio);
     ThreeDSController controller;
     pwx::Framebuffer screen;
+    auto theme=pwx::platform::loadUiTheme(base+".theme.json",error);
+    if(!error.empty()) std::printf("Ignoring invalid UI theme: %s\n",error.c_str());
+    screen.setUiTheme(theme.get());
     pwx::platform::SystemClock clock;
     const auto readSteps=[&] {
         if(auto time=clock.now()) game.observeTime(*time);
