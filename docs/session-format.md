@@ -143,7 +143,7 @@ roots are rejected. No new manifest or new proprietary format is required.
   form/gender/shiny specificity independently for each frame size; missing
   entries fall back to the session artwork. Earlier imported ZIPs work on
   restart, without re-extraction. The full sprites/box icons/routes and
-  optional menu track are saved for the future graphical picker. An activated
+  optional menu track are available in the Android graphical save preview. An activated
   walk retains its pinned art.
   ZIP only the desired components to update individual assets. Earlier
   loose-file imports remain installed. **Restore default assets…** groups the

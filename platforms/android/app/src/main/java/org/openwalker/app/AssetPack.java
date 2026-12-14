@@ -161,11 +161,16 @@ final class AssetPack {
      * app update/restart: the complete pack was retained already.
      */
     static byte[] encounterFrames(File manifest,int[] keys) throws Exception {
+        return SpeciesArt.encounterFrames(spriteSelectors(manifest),keys,
+                (path,width,height)->readFrame(manifest.getParentFile(),path,width,height));
+    }
+
+    static List<SpeciesArt.Entry> spriteSelectors(File manifest) throws Exception {
         JSONObject doc=new JSONObject(new String(AssetArchive.read(manifest,1024*1024),StandardCharsets.UTF_8));
         number(doc,"schema",1,1);
         // HGSS demo stores National Dex species IDs; never interpret a
         // different content namespace with the same numeric identifiers.
-        if(!"national".equals(label(doc,"species_namespace",80)))return new byte[]{0};
+        if(!"national".equals(label(doc,"species_namespace",80)))return java.util.Collections.emptyList();
         JSONArray records=doc.getJSONArray("entries");
         if(records.length()<1 || records.length()>8192)throw new IOException("Invalid sprite manifest entry count.");
         List<SpeciesArt.Entry> selectors=new ArrayList<>();
@@ -179,10 +184,9 @@ final class AssetPack {
                 if(!(entry.get("shiny") instanceof Boolean))throw new IOException("Invalid shiny selector.");
                 shiny=entry.getBoolean("shiny")?1:0;
             }
-            selectors.add(new SpeciesArt.Entry(species,form,gender,shiny,paths(entry,"small"),paths(entry,"large")));
+            selectors.add(new SpeciesArt.Entry(species,form,gender,shiny,paths(entry,"small"),paths(entry,"large"),paths(entry,"box")));
         }
-        return SpeciesArt.encounterFrames(selectors,keys,
-                (path,width,height)->readFrame(manifest.getParentFile(),path,width,height));
+        return selectors;
     }
 
     private static String[] paths(JSONObject entry,String kind) throws Exception {
@@ -198,7 +202,7 @@ final class AssetPack {
         return paths;
     }
 
-    private static byte[] readFrame(File root,String path,int width,int height) throws IOException {
+    static byte[] readFrame(File root,String path,int width,int height) throws IOException {
         File file=new File(root,AssetArchive.path(path));
         if(!file.isFile() || file.length()>2*1024*1024)throw new IOException("Missing or oversized sprite: "+path);
         if(path.endsWith(".txt"))return SpeciesArt.indexedText(AssetArchive.read(file,8192),path,width,height);

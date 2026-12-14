@@ -3,7 +3,7 @@ An independent, open-source reimplementation of the Pokéwalker experience, desi
 
 ## Host save handler (HGSS preview)
 
-The new, separate host-side reader validates a local raw HGSS save, lists PC-box Pokémon
+The separate host-side reader validates a local raw HGSS save, lists PC-box Pokémon
 and unlocked courses, and creates a test session using your selected Pokémon and
 the [OpenWalker Extractor](https://github.com/Coros74/Openwalker-Extractor/releases/latest)
 sprite pack or a [custom/placeholder pack](docs/session-format.md#sprite-pack).
@@ -11,6 +11,15 @@ The [complete original placeholder template](https://github.com/Coros74/Openwalk
 `python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack`;
 validate and import external assets from a single Extractor ZIP with `tools/asset_pack.py`, or use `tools/sprite_pack.py` for only sprite art. The host tools run offline with Python 3.10+ on Windows and Linux. It **never modifies
 the source save** at this stage. See [save handler usage and safety design](docs/hgss-save-handler.md).
+
+On Android, tap **Save** beside the walker controls to choose a local save
+or prepare a send-to-device preview. Browse all 18 PC boxes, select an
+eligible Pokémon and unlocked course, and review the optional enhancements.
+The native C++ preview adapter is independent of the walker engine and
+agrees with the existing Python reference. Import a sprite pack to see
+the original box icons and route art, and optionally hear its menu track.
+This milestone is strictly read-only: no Pokémon is removed, no walk is
+activated, and no wireless transfer or live save write occurs.
 
 ## Single-file asset packs
 
@@ -21,7 +30,7 @@ menu track. Missing components leave previously imported components alone.
 The demo's companion and all three current route encounter species (including
 battle and caught-Pokémon inventory art), the route background, interface and
 sound updates appear immediately. Previously imported ZIPs are remapped automatically on app
-startup. The full sprite pack and music are retained for the future graphical host picker.
+startup. The full sprite pack and music also support the Android graphical save preview.
 For a partial custom pack, ZIP just the desired components. Previously installed
 loose-file artwork and sound settings continue to load. No ROM or save is imported by this operation.
 

@@ -16,6 +16,7 @@ jobs:
       - name: Validate canonical course files and session importer
         run: |
           python3 tools/generate_demo_catalog.py --check
+          python3 tools/generate_hgss_preview_growth.py --check
           python3 tools/generate_placeholder_pack.py --check-include
           python3 -m unittest discover -s tests -p "test_*.py"
       - name: Install SDL2
@@ -25,6 +26,8 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
+      - name: Cross-check native read-only HGSS save preview
+        run: python3 tests/check_native_save_preview.py build/pwx_hgss_preview_cli
       - name: Test HGSS preview through the actual desktop frontend
         run: OPENWALKER_SMOKE_EXE="$PWD/build/OpenWalker" python3 -m unittest discover -s tests -p test_hgss_save.py
       - name: Verify fixture transaction through the actual C++ return encoder

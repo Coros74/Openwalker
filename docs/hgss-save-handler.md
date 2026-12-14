@@ -30,7 +30,7 @@ are one-based; course IDs are the original zero-based IDs. `--json` prints
 structured inspector output locally. Omit `--sprite-pack` for built-in placeholder art, or
 [generate the complete editable placeholder pack](session-format.md#sprite-pack).
 Use `tools/sprite_pack.py import` to validate and install ZIPs or folders before
-selecting one. The player-facing import picker will use the same host API.
+selecting one. The Android read-only picker uses an equivalent portable C++ adapter, tested against this reference.
 `--seed` can make encounter selection repeatable in tests.
 
 **Preview is not transfer.** This stage does not remove the Pokémon from its
@@ -95,7 +95,8 @@ repository.
    unsupported custom encounters and unverified native seeds are refused
    as an entire return, without consuming any earned reward.
 4. **Copy-only desktop workflow:** send, receive, export, return, acknowledge and recover from separate host/walker directories. See [the testing guide](hgss-copy-workflow.md).
-5. Build a friendly box/course picker and separate platform transport adapters.
+5. Android now has a read-only graphical box/course picker and optional-enhancement preview.
+   Wire verified native departure/return/recovery transactions and separate platform transport adapters next.
    Other games can implement their own adapter and companion progression
    without changing the portable walker.
 
@@ -118,7 +119,7 @@ Generated fictional saves exercise both sectors, CRC corruption, mismatched
 sectors, all 32 shuffle bit values, all six experience curves, encrypted
 empty slots, eggs, exact source preservation, locked routes, sprite import
 and CLI output. Linux CI additionally runs the exported session through
-the real C++ SDL frontend. Testing on a real HGSS save copy remains required.
+the real C++ SDL frontend. A disposable English SoulSilver copy has since been verified in-game; native Android UI testing with a real copy remains required.
 
 ## Experimental transaction lifecycle (copy-only)
 
@@ -128,7 +129,8 @@ as a library, regression fixture and explicit separate-output desktop CLI, not a
 Do not use the internal fixture adapter on an actual cartridge, flashcart or
 personal emulator save in place. Use disposable copies as described above. Ordinary reward and supported captured Pokémon
 writes are verified on generated fixtures only. Full native hardware
-behavior and the player-facing source picker remain unverified/unfinished.
+behavior, live transactions and device-to-device communication remain unverified/unfinished.
+Android source selection and the box/course picker are read-only in this milestone.
 
 ### Boundaries
 

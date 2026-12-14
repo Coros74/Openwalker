@@ -41,6 +41,8 @@ public final class WalkerActivity extends Activity {
     private final int[] pixels = new int[96 * 64];
     private AudioTrack tone;
     private Lcd lcd;
+    private WalkerCase walkerCase;
+    private WalkerCaseStyle caseStyle;
     private Button tracking;
     private TextView status;
     private boolean initialized, visible, held, failed, refreshOnResume, importingPack;
@@ -107,7 +109,6 @@ public final class WalkerActivity extends Activity {
             NativeWalker.demoNoSleep(getSharedPreferences("walker-options",MODE_PRIVATE).getBoolean("demo_no_sleep",false));
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(Color.rgb(233, 237, 229));
         int padding = dp(8);
         layout.setPadding(padding, padding, padding, padding);
         // Android 15 enforces edge-to-edge for target 35. Keep all controls
@@ -125,21 +126,36 @@ public final class WalkerActivity extends Activity {
         layout.addView(lcd, new LinearLayout.LayoutParams(-1, 0, 1f));
         LinearLayout keys = new LinearLayout(this);
         keys.setOrientation(LinearLayout.HORIZONTAL);
-        keys.addView(key("◀", "Left", 0), new LinearLayout.LayoutParams(0, dp(54), 1));
-        keys.addView(key("●", "Confirm, hold to wake", 1), new LinearLayout.LayoutParams(0, dp(54), 1));
-        keys.addView(key("▶", "Right", 2), new LinearLayout.LayoutParams(0, dp(54), 1));
+        caseStyle=WalkerCaseStyle.fromId(getSharedPreferences("walker-options",MODE_PRIVATE).getString("case_style",null));
+        walkerCase=new WalkerCase(layout,keys,caseStyle);
+        addCaseKey(keys,"◀","Left",0);
+        addCaseKey(keys,"●","Confirm, hold to wake",1);
+        addCaseKey(keys,"▶","Right",2);
         layout.addView(keys);
         status = new TextView(this);
-        status.setTextColor(Color.rgb(48, 76, 59));
+        status.setTextColor(WalkerCase.INK);
         status.setTextSize(12);
         status.setGravity(android.view.Gravity.CENTER);
         layout.addView(status, new LinearLayout.LayoutParams(-1, -2));
         tracking = new Button(this);
         tracking.setAllCaps(false);
         tracking.setText("Start walking");
+        walkerCase.styleUtility(tracking,true);
         tracking.setOnClickListener(view -> toggleWalking());
         LinearLayout controls=new LinearLayout(this);
         controls.addView(tracking,new LinearLayout.LayoutParams(0,dp(48),1));
+        Button saves=new Button(this);
+        saves.setAllCaps(false);
+        saves.setText("Save");
+        saves.setContentDescription("Save and transfer");
+        saves.setPadding(0,0,0,0);saves.setMinWidth(0);
+        walkerCase.styleUtility(saves,false);
+        saves.setOnClickListener(view -> {
+            if(!importingPack)startActivity(new Intent(this,SaveHubActivity.class));
+        });
+        LinearLayout.LayoutParams saveSize=new LinearLayout.LayoutParams(dp(60),dp(48));
+        saveSize.setMarginStart(dp(6));
+        controls.addView(saves,saveSize);
         Button settings=new Button(this);
         settings.setAllCaps(false);
         settings.setText("⚙");
@@ -147,13 +163,57 @@ public final class WalkerActivity extends Activity {
         settings.setContentDescription("OpenWalker settings");
         settings.setPadding(0,0,0,0);
         settings.setMinWidth(dp(48));
+        walkerCase.styleUtility(settings,false);
         settings.setOnClickListener(view -> chooseSettings());
-        controls.addView(settings,new LinearLayout.LayoutParams(dp(56),dp(48)));
+        LinearLayout.LayoutParams gearSize=new LinearLayout.LayoutParams(dp(52),dp(48));
+        gearSize.setMarginStart(dp(6));
+        controls.addView(settings,gearSize);
         layout.addView(controls);
         setContentView(layout);
+        styleCaseSystemBars();
         layout.requestApplyInsets();
         lastFrame = lastSave = SystemClock.elapsedRealtime();
         updateStatus();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void styleCaseSystemBars() {
+        // Android 15 draws edge-to-edge over the case. Older Android versions
+        // paint opaque system bars, so color those to match the case too.
+        if(Build.VERSION.SDK_INT<35) {
+            getWindow().setStatusBarColor(caseStyle.upper);
+            getWindow().setNavigationBarColor(WalkerCase.LOWER);
+        }
+        if(Build.VERSION.SDK_INT>=30 && getWindow().getInsetsController()!=null)
+            getWindow().getInsetsController().setSystemBarsAppearance(0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+        else {
+            View decor=getWindow().getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+    }
+
+    private void addCaseKey(LinearLayout row,String glyph,String description,int id) {
+        Button button=key(glyph,description,id);
+        walkerCase.styleKey(button,id==1);
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(48),1);
+        size.setMargins(dp(3),dp(3),dp(3),dp(3));
+        row.addView(button,size);
+    }
+
+    private void chooseCaseStyle() {
+        WalkerCaseStyle[] styles=WalkerCaseStyle.values();
+        String[] labels=new String[styles.length];
+        for(int i=0;i<styles.length;i++)labels[i]=styles[i].label;
+        new AlertDialog.Builder(this).setTitle("Walker case")
+                .setSingleChoiceItems(labels,caseStyle.ordinal(),(dialog,choice)->{
+                    caseStyle=styles[choice];
+                    walkerCase.select(caseStyle);
+                    styleCaseSystemBars();
+                    getSharedPreferences("walker-options",MODE_PRIVATE)
+                            .edit().putString("case_style",caseStyle.id).apply();
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel",null).show();
     }
 
     private void chooseSettings() {
@@ -161,6 +221,7 @@ public final class WalkerActivity extends Activity {
         ArrayList<String> choices=new ArrayList<>();
         choices.add("Import OpenWalker asset pack (ZIP)");
         choices.add("Restore default assets…");
+        choices.add("Walker case: "+caseStyle.label);
         if(NativeWalker.canSetDemoNoSleep())
             choices.add("Demo No Sleep: "+(NativeWalker.noSleep()?"On — tap to disable":"Off — tap to enable"));
         new AlertDialog.Builder(this).setTitle("OpenWalker settings")
@@ -173,6 +234,8 @@ public final class WalkerActivity extends Activity {
             case 1:
                 chooseRestoreAssets();break;
             case 2:
+                chooseCaseStyle();break;
+            case 3:
                 if(NativeWalker.canSetDemoNoSleep()){
                     boolean enabled=!NativeWalker.noSleep();
                     if(NativeWalker.demoNoSleep(enabled)){
@@ -605,7 +668,6 @@ public final class WalkerActivity extends Activity {
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            canvas.drawColor(Color.rgb(233, 237, 229));
             int inset = dp(5);
             int width = getWidth() - inset * 2, height = getHeight() - inset * 2;
             if (width <= 0 || height <= 0) return;
@@ -614,7 +676,8 @@ public final class WalkerActivity extends Activity {
             int w = Math.round(96 * scale), h = Math.round(64 * scale);
             int x = (getWidth() - w) / 2, y = (getHeight() - h) / 2;
             paint.setColor(Color.rgb(36, 44, 38));
-            canvas.drawRect(x - inset, y - inset, x + w + inset, y + h + inset, paint);
+            canvas.drawRoundRect(x - inset, y - inset, x + w + inset, y + h + inset,
+                    dp(3),dp(3),paint);
             target.set(x, y, x + w, y + h);
             canvas.drawBitmap(bitmap, null, target, paint);
         }

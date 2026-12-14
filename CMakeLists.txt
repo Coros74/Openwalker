@@ -40,6 +40,14 @@ if(PWX_WITH_HGSS_DEMO OR PWX_BUILD_TESTS)
     target_link_libraries(pwx_hgss_content PUBLIC pwx_core)
 endif()
 
+# Host-side HGSS preview is never linked into the portable walker core.
+if(PWX_WITH_HGSS_DEMO OR PWX_BUILD_TESTS)
+    add_library(pwx_hgss_preview host/hgss/save_preview.cpp)
+    target_include_directories(pwx_hgss_preview PUBLIC host/include)
+    target_link_libraries(pwx_hgss_preview PRIVATE pwx_hgss_content)
+    target_compile_features(pwx_hgss_preview PUBLIC cxx_std_17)
+endif()
+
 add_library(pwx_local_profile platforms/common/local_profile.cpp)
 target_include_directories(pwx_local_profile PUBLIC platforms/common)
 target_link_libraries(pwx_local_profile PUBLIC pwx_core)
@@ -65,6 +73,8 @@ endif()
 
 if(PWX_BUILD_TESTS)
     enable_testing()
+    add_executable(pwx_hgss_preview_cli tests/native_save_preview_cli.cpp)
+    target_link_libraries(pwx_hgss_preview_cli PRIVATE pwx_hgss_preview)
     add_executable(pwx_tests tests/walker_tests.cpp)
     target_link_libraries(pwx_tests PRIVATE pwx_core pwx_hgss_content)
     add_test(NAME pwx_core COMMAND pwx_tests)

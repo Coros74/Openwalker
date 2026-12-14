@@ -10,10 +10,13 @@ import java.util.List;
 final class SpeciesArt {
     static final class Entry {
         final int species, form, gender, shiny; // -1 means wildcard (except species)
-        final String[] small, large;
+        final String[] small, large, box;
         Entry(int species,int form,int gender,int shiny,String[] small,String[] large){
+            this(species,form,gender,shiny,small,large,null);
+        }
+        Entry(int species,int form,int gender,int shiny,String[] small,String[] large,String[] box){
             this.species=species;this.form=form;this.gender=gender;this.shiny=shiny;
-            this.small=small;this.large=large;
+            this.small=small;this.large=large;this.box=box;
         }
         int specificity(){
             return (form<0?0:1)+(gender<0?0:1)+(shiny<0?0:1);
@@ -26,18 +29,20 @@ final class SpeciesArt {
         }
     }
 
-    private static String[] select(List<Entry> entries,int[] keys,int offset,boolean large) throws IOException {
+    enum Size { SMALL,LARGE,BOX }
+
+    static String[] select(List<Entry> entries,int[] keys,int offset,Size size) throws IOException {
         String[] best=null;
         int score=-1;
         boolean tied=false;
         for(Entry entry:entries){
-            String[] pair=large?entry.large:entry.small;
+            String[] pair=size==Size.BOX?entry.box:size==Size.LARGE?entry.large:entry.small;
             if(pair==null || !entry.matches(keys,offset))continue;
             int specificity=entry.specificity();
             if(specificity>score){best=pair;score=specificity;tied=false;}
             else if(specificity==score)tied=true;
         }
-        if(tied)throw new IOException("Ambiguous "+(large?"large":"small")+" sprite for species "+keys[offset]);
+        if(tied)throw new IOException("Ambiguous "+size.name().toLowerCase(java.util.Locale.ROOT)+" sprite for species "+keys[offset]);
         return best;
     }
 
@@ -53,7 +58,7 @@ final class SpeciesArt {
         int flags=0;
         for(int i=0;i<4;i++){
             boolean large=i==3;
-            String[] paths=select(entries,keys,Math.min(i,2)*4,large);
+            String[] paths=select(entries,keys,Math.min(i,2)*4,large?Size.LARGE:Size.SMALL);
             if(paths==null)continue;
             int w=large?64:32,h=large?48:24;
             if(paths.length!=2)throw new IOException("Expected exactly two sprite frames.");

@@ -43,6 +43,15 @@ public final class SpeciesArtSmoke {
         try{SpeciesArt.encounterFrames(pack,keys,(path,w,h)->new byte[]{'3'});
             throw new AssertionError("invalid frame size accepted");
         }catch(IOException expected){}
+        List<SpeciesArt.Entry> picker=List.of(
+            new SpeciesArt.Entry(16,-1,-1,-1,pair("small1"),null,pair("box1")),
+            new SpeciesArt.Entry(16,-1,0,-1,null,null,pair("box2")));
+        check(Arrays.equals(SpeciesArt.select(picker,keys,8,SpeciesArt.Size.BOX),pair("box2")),
+              "picker uses exact variant box icon");
+        check(Arrays.equals(SpeciesArt.select(picker,keys,8,SpeciesArt.Size.SMALL),pair("small1")),
+              "picker fallback uses independent small icon selector");
+        check(SpeciesArt.select(List.of(picker.get(0)),keys,0,SpeciesArt.Size.BOX)==null,
+              "absent box icon does not map unrelated species");
         byte[] indexed=SpeciesArt.indexedText("012.\r\n3.20\r\n".getBytes(StandardCharsets.US_ASCII),"sample.txt",4,2);
         check(Arrays.equals(indexed,"012.3.20".getBytes(StandardCharsets.US_ASCII)),"indexed frame preserves shades and mask");
         try{SpeciesArt.indexedText("012x\n3.20\n".getBytes(StandardCharsets.US_ASCII),"bad.txt",4,2);

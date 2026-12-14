@@ -184,8 +184,35 @@ The demo also uses the imported background for its active course from
 `route-backgrounds.json`, both on the walking screen and in Dowsing.
 Previously installed ZIPs are remapped on startup without reimporting.
 The full sprite pack and
-optional menu WAV are saved for the future Pokémon picker. The menu music is
-not played on the walker itself. Settings has just one asset import option;
+optional menu WAV are used by the save preview picker, not the walker LCD.
+The picker includes its own music toggle. Settings has just one asset import option;
 ZIP only the desired components to update individual assets. Existing loose-file
 imports remain installed. For independent resets, use **Restore default assets…**
 in Settings.
+
+
+### Walker case
+
+Open **Settings (gear) → Walker case** to choose the default red-and-white
+Poké Ball-inspired case or the Great Ball, Ultra Ball, or Master Ball palettes.
+The setting is saved on this device. It changes only the exterior, not the LCD,
+your step counter, save data, or imported artwork.
+
+
+### Read-only save and transfer preview
+
+Open **Save** beside Start walking. Choose **Local walk** or **Send to
+another device**, select a raw 512 KiB HGSS save using Android's file picker,
+and browse the 18 PC boxes. The importer validates both save sectors and
+each record. All eligible Pokémon have their actual imported box icons
+(animated), or walker-art/species-ID fallbacks. Eggs and corrupt slots
+cannot be selected. Only routes already marked unlocked by HGSS can be
+chosen. Review pre-walk No Sleep, uncapped XP and walking friendship options.
+A native outgoing companion blocks another departure.
+
+The screen is a **read-only preview** and does not activate the walk or
+edit any save. The whole save stays on the device; no network transport is
+enabled. Return/recovery and device-specific write access will be built on
+the separate verified transaction layer. The existing walker and background
+step tracking remain unchanged while browsing a save. Custom imported menu
+music loops only during the picker and can be muted independently.
