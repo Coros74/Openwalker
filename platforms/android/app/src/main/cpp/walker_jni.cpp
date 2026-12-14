@@ -146,7 +146,7 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_theme(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
     if(!ready())return env->NewStringUTF("Walker is not ready.");
     if(!bytes){
-        if(apply){runtime->framebuffer.setUiTheme(nullptr);runtime->theme.reset();}
+        if(apply){runtime->framebuffer.setUiTheme(nullptr);runtime->theme.reset();runtime->game->wakeAfterLocalConfiguration();}
         return nullptr;
     }
     const auto length=env->GetArrayLength(bytes);
@@ -160,13 +160,14 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_theme(JNIEnv* env
         if(apply){
             runtime->theme=std::move(theme);
             runtime->framebuffer.setUiTheme(runtime->theme.get());
+            runtime->game->wakeAfterLocalConfiguration();
         }
         return nullptr;
     } catch(const std::exception&){return env->NewStringUTF("Could not load theme.");}
 }
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_soundTheme(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
     if(!ready())return env->NewStringUTF("Walker is not ready.");
-    if(!bytes){if(apply){runtime->soundTheme.reset();runtime->audio.pending=0;}return nullptr;}
+    if(!bytes){if(apply){runtime->soundTheme.reset();runtime->audio.pending=0;runtime->game->wakeAfterLocalConfiguration();}return nullptr;}
     const auto length=env->GetArrayLength(bytes);
     if(length<=0||static_cast<std::size_t>(length)>kMaxSoundThemeBytes)return env->NewStringUTF("Sound theme file size outside limit.");
     try {
@@ -175,7 +176,7 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_soundTheme(JNIEnv
         if(env->ExceptionCheck())return nullptr;
         auto theme=parseSoundTheme(doc,error);
         if(!theme)return env->NewStringUTF(error.c_str());
-        if(apply){runtime->soundTheme=std::move(theme);runtime->audio.pending=0;}
+        if(apply){runtime->soundTheme=std::move(theme);runtime->audio.pending=0;runtime->game->wakeAfterLocalConfiguration();}
         return nullptr;
     }catch(const std::exception&){return env->NewStringUTF("Could not load sound theme.");}
 }
@@ -184,13 +185,20 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_canImportDemoArt
 }
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_demoArt(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
     if(!ready()||!runtime->canImportDemoArt())return env->NewStringUTF("Bulbasaur demo artwork is available only in the demo, not a transferred walk.");
-    if(!bytes)return runtime->demoArt({},apply)?nullptr:env->NewStringUTF("Unable to restore default artwork.");
+    if(!bytes){
+        if(!runtime->demoArt({},apply))return env->NewStringUTF("Unable to restore default artwork.");
+        if(apply)runtime->game->wakeAfterLocalConfiguration();
+        return nullptr;
+    }
     const auto n=env->GetArrayLength(bytes);
     if(n!=static_cast<jsize>(Runtime::demoArtBytes))return env->NewStringUTF("Expected two 64x48 and two 32x24 demo frames.");
     std::array<char,Runtime::demoArtBytes> data{};
     env->GetByteArrayRegion(bytes,0,n,reinterpret_cast<jbyte*>(data.data()));
     if(env->ExceptionCheck())return nullptr;
-    return runtime->demoArt(std::string_view(data.data(),data.size()),apply)?nullptr:env->NewStringUTF("Invalid demo sprite pixels.");
+    if(!runtime->demoArt(std::string_view(data.data(),data.size()),apply))
+        return env->NewStringUTF("Invalid demo sprite pixels.");
+    if(apply)runtime->game->wakeAfterLocalConfiguration();
+    return nullptr;
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_canSetDemoNoSleep(JNIEnv*,jclass) {
     return ready()&&runtime->game->canSetDemoNoSleep()&&runtime->canImportDemoArt();

@@ -26,6 +26,7 @@ import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.util.AtomicFile;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -42,7 +43,7 @@ public final class WalkerActivity extends Activity {
     private Lcd lcd;
     private Button tracking;
     private TextView status;
-    private boolean initialized, visible, held, failed;
+    private boolean initialized, visible, held, failed, refreshOnResume, importingDemoArt;
     private long lastFrame, lastSave, lastBattery;
     private String lastStatus = "";
     private final Runnable loop = new Runnable() {
@@ -55,12 +56,7 @@ public final class WalkerActivity extends Activity {
                 readBattery();
                 lastBattery = now;
             }
-            if (!NativeWalker.frame(elapsed, held, pixels)) {
-                fail("Unable to read or save the walker profile.");
-                return;
-            }
-            lcd.bitmap.setPixels(pixels, 0, 96, 0, 0, 96, 64);
-            lcd.invalidate();
+            if(!renderFrame(elapsed))return;
             playSound();
             updateStatus();
             if (now - lastSave >= 30000) {
@@ -73,6 +69,30 @@ public final class WalkerActivity extends Activity {
             ui.postDelayed(this, NativeWalker.awake() || held ? 33 : 100);
         }
     };
+
+    private boolean renderFrame(int elapsed) {
+        if (!NativeWalker.frame(elapsed, held, pixels)) {
+            fail("Unable to read or save the walker profile.");
+            return false;
+        }
+        lcd.bitmap.setPixels(pixels,0,96,0,0,96,64);
+        lcd.invalidate();
+        return true;
+    }
+
+    // The file picker pauses the Activity; the real elapsed time may be
+    // longer than the virtual LCD timeout. Native successful applies wake
+    // the current view. Rebase the render clock and paint it now rather than
+    // letting the next tick immediately blank it again.
+    private void refreshAfterLocalConfiguration() {
+        lastFrame=SystemClock.elapsedRealtime();
+        held=false;
+        refreshOnResume=!visible;
+        if(visible && !failed && renderFrame(0)){
+            playSound();
+            updateStatus();
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -160,10 +180,11 @@ public final class WalkerActivity extends Activity {
                 startActivityForResult(file,choice==0?THEME_REQUEST:SOUND_REQUEST);
                 break;
             case 2:
-                themeFile().delete();NativeWalker.theme(null,true);break;
+                themeFile().delete();
+                if(NativeWalker.theme(null,true)==null)refreshAfterLocalConfiguration();break;
             case 3:
                 new AtomicFile(new File(getFilesDir(),"walker.sound.json")).delete();
-                NativeWalker.soundTheme(null,true);releaseAudio();break;
+                if(NativeWalker.soundTheme(null,true)==null){releaseAudio();refreshAfterLocalConfiguration();}break;
             case 4:
                 // Only shown for the built-in demo; select the extracted folder
                 // itself, not an arbitrary manifest or ROM.
@@ -171,11 +192,13 @@ public final class WalkerActivity extends Activity {
                 startActivityForResult(folder,ART_REQUEST);break;
             case 5:
                 new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")).delete();
-                NativeWalker.demoArt(null,true);break;
+                if(NativeWalker.demoArt(null,true)==null)refreshAfterLocalConfiguration();break;
             case 6:
                 boolean enabled=!NativeWalker.noSleep();
-                if(NativeWalker.demoNoSleep(enabled))
+                if(NativeWalker.demoNoSleep(enabled)){
                     getSharedPreferences("walker-options",MODE_PRIVATE).edit().putBoolean("demo_no_sleep",enabled).apply();
+                    refreshAfterLocalConfiguration();
+                }
                 break;
             default:break;
             }
@@ -190,25 +213,31 @@ public final class WalkerActivity extends Activity {
     }
 
     private void importDemoArt(android.net.Uri folder) {
-        if(!NativeWalker.canImportDemoArt())return;
+        if(!NativeWalker.canImportDemoArt() || importingDemoArt)return;
+        importingDemoArt=true;updateStatus();
         new Thread(()->{
             try{
                 byte[] bytes=new DemoSpritePack(getContentResolver(),folder).bulbasaur();
                 ui.post(()->{
                     if(isFinishing() || isDestroyed())return;
+                    importingDemoArt=false;
                     try{
                         String error=NativeWalker.demoArt(bytes,false);
                         if(error!=null)throw new java.io.IOException(error);
                         saveAtomic(new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")),bytes);
                         error=NativeWalker.demoArt(bytes,true);
                         if(error!=null)throw new java.io.IOException(error);
-                        new AlertDialog.Builder(this).setTitle("Bulbasaur artwork imported")
-                            .setMessage("The demo now uses the two large and two small frames from your sprite pack.")
-                            .setPositiveButton("OK",null).show();
-                    } catch(Exception e){showImportError("Bulbasaur art not imported",e.getMessage());}
+                        refreshAfterLocalConfiguration();
+                        Toast.makeText(this,"Bulbasaur artwork imported",Toast.LENGTH_SHORT).show();
+                    } catch(Exception e){updateStatus();showImportError("Bulbasaur art not imported",e.getMessage());}
                 });
             }catch(Exception e){
-                ui.post(()->{if(!isFinishing() && !isDestroyed())showImportError("Bulbasaur art not imported",e.getMessage());});
+                ui.post(()->{
+                    if(!isFinishing() && !isDestroyed()){
+                        importingDemoArt=false;updateStatus();
+                        showImportError("Bulbasaur art not imported",e.getMessage());
+                    }
+                });
             }
         }).start();
     }
@@ -242,6 +271,7 @@ public final class WalkerActivity extends Activity {
             error=sound?NativeWalker.soundTheme(bytes,true):NativeWalker.theme(bytes,true);
             if(sound)releaseAudio();
             if(error!=null)throw new java.io.IOException(error);
+            refreshAfterLocalConfiguration();
         } catch(Exception e) {
             showImportError(sound?"Sound effects not imported":"Interface icons not imported",
                     "Expected "+(sound?"native-sound-scores.json":"walker.theme.json")+". "+e.getMessage());
@@ -322,8 +352,8 @@ public final class WalkerActivity extends Activity {
 
     private void updateStatus() {
         if (status == null) return;
-        String text = WalkService.status;
-        if (!NativeWalker.awake()) text += " · Hold center to wake";
+        String text = importingDemoArt ? "Importing Bulbasaur artwork…" : WalkService.status;
+        if (!importingDemoArt && !NativeWalker.awake()) text += " · Hold center to wake";
         if (!lastStatus.equals(text)) {
             status.setText(text);
             lastStatus = text;
@@ -375,9 +405,11 @@ public final class WalkerActivity extends Activity {
         held = false;
         // With No Sleep, backgrounded time must not consume a radar/battle
         // interaction window while the user cannot see the app.
-        if(NativeWalker.noSleep())lastFrame=SystemClock.elapsedRealtime();
+        if(refreshOnResume || NativeWalker.noSleep())lastFrame=SystemClock.elapsedRealtime();
+        refreshOnResume=false;
         readBattery();
         lastBattery = SystemClock.elapsedRealtime();
+        ui.removeCallbacks(loop);
         ui.post(loop);
     }
 

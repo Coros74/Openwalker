@@ -107,7 +107,10 @@ folder containing `manifest.json`, `large/` and `small/`. The app reads only
 the two 64×48 and two 32×24 indexed TXT frames named for base Bulbasaur in
 the national manifest, validates all four, and retains a compact local art
 copy. It does not open the ROM or alter the existing demo checkpoint.
-Restore placeholder demo art from Settings if desired. This is a targeted
+Successful imports refresh and wake the virtual LCD immediately, even if
+its timer expired while the folder picker was open. No app restart is
+required; normal inactivity sleep still applies. Restore placeholder demo
+art from Settings if desired. This is a targeted
 demo import, not yet the full graphical save/route picker or a general
 sprite-pack browser. Activated host sessions continue to supply their own
 pinned companion and route art. The extracted JSON theme files are for

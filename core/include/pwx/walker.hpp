@@ -97,6 +97,10 @@ public:
     bool canSetDemoNoSleep() const noexcept { return !transferLocked_; }
     // Presentation-only demo preference. Activated walks are immutable.
     bool setDemoNoSleep(bool enabled) noexcept;
+    // A successful platform-local appearance/audio change is explicit
+    // interaction, not a gameplay button or an OS screen-awake request.
+    // Preserve the current game view and reset only the virtual LCD timer.
+    void wakeAfterLocalConfiguration() noexcept;
     const WalkerSettings& settings() const noexcept { return settings_; }
     SettingsPage settingsPage() const noexcept { return settingsPage_; }
     int settingsSelection() const noexcept { return settingsSelected_; }

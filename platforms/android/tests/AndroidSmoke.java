@@ -54,6 +54,41 @@ public class AndroidSmoke {
         check(NativeWalker.demoArt(null,true)==null);
         check(NativeWalker.frame(0,false,pixels));
         check(java.util.Arrays.equals(defaultArt,pixels));
+
+        // Reproduce the real folder picker regression: while the Activity
+        // was outside the app, the original LCD timer could expire. A
+        // validated live import must wake and redraw without restarting.
+        check(NativeWalker.frame(90000,false,pixels));
+        check(!NativeWalker.awake());
+        check(java.util.Arrays.stream(pixels).distinct().count()==1);
+        art[0]='3';
+        check(NativeWalker.demoArt(art,false)==null);
+        check(!NativeWalker.awake()); // validation is not an interaction
+        art[0]='x';
+        check(NativeWalker.demoArt(art,true)!=null);
+        check(!NativeWalker.awake()); // invalid import must not change state
+        art[0]='3';
+        check(NativeWalker.demoArt(art,true)==null);
+        check(NativeWalker.awake());
+        check(NativeWalker.frame(0,false,pixels));
+        check(java.util.Arrays.stream(pixels).distinct().count()>1);
+        check(NativeWalker.frame(89999,false,pixels));
+        check(NativeWalker.awake());
+        check(NativeWalker.frame(1,false,pixels));
+        check(!NativeWalker.awake());
+        check(NativeWalker.demoArt(null,true)==null);
+        check(NativeWalker.frame(0,false,pixels) && NativeWalker.awake());
+        check(java.util.Arrays.stream(pixels).distinct().count()>1);
+
+        // Settings import/reset also refreshes only after successful apply.
+        check(NativeWalker.frame(90000,false,pixels) && !NativeWalker.awake());
+        check(NativeWalker.theme(theme,false)==null && !NativeWalker.awake());
+        check(NativeWalker.theme("{}".getBytes(java.nio.charset.StandardCharsets.US_ASCII),true)!=null);
+        check(!NativeWalker.awake());
+        check(NativeWalker.theme(theme,true)==null && NativeWalker.awake());
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[6*96+7]!=before);
+        check(NativeWalker.theme(null,true)==null && NativeWalker.awake());
         check(NativeWalker.canSetDemoNoSleep());
         check(!NativeWalker.noSleep());
         check(NativeWalker.demoNoSleep(true));

@@ -392,6 +392,12 @@ void WalkerGame::acceptSocialOffer() noexcept {
         socialVariant_=static_cast<int>((random().next()>>3)%3);
     screen_=Screen::Social; resetHomeMotion(); wasHome_=false;
 }
+void WalkerGame::wakeAfterLocalConfiguration() noexcept {
+    awake_=true;
+    wakeNeedsRelease_=false;
+    holdMs_=0;
+    displayMs_=kInputDisplayMs;
+}
 bool WalkerGame::setDemoNoSleep(bool enabled) noexcept {
     if(!canSetDemoNoSleep()) return false;
     if(noSleep_==enabled) return true;

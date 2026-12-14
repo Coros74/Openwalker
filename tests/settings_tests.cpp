@@ -87,8 +87,20 @@ int main() {
     check(demo->awake() && demo->noSleep(),"demo option prevents virtual inactivity sleep");
     demo->press(Button::Left);
     check(demo->screen()==Screen::Menu,"no-sleep keeps normal inputs working");
+    demo->wakeAfterLocalConfiguration();
+    check(demo->noSleep() && demo->awake() && demo->screen()==Screen::Menu,"local refresh preserves no sleep and menu");
     check(demo->setDemoNoSleep(false),"re-enable original demo sleep");
     demo->tick(kWakeDisplayMs);
     check(!demo->awake(),"original sleep restored");
+    const auto choice=demo->selection();
+    const auto steps=demo->walkState().steps, watts=demo->walkState().watts;
+    demo->wakeAfterLocalConfiguration();
+    check(demo->awake() && !demo->noSleep() && demo->screen()==Screen::Menu &&
+        demo->selection()==choice && demo->walkState().steps==steps && demo->walkState().watts==watts,
+        "local refresh wakes in place without selecting a menu or changing rewards");
+    demo->tick(kInputDisplayMs-1);
+    check(demo->awake(),"local configuration resets full interactive timer");
+    demo->tick(1);
+    check(!demo->awake(),"local refresh does not disable authentic sleep");
     std::cout<<"Settings, hold-to-wake, audio and step source tests passed\n";
 }
