@@ -46,7 +46,7 @@ public final class WalkerActivity extends Activity {
     private WalkerCaseStyle caseStyle;
     private Button tracking;
     private TextView status;
-    private boolean initialized, visible, held, failed, refreshOnResume, importingPack;
+    private boolean initialized, visible, held, failed, refreshOnResume, importingPack,settingsOnly,transferBusy,returnDialog,activityResumed;
     private long lastFrame, lastSave, lastBattery;
     private String lastStatus = "";
     private final Runnable loop = new Runnable() {
@@ -91,7 +91,7 @@ public final class WalkerActivity extends Activity {
         lastFrame=SystemClock.elapsedRealtime();
         held=false;
         refreshOnResume=!visible;
-        if(visible && !failed && renderFrame(0)){
+        if(visible && !failed && !settingsOnly && !transferBusy && renderFrame(0)){
             playSound();
             updateStatus();
         }
@@ -99,15 +99,25 @@ public final class WalkerActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        try{
+            LocalWalkJournal journal=new LocalWalkJournal(this);
+            if(journal.pending()){openSaveHub();return;}
+            if(journal.phase().equals("complete")){
+                if(!NativeWalker.finishLocalWalk(journal.id()))throw new java.io.IOException("Another linked walk is active.");
+                journal.clearMarker();
+                if(getIntent()==null||!getIntent().getBooleanExtra(OPEN_SETTINGS,false)){openSaveHub();return;}
+            }
+            if(journal.walking())journal.activateMarker();
+        }catch(Exception e){fail(e.getMessage()==null?"Local walk unavailable.":e.getMessage());return;}
         String error = NativeWalker.init(getFilesDir().getAbsolutePath());
         if (error != null) {
             fail(error);
             return;
         }
         initialized = true;
+        settingsOnly=getIntent()!=null&&getIntent().getBooleanExtra(OPEN_SETTINGS,false)&&!NativeWalker.activeWalk();
+        if(!NativeWalker.activeWalk()&&!settingsOnly){openSaveHub();return;}
         applySavedPack();
-        if(NativeWalker.canSetDemoNoSleep())
-            NativeWalker.demoNoSleep(getSharedPreferences("walker-options",MODE_PRIVATE).getBoolean("demo_no_sleep",false));
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         int padding = dp(8);
@@ -173,6 +183,16 @@ public final class WalkerActivity extends Activity {
         gearSize.setMarginStart(dp(6));
         controls.addView(settings,gearSize);
         layout.addView(controls);
+        if(settingsOnly){
+            layout.removeAllViews();layout.setGravity(android.view.Gravity.CENTER);
+            layout.setBackgroundColor(WalkerCase.LOWER);
+            TextView title=new TextView(this);title.setText("OpenWalker settings");title.setTextSize(23);
+            title.setTextColor(WalkerCase.INK);layout.addView(title);
+            Button options=new Button(this);options.setText("Asset and case settings");walkerCase.styleUtility(options,true);
+            options.setOnClickListener(v->chooseSettings());layout.addView(options,new LinearLayout.LayoutParams(-1,dp(52)));
+            Button back=new Button(this);back.setText("Back to save menu");walkerCase.styleUtility(back,false);
+            back.setOnClickListener(v->openSaveHub());layout.addView(back,new LinearLayout.LayoutParams(-1,dp(52)));
+        }
         setContentView(layout);
         styleCaseSystemBars();
         layout.requestApplyInsets();
@@ -198,6 +218,7 @@ public final class WalkerActivity extends Activity {
     }
 
     @Override public void onBackPressed(){
+        if(transferBusy)return;
         if(initialized && !NativeWalker.activeWalk() && !failed && !importingPack)openSaveHub();
         else super.onBackPressed();
     }
@@ -249,8 +270,6 @@ public final class WalkerActivity extends Activity {
         choices.add("Import OpenWalker asset pack (ZIP)");
         choices.add("Restore default assets…");
         choices.add("Walker case: "+caseStyle.label);
-        if(NativeWalker.canSetDemoNoSleep())
-            choices.add("Demo No Sleep: "+(NativeWalker.noSleep()?"On — tap to disable":"Off — tap to enable"));
         new AlertDialog.Builder(this).setTitle("OpenWalker settings")
                 .setItems(choices.toArray(new String[0]),(dialog,choice)->{
             switch(choice){
@@ -262,15 +281,6 @@ public final class WalkerActivity extends Activity {
                 chooseRestoreAssets();break;
             case 2:
                 chooseCaseStyle();break;
-            case 3:
-                if(NativeWalker.canSetDemoNoSleep()){
-                    boolean enabled=!NativeWalker.noSleep();
-                    if(NativeWalker.demoNoSleep(enabled)){
-                        getSharedPreferences("walker-options",MODE_PRIVATE).edit().putBoolean("demo_no_sleep",enabled).apply();
-                        refreshAfterLocalConfiguration();
-                    }
-                }
-                break;
             default:break;
             }
         }).show();
@@ -545,9 +555,62 @@ public final class WalkerActivity extends Activity {
     }
 
     private void press(int id) {
-        if (failed) return;
+        if (failed||transferBusy||settingsOnly||returnDialog) return;
         if (!NativeWalker.press(id)) fail("Unable to save the walker profile.");
-        else playSound();
+        else {
+            playSound();
+            if(NativeWalker.returnDestination()==1)offerLocalReturn();
+        }
+    }
+    private void offerLocalReturn(){
+        try{
+            LocalWalkJournal j=new LocalWalkJournal(this);
+            if(!j.walking())return; // e.g. legacy standalone session has no local adapter
+        }catch(Exception e){fail(e.getMessage());return;}
+        returnDialog=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Return your Pokémon?")
+                .setMessage("Close the game or emulator before returning. OpenWalker will verify the trainer, the native outgoing Pokémon, PC and bag space, then return the Pokémon and its rewards.")
+                .setNegativeButton("Cancel",(d,w)->NativeWalker.press(1))
+                .setPositiveButton("Return",(d,w)->completeLocalReturn()).create();
+        dialog.setOnCancelListener(d->NativeWalker.press(1));
+        dialog.setOnDismissListener(d->returnDialog=false);
+        dialog.show();
+    }
+    private void completeLocalReturn(){
+        if(transferBusy)return;
+        transferBusy=true;held=false;visible=false;ui.removeCallbacks(loop);
+        WalkService.running=false;WalkService.status="Walking paused";stopService(new Intent(this,WalkService.class));
+        String result=NativeWalker.localReturnResult();
+        if(result==null){transferBusy=false;fail("Unable to verify the settled walk result.");return;}
+        new Thread(()->{
+            try{
+                LocalWalkJournal journal=new LocalWalkJournal(this);
+                journal.stageReturn(result);
+                runOnUiThread(()->{
+                    try{
+                        if(!NativeWalker.finishLocalWalk(journal.id()))throw new java.io.IOException("Unexpected active profile.");
+                        journal.clearMarker();
+                        initialized=false;transferBusy=false;
+                        if(!isFinishing()&&!isDestroyed())openSaveHub();
+                    }catch(Exception e){transferBusy=false;fail(e.getMessage());}
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    transferBusy=false;if(isFinishing()||isDestroyed())return;
+                    try{
+                        LocalWalkJournal journal=new LocalWalkJournal(this);
+                        if(journal.pending()||journal.phase().equals("complete")){
+                            initialized=false;openSaveHub();return;
+                        }
+                    }catch(Exception ignored){}
+                    NativeWalker.press(1);
+                    if(activityResumed){visible=true;lastFrame=SystemClock.elapsedRealtime();ui.post(loop);}
+                    new AlertDialog.Builder(this).setTitle("Your walk is still active")
+                            .setMessage(e.getMessage()==null?"The return could not be staged; your Pokémon and rewards are preserved.":e.getMessage())
+                            .setPositiveButton("OK",null).show();
+                });
+            }
+        },"local-walk-return").start();
     }
 
     private void toggleWalking() {
@@ -641,7 +704,8 @@ public final class WalkerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (!initialized || failed) return;
+        activityResumed=true;
+        if (!initialized || failed||settingsOnly||transferBusy) return;
         visible = true;
         held = false;
         // With No Sleep, backgrounded time must not consume a radar/battle
@@ -661,11 +725,12 @@ public final class WalkerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        activityResumed=false;
         visible = false;
         held = false;
         ui.removeCallbacks(loop);
         releaseAudio();
-        if (initialized && !failed && !NativeWalker.save()) {
+        if (initialized && !failed && !transferBusy && !NativeWalker.save()) {
             stopService(new Intent(this, WalkService.class));
         }
         super.onPause();

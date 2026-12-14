@@ -7,13 +7,13 @@
     <application android:label="OpenWalker" android:icon="@drawable/ic_walker"
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:resizeableActivity="true">
-        <activity android:name=".SaveHubActivity" android:exported="true">
+        <activity android:name=".SaveHubActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".WalkerActivity" android:exported="false" />
+        <activity android:name=".WalkerActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <service android:name=".WalkService" android:exported="false"
             android:foregroundServiceType="health" />
     </application>

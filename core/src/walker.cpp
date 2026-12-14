@@ -1018,8 +1018,12 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     }
     case Screen::ReturnPending:
         centered(out,5,connectSelection_==0?"LOCAL SAVE":"SEND TO DEVICE");
-        centered(out,27,returnDestination()?"RETURN UNAVAILABLE":"NO LINKED WALK");
-        if(returnDestination())centered(out,39,"NO RETURN ADAPTER");
+        if(returnDestination()==ReturnDestination::LocalSave && localReturnAvailable_) {
+            centered(out,27,"CONFIRM RETURN");centered(out,39,"CLOSE THE GAME");
+        } else {
+            centered(out,27,returnDestination()?"RETURN UNAVAILABLE":"NO LINKED WALK");
+            if(returnDestination())centered(out,39,"NO RETURN ADAPTER");
+        }
         centered(out,56,"BACK");
         break;
     case Screen::Pending:

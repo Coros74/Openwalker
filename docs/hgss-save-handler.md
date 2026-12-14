@@ -1,5 +1,7 @@
 # HGSS save handler
 
+For the current experimental Android local send/return flow, see [Android local walk](#android-local-walk-experimental-device-test-milestone) below. Earlier copy-only CLI and read-only preview descriptions document the independent reference tools.
+
 This host-side adapter is deliberately separate from OpenWalker's device and
 gameplay code. It reads a raw 512 KiB HeartGold or SoulSilver save exported from
 a cartridge or emulator (not a save state or a container with extra footer
@@ -383,3 +385,43 @@ Capture references:
 [PKHeX Pokéwalker RNG oracle](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Legality/RNG/ClassicEra/Gen4/PokewalkerRNG.cs),
 [PKHeX native encounter verifier](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Legality/Encounters/Templates/Gen4/EncounterStatic4Pokewalker.cs),
 [Gen IV PP table](https://github.com/kwsch/PKHeX/blob/86d58edd5280da16f0bd7d2b9db105b36eadccb4/PKHeX.Core/Moves/MoveInfo4.cs).
+
+## Android local walk (experimental device test milestone)
+
+Android now exposes a real local send and return behind the existing picker.
+For the first tests use a **disposable copy** of an English raw 512 KiB HGSS
+save, and close the game/emulator before both transfers. Other languages,
+cartridges, flashcards and wireless are not yet enabled in this frontend.
+
+1. Select the writable local document, PC Pokémon, course and optional rules.
+2. Choose **Go for a stroll**, then a separate new backup document. OpenWalker
+   verifies the untouched backup against the source byte-for-byte, before any
+   native save mutation. Keep that backup outside the app.
+3. The host creates a private durable transaction with the exact original and
+   staged images, binding, immutable session and random key. It requires a
+   persistable writable local file (Android external storage/downloads provider;
+   regular seekable file), not a cloud document, pipe, savestate, or read-only
+   URI. It writes only the inactive sector's general and storage chunks, with
+   their footers last, flushes them, then reopens and verifies the full image.
+   Only after this success is the separate real walk profile activated.
+4. Start walking and use the LCD normally. Reopening resumes the bound walk;
+   the previous demo profile is kept separate and not exposed as a walk.
+5. To return, close the game, select **Connect → Return Pokémon → Local Save**,
+   then confirm. Hardware step sampling pauses. The host verifies the raw
+   trainer identity and exact native outgoing PK4, counter, room for companion
+   and every catch, valid item stacks, and stock reward limits. No reward is
+   applied partly. It journals and conditionally publishes the native image,
+   then verifies it and only then clears the active walk marker.
+6. An interrupted departure/return opens a resumable transaction screen. Pending
+   data and verified backups are retained. An exact already-written image is
+   treated as a completed commit. If interrupted, only bytes from the recorded
+   before/after images can be resumed; unrelated external edits block resumption.
+   Do not reopen or modify the save during a pending transfer. An unsupported
+   provider or damaged/changed save fails closed; consult the untouched backup.
+
+The core receives the selected companion and route, optional pinned user art,
+and a transfer binding. No whole save leaves the device. Android-specific
+file publication and its interruption handling need physical-device validation;
+the native image transformations are covered by fictional differential tests,
+including all 162 stock capture variants and the independent Python/PKHeX
+oracle. The older Python copy-only CLI remains available for desktop testing.

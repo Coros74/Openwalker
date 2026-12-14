@@ -72,6 +72,7 @@ public:
            !walkingPokemon_ || companionState_.generated) return std::nullopt;
         return connectSelection_==0?ReturnDestination::LocalSave:ReturnDestination::AnotherDevice;
     }
+    void localReturnAvailable(bool value) noexcept {localReturnAvailable_=value;}
     const WalkDiary& diary() const noexcept { return diary_; }
     TrainerPage trainerPage() const noexcept { return trainerPage_; }
     bool stepCapRewardUnlocked() const noexcept { return stepCapRewardUnlocked_; }
@@ -212,7 +213,7 @@ private:
     int settingsSelected_=0;
     AudioOutput* audio_=nullptr;
     bool awake_=true, wakeNeedsRelease_=false;
-    bool noSleep_=false, transferLocked_=false;
+    bool noSleep_=false, transferLocked_=false, localReturnAvailable_=false;
     std::uint32_t displayMs_=kWakeDisplayMs, holdMs_=0;
     void sound(SoundCue cue) noexcept { if(audio_) audio_->play(cue,settings_.volume); }
     void sound(Button button) noexcept { sound(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move); }

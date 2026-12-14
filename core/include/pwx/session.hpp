@@ -64,6 +64,11 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
 // verified. Result bytes are NOT authentication or a save-write command.
 std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
     const WalkerCheckpoint& checkpoint,std::uint64_t checkpointSessionFingerprint,std::string& error);
+// Serialize selected host inputs without depending on a particular game's save.
+std::string makeSelectedSessionJson(std::string_view catalog,std::string_view routeId,
+    std::string_view trainer,const Encounter& companion,std::uint8_t friendship,
+    RouteData route,const SessionEncounters& encounters,SpriteView routeArt={});
+
 // Convenience for host-side demos only: serialize already selected entries.
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt={});

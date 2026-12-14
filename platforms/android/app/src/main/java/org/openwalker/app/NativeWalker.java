@@ -7,6 +7,9 @@ final class NativeWalker {
     // Route bound walks and damaged existing state to the walker; no fresh profile is created.
     static native boolean launchWalker(String filesDir);
     static native boolean activeWalk();
+    static native int returnDestination();
+    static native String localReturnResult();
+    static native boolean finishLocalWalk(String walkId);
     static native boolean save();
     static native String theme(byte[] document, boolean apply);
     static native String soundTheme(byte[] document, boolean apply);

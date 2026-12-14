@@ -1,0 +1,209 @@
+package org.openwalker.app;
+
+import android.content.Context;
+import android.net.Uri;
+import android.util.AtomicFile;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Calendar;
+
+/** Durable single local transfer. The game's save remains on the device.
+ * Before every commit retain both verified native images and journal phase. */
+final class LocalWalkJournal {
+    private static final SecureRandom RANDOM=new SecureRandom();
+    private static final Object LOCK=new Object();
+    private final Context context;
+    private final AtomicFile journal;
+    private final File root;
+    private JSONObject record;
+    LocalWalkJournal(Context context)throws Exception{
+        this.context=context.getApplicationContext();root=new File(context.getFilesDir(),"local-walks");
+        journal=new AtomicFile(new File(context.getFilesDir(),"local-walk.json"));
+        synchronized(LOCK){reload();}
+    }
+    private void reload()throws Exception{
+        record=null;
+        // AtomicFile can retain recovery data after interruption.
+        try{
+            byte[] raw=journal.readFully();
+            if(raw.length>262144)throw new IOException("Local walk journal is too large.");
+            record=new JSONObject(new String(raw,StandardCharsets.UTF_8));
+            validate();
+        }catch(FileNotFoundException e){
+            if(journal.getBaseFile().exists()||new File(journal.getBaseFile().getPath()+".bak").exists())throw e;
+        }
+    }
+    String phase(){return record==null?"none":record.optString("phase");}
+    String id(){return record==null?"":record.optString("id");}
+    boolean pending(){return phase().equals("departing")||phase().equals("returning");}
+    boolean walking(){return phase().equals("walking");}
+    private File dir(){return new File(root,id());}
+    private File file(String name){return new File(dir(),name);}
+    private static boolean hex(String s,int n){return s!=null&&s.matches("[0-9a-f]{"+n+"}");}
+    private void validate()throws Exception{
+        if(record.optInt("schema")!=1||!hex(id(),32)||!hex(record.optString("key"),64)||
+            !hex(record.optString("departed"),64)||!hex(record.optString("original"),64)||
+            !(pending()||walking()||phase().equals("complete"))||record.optString("source").isEmpty())
+            throw new IOException("Local walk journal is invalid. Original files have been kept.");
+    }
+    private static void atomic(File file,byte[] bytes)throws IOException{
+        AtomicFile store=new AtomicFile(file);
+        FileOutputStream out=null;
+        try{out=store.startWrite();out.write(bytes);out.getFD().sync();store.finishWrite(out);out=null;}
+        finally{if(out!=null)store.failWrite(out);}
+        if(!Arrays.equals(bytes,store.readFully()))throw new IOException("Unable to verify committed private data.");
+    }
+    private void persist()throws Exception{validate();atomic(journal.getBaseFile(),record.toString().getBytes(StandardCharsets.UTF_8));}
+    private void write(String name,byte[] data)throws IOException{atomic(file(name),data);}
+    private byte[] read(String name,int limit)throws Exception{
+        File f=file(name);if(f.length()>limit)throw new IOException("Invalid private walk file.");
+        byte[] data=new AtomicFile(f).readFully();if(data.length>limit)throw new IOException("Invalid private walk file.");return data;
+    }
+    static String hash(byte[] bytes)throws Exception{return hexBytes(MessageDigest.getInstance("SHA-256").digest(bytes));}
+    private static String hexBytes(byte[] data){
+        StringBuilder s=new StringBuilder(data.length*2);
+        for(byte b:data){int v=b&255;s.append(Character.forDigit(v>>>4,16)).append(Character.forDigit(v&15,16));}
+        return s.toString();
+    }
+    private static byte[] unhex(String s){
+        byte[] b=new byte[s.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(s.substring(2*i,2*i+2),16);return b;
+    }
+    private static byte[] random(int n){byte[] b=new byte[n];RANDOM.nextBytes(b);return b;}
+    private static byte[] mac(byte[] key,byte[] data)throws Exception{
+        Mac m=Mac.getInstance("HmacSHA256");m.init(new SecretKeySpec(key,"HmacSHA256"));return m.doFinal(data);
+    }
+    private static byte[] join(byte[]... chunks)throws IOException{
+        ByteArrayOutputStream out=new ByteArrayOutputStream();for(byte[] c:chunks)out.write(c);return out.toByteArray();
+    }
+    static int seed(){
+        Calendar now=Calendar.getInstance();
+        return now.get(Calendar.HOUR_OF_DAY)*3600+now.get(Calendar.MINUTE)*60+now.get(Calendar.SECOND);
+    }
+    static JSONObject binding(String id,String departed)throws Exception{
+        return new JSONObject().put("schema",1).put("walk_id",id).put("departure_sha256",departed);
+    }
+    void begin(Uri source,Uri backup,byte[] snapshot,byte[][] prepared,JSONObject session,int seed,
+               boolean uncapped,boolean friendship,boolean noSleep)throws Exception{
+        synchronized(LOCK){reload();
+        if(!phase().equals("none")&&!phase().equals("complete"))throw new IOException("A local Pokémon is already out.");
+        String id=hexBytes(random(16)),key=hexBytes(random(32)),before=hash(snapshot),after=hash(prepared[0]);
+        LocalImagePlan plan=new LocalImagePlan(snapshot,prepared[0]);
+        session.put("transfer",binding(id,after));
+        if(noSleep)session.put("walk_rules",new JSONObject().put("schema",1).put("no_sleep",true));
+        byte[] document=session.toString().getBytes(StandardCharsets.UTF_8);
+        if(!NativeSaveTransaction.validSession(document))throw new IOException("The selected walk session is invalid.");
+        LocalSaveFile src=new LocalSaveFile(context.getContentResolver(),source);
+        LocalSaveFile copy=new LocalSaveFile(context.getContentResolver(),backup);
+        // The user's independent backup must be durable and verified before
+        // we even publish a pending journal, much less write the source.
+        copy.makeBackup(src,snapshot);
+        File destination=new File(root,id);
+        if(!destination.mkdirs())throw new IOException("Unable to create local walk storage.");
+        record=new JSONObject().put("schema",1).put("id",id).put("key",key).put("phase","departing")
+                .put("source",source.toString()).put("backup",backup.toString()).put("original",before)
+                .put("departed",after).put("seed",seed).put("uncapped",uncapped).put("friendship",friendship);
+        write("departure-before.sav",snapshot);write("departure-after.sav",plan.after);
+        write("binding.bin",prepared[1]);write("session.json",document);
+        record.put("binding_hash",hash(prepared[1])).put("session_hash",hash(document));
+        persist();
+        resume();
+        }
+    }
+    private byte[] verified(String name,String expected,int limit)throws Exception{
+        byte[] data=read(name,limit);
+        if(!hex(expected,64)||!hash(data).equals(expected))throw new IOException("Private walk data failed integrity verification.");
+        return data;
+    }
+    private byte[] bindingBytes()throws Exception{return verified("binding.bin",record.getString("binding_hash"),187);}
+    byte[] session()throws Exception{return verified("session.json",record.getString("session_hash"),128*1024);}
+    private LocalSaveFile source()throws Exception{return new LocalSaveFile(context.getContentResolver(),Uri.parse(record.getString("source")));}
+    void resume()throws Exception{
+        synchronized(LOCK){reload();
+        if(!pending())throw new IOException("No pending local transaction.");
+        bindingBytes();session();
+        boolean departure=phase().equals("departing");
+        String prefix=departure?"departure":"return";
+        byte[] before=verified(prefix+"-before.sav",record.getString(departure?"original":"return_before"),LocalImagePlan.SIZE);
+        byte[] after=verified(prefix+"-after.sav",record.getString(departure?"departed":"return_after"),LocalImagePlan.SIZE);
+        boolean attempted=record.optBoolean(prefix+"_attempted");
+        record.put(prefix+"_attempted",true);persist();
+        source().commit(new LocalImagePlan(before,after),attempted);
+        record.put("phase",departure?"walking":"complete");persist();
+        }
+    }
+    // Abort only a departure that provably never modified the selected save.
+    // Partial or already committed writes must be resumed instead.
+    void cancelUnwrittenDeparture()throws Exception{
+        synchronized(LOCK){
+            reload();
+            if(!phase().equals("departing"))throw new IOException("No unwritten departure to cancel.");
+            byte[] original=verified("departure-before.sav",record.getString("original"),LocalImagePlan.SIZE);
+            if(!Arrays.equals(original,source().read()))
+                throw new IOException("The source is no longer the untouched original. Resume the pending transaction.");
+            record.put("phase","complete").put("cancelled",true);persist();
+        }
+    }
+    private void checkResult(JSONObject result)throws Exception{
+        if(!walking()||result.getInt("schema")!=1||!"walk_result".equals(result.getString("kind"))||
+            !id().equals(result.getString("walk_id"))||!record.getString("departed").equals(result.getString("departure_sha256")))
+            throw new IOException("Return result does not match the active local walk.");
+    }
+    private static int[] list(JSONObject data,String name,int cap)throws Exception{
+        JSONArray a=data.getJSONArray(name);if(a.length()>cap)throw new IOException("Walk inventory exceeds its limit.");
+        int[] out=new int[a.length()];for(int i=0;i<a.length();i++)out[i]=a.getInt(i);return out;
+    }
+    void stageReturn(String json)throws Exception{
+        synchronized(LOCK){reload();
+        JSONObject result=new JSONObject(json);checkResult(result);byte[] key=unhex(record.getString("key"));
+        int[] captures=list(result,"captures",3),nature=new int[3];
+        for(int i=0;i<captures.length;i++){
+            byte[] entropy=mac(key,join("pwx-capture-nature-v1".getBytes(StandardCharsets.US_ASCII),new byte[]{(byte)i,(byte)captures[i]}));
+            nature[i]=new java.math.BigInteger(1,entropy).mod(java.math.BigInteger.valueOf(24)).intValue();
+        }
+        int steps=result.getInt("total_steps");if(steps<0||steps>9999999)throw new IOException("Invalid walk step count.");
+        int rolls=-1;
+        if(record.getBoolean("friendship")){
+            byte[] stream=mac(key,join("OpenWalker/HGSS/walking-friendship/v1\0".getBytes(StandardCharsets.US_ASCII),
+                                      unhex(id()),unhex(record.getString("departed"))));
+            rolls=0;
+            for(int i=0;i<steps/128;i++)if((mac(stream,ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(i).array())[0]&1)==0)rolls++;
+        }
+        Calendar now=Calendar.getInstance();
+        byte[] before=source().read();
+        byte[] after=NativeSaveTransaction.returnWalk(before,bindingBytes(),steps,result.getInt("watts"),
+                list(result,"items",3),list(result,"friend_gifts",10),captures,record.getBoolean("uncapped"),rolls,
+                record.getInt("seed"),nature,now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH));
+        stageReturnImages(before,after);
+        resume();
+        }
+    }
+    private void stageReturnImages(byte[] before,byte[] after)throws Exception{
+        new LocalImagePlan(before,after);
+        write("return-before.sav",before);write("return-after.sav",after);
+        record.put("return_before",hash(before)).put("return_after",hash(after)).put("phase","returning");persist();
+    }
+    // Marker controls native profile selection, separate from the old demo.
+    // It is only published after a verified departure receipt.
+    void activateMarker()throws Exception{
+        synchronized(LOCK){reload();
+        if(!walking())throw new IOException("Local departure not committed.");
+        session();bindingBytes();
+        atomic(new File(context.getFilesDir(),"active-local-walk"),id().getBytes(StandardCharsets.US_ASCII));
+        }
+    }
+    void clearMarker()throws Exception{
+        synchronized(LOCK){reload();
+        if(!phase().equals("complete"))throw new IllegalStateException("Return not verified.");
+        new AtomicFile(new File(context.getFilesDir(),"active-local-walk")).delete();
+        }
+    }
+}

@@ -43,6 +43,34 @@ final class PickerArt {
         } catch(IOException e) { return null; }
     }
 
+    // Pin selected art into the session, independent of future pack imports.
+    void embedSessionArt(JSONObject session,int backgroundId) throws Exception {
+        session.put("species_namespace","national");
+        embed(session.getJSONObject("companion"));
+        org.json.JSONArray encounters=session.getJSONArray("encounters");
+        for(int i=0;i<encounters.length();i++)embed(encounters.getJSONObject(i));
+        try{
+            byte[] image=AssetPack.routeFrame(routes,backgroundId);
+            if(image!=null)session.getJSONObject("route").put("art",new String(image,StandardCharsets.US_ASCII));
+        }catch(Exception ignored){} // retain built-in route fallback
+    }
+    private void embed(JSONObject mon)throws Exception{
+        if(manifest==null)return;
+        int[] key={mon.getInt("species"),mon.optInt("form"),mon.optInt("gender"),mon.optBoolean("shiny")?1:0};
+        JSONObject result=new JSONObject();
+        for(SpeciesArt.Size size:new SpeciesArt.Size[]{SpeciesArt.Size.LARGE,SpeciesArt.Size.SMALL}){
+            try{
+                String[] paths=SpeciesArt.select(entries,key,0,size);
+                if(paths==null)continue;
+                int width=size==SpeciesArt.Size.LARGE?64:32,height=size==SpeciesArt.Size.LARGE?48:24;
+                org.json.JSONArray pair=new org.json.JSONArray();
+                for(String path:paths)pair.put(new String(AssetPack.readFrame(manifest.getParentFile(),path,width,height),StandardCharsets.US_ASCII));
+                result.put(size==SpeciesArt.Size.LARGE?"large":"small",pair);
+            }catch(Exception ignored){} // partial packs use original placeholder
+        }
+        if(result.length()>0)mon.put("art",result);
+    }
+
     Bitmap[] pokemon(JSONObject mon) {
         if(manifest==null || mon==null || mon.optBoolean("egg"))return null;
         int[] key={mon.optInt("species"),mon.optInt("form"),mon.optInt("gender"),mon.optBoolean("shiny")?1:0};

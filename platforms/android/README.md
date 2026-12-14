@@ -199,16 +199,14 @@ The setting is saved on this device. It changes only the exterior, not the LCD,
 your step counter, save data, or imported artwork.
 
 
-### Read-only save and transfer preview
+### Local save and transfer (experimental)
 
 On launch, OpenWalker opens **Save & transfer** when no linked walk exists.
-An active or pending linked walk resumes in the walker itself; its **Connect**
-menu offers trainer exchange, or **Return Pokémon → Local save / Send to device**.
-A missing adapter never removes or clears the walk. For development, choose
-**Open demo walker** and use **Saves** or Back to return to the hub. The
-hub gear also opens the asset/case settings for easy first-time setup.
-Choose **Local walk** or **Send to
-another device**, select a raw 512 KiB HGSS save using Android's file picker,
+An active linked walk resumes in the walker itself; interrupted save transfers
+open a protected retry screen. The **Connect** menu offers trainer exchange, or **Return Pokémon → Local save / Send to device**.
+A missing adapter never removes or clears the walk. The hub gear opens the asset/case settings without a demo walk. Local walking
+is the supported transfer path; sending/receiving between devices is deferred.
+Choose **Local walk**, select a writable raw 512 KiB English HGSS save using Android's file picker,
 and follow the welcome and save-safety dialogue into the 18 PC boxes.
 The safety dialogue explains the verified backup required at actual departure;
 previewing does not create or modify saves. The importer validates both save sectors and
@@ -218,11 +216,16 @@ cannot be selected. Only routes already marked unlocked by HGSS can be
 chosen. Review pre-walk No Sleep, uncapped XP and walking friendship options.
 A native outgoing companion blocks another departure.
 
-The screen is a **read-only preview** and does not activate the walk or
-edit any save. The whole save stays on the device; no network transport is
-enabled. Return/recovery and device-specific write access will be built on
-the separate verified transaction layer. The existing walker and background
-step tracking remain unchanged while browsing a save. Custom imported menu
+Browsing remains read-only. **Go for a stroll** asks for a separate original
+save backup, verifies it, then stages and verifies the native outgoing image.
+Only writable seekable local files are supported. Close the game/emulator before
+the transfer. A bound local walk has its own separate persistent profile. Return
+through **Connect → Return Pokémon → Local Save**; the current trainer, original
+native outgoing record, PC/bag capacity and all rewards are verified before
+writing and reading back the complete native transaction. Interrupted transfers
+remain pending and can resume without duplicating Pokémon. First test using a
+disposable copy. The whole save stays on the device; wireless is disabled.
+On-device publication needs physical testing. Custom imported menu
 music starts only after a valid save loads into the picker welcome screen, continues
 through box, route and enhancement selection, and stops on return to the hub or background.
 Mute it independently within the picker. Extracted PCM WAV tracks with a valid

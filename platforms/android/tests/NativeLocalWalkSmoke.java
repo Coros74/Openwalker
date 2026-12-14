@@ -1,0 +1,76 @@
+package org.openwalker.app;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import org.json.JSONObject;
+
+/** Exercise real native session activation, profile restart and return from a disposable fixture. */
+public final class NativeLocalWalkSmoke {
+    private static final String ID="0123456789abcdef0123456789abcdef";
+    static void check(boolean value){if(!value)throw new AssertionError("local walk lifecycle");}
+    static String hex(byte[] bytes){
+        StringBuilder s=new StringBuilder();for(byte b:bytes)s.append(String.format("%02x",b&255));return s.toString();
+    }
+    static int[] list(JSONObject data,String field)throws Exception{
+        org.json.JSONArray list=data.getJSONArray(field);int[] values=new int[list.length()];
+        for(int i=0;i<values.length;i++)values[i]=list.getInt(i);return values;
+    }
+    public static void main(String[] args)throws Exception{
+        Path root=Path.of(args[0]),folder=root.resolve("local-walks").resolve(ID);
+        if(args[1].equals("depart")){
+            byte[] source=Files.readAllBytes(Path.of(args[2]));
+            // A preexisting demo must not contaminate a real local profile.
+            check(NativeWalker.init(root.toString())==null&&!NativeWalker.activeWalk());
+            check(NativeWalker.sample(100)&&NativeWalker.sample(200));
+            byte[][] stage=NativeSaveTransaction.depart(source,18,30,0,1234);
+            check(stage.length==3&&stage[0].length==0x80000&&stage[1].length==187);
+            LocalImagePlan departurePlan=new LocalImagePlan(source,stage[0]);check(departurePlan.target==0);
+            JSONObject departed=new JSONObject(SavePreviewNative.previewHgssSave(stage[0]));
+            check(departed.getJSONObject("walker").getBoolean("native_companion_present"));
+            JSONObject session=new JSONObject(new String(stage[2],StandardCharsets.UTF_8));
+            check(session.getJSONObject("companion").getInt("species")==25);
+            String digest=hex(MessageDigest.getInstance("SHA-256").digest(stage[0]));
+            session.put("transfer",new JSONObject().put("schema",1).put("walk_id",ID).put("departure_sha256",digest));
+            byte[] document=session.toString().getBytes(StandardCharsets.UTF_8);
+            check(NativeSaveTransaction.validSession(document));
+            Files.createDirectories(folder);
+            Files.write(folder.resolve("session.json"),document);
+            Files.write(folder.resolve("binding.bin"),stage[1]);Files.write(folder.resolve("departed.sav"),stage[0]);
+            Files.write(root.resolve("active-local-walk"),ID.getBytes(StandardCharsets.US_ASCII));
+            check(NativeWalker.init(root.toString())==null&&NativeWalker.activeWalk());
+            JSONObject zero=new JSONObject(NativeWalker.localReturnResult());
+            check(ID.equals(zero.getString("walk_id"))&&zero.getInt("total_steps")==0);
+            check(NativeWalker.resetCounter()&&NativeWalker.sample(1000)&&NativeWalker.sample(1080));
+            check(new JSONObject(NativeWalker.localReturnResult()).getInt("total_steps")==80);
+            check(Files.exists(folder.resolve("walker.session.json")));
+        }else if(args[1].equals("return")){
+            check(NativeWalker.launchWalker(root.toString())&&NativeWalker.activeWalk());
+            check(NativeWalker.press(1)&&NativeWalker.press(1)&&NativeWalker.press(2)&&NativeWalker.press(1)&&NativeWalker.press(1));
+            check(NativeWalker.returnDestination()==1);
+            JSONObject result=new JSONObject(NativeWalker.localReturnResult());
+            check(ID.equals(result.getString("walk_id"))&&result.getInt("total_steps")==80&&result.getInt("watts")==4);
+            byte[] dep=Files.readAllBytes(folder.resolve("departed.sav")),binding=Files.readAllBytes(folder.resolve("binding.bin"));
+            byte[] ret=NativeSaveTransaction.returnWalk(dep,binding,result.getInt("total_steps"),result.getInt("watts"),
+                list(result,"items"),list(result,"friend_gifts"),list(result,"captures"),false,-1,1234,new int[]{0,0,0},2026,12,14);
+            LocalImagePlan returnPlan=new LocalImagePlan(dep,ret);check(returnPlan.target==0x40000);
+            JSONObject preview=new JSONObject(SavePreviewNative.previewHgssSave(ret));
+            check(!preview.getJSONObject("walker").getBoolean("native_companion_present"));
+            check(preview.getJSONObject("walker").getInt("steps")==123536);
+            try{NativeSaveTransaction.recover(ret,binding);throw new AssertionError("duplicate recovery accepted");}
+            catch(IllegalArgumentException expected){}
+            byte[] captured=NativeSaveTransaction.returnWalk(dep,binding,4000,9,new int[]{17,17},new int[]{149},
+                new int[]{0,1,2},true,10,1234,new int[]{5,9,17},2026,12,14);
+            JSONObject capturedPreview=new JSONObject(SavePreviewNative.previewHgssSave(captured));
+            check(capturedPreview.getJSONArray("pokemon").length()==5);
+            byte[] again=NativeSaveTransaction.recover(dep,binding);
+            check(!new JSONObject(SavePreviewNative.previewHgssSave(again)).getJSONObject("walker").getBoolean("native_companion_present"));
+            check(NativeWalker.finishLocalWalk(ID));Files.delete(root.resolve("active-local-walk"));
+            check(!NativeWalker.launchWalker(root.toString())&&!NativeWalker.activeWalk());
+            check(Files.exists(folder.resolve("walker.session.json"))); // retain audit and backup
+        }else throw new AssertionError("unexpected mode");
+        System.out.println("Native local "+args[1]+" fixture passed.");
+    }
+}

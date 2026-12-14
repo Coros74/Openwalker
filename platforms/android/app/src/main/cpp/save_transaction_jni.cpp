@@ -1,0 +1,124 @@
+#include <jni.h>
+#include "pwx/host/save_preview.hpp"
+#include "pwx/hgss/routes.hpp"
+#include "pwx/session.hpp"
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace pwx;
+using namespace pwx::host;
+using Bytes=std::vector<std::uint8_t>;
+constexpr std::size_t bindingBytes=23+136+7*4;
+void error(JNIEnv* env,const char* text){
+    if(!env->ExceptionCheck())env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"),text);
+}
+Bytes bytes(JNIEnv* env,jbyteArray array,std::size_t maximum,bool exact=true){
+    if(!array)throw std::runtime_error("Missing transaction data.");
+    auto n=env->GetArrayLength(array);
+    if(n<0||static_cast<std::size_t>(n)>maximum||(exact&&static_cast<std::size_t>(n)!=maximum))
+        throw std::runtime_error("Invalid transaction data size.");
+    Bytes b(static_cast<std::size_t>(n));
+    if(n)env->GetByteArrayRegion(array,0,n,reinterpret_cast<jbyte*>(b.data()));
+    if(env->ExceptionCheck())throw std::runtime_error("Unable to read transaction data.");
+    return b;
+}
+jbyteArray javaBytes(JNIEnv* env,const Bytes& b){
+    auto a=env->NewByteArray(static_cast<jsize>(b.size()));
+    if(a&&!b.empty())env->SetByteArrayRegion(a,0,static_cast<jsize>(b.size()),reinterpret_cast<const jbyte*>(b.data()));
+    return a;
+}
+void append(Bytes& bytes,std::uint32_t n){
+    for(unsigned i=0;i<4;i++)bytes.push_back(static_cast<std::uint8_t>(n>>(8*i)));
+}
+std::uint32_t take(const Bytes& bytes,std::size_t& offset){
+    std::uint32_t n=0;for(unsigned i=0;i<4;i++)n|=std::uint32_t(bytes[offset++])<<(8*i);return n;
+}
+Bytes encode(const HgssWalkBinding& b){
+    Bytes out(b.trainerIdentity.begin(),b.trainerIdentity.end());
+    out.insert(out.end(),b.originalPk4.begin(),b.originalPk4.end());
+    for(auto n:{b.original.box,b.original.slot,b.course,b.priorState,b.priorBox,b.priorCourse})append(out,n);
+    append(out,b.departureCounter);return out;
+}
+HgssWalkBinding decode(const Bytes& bytes){
+    if(bytes.size()!=bindingBytes)throw std::runtime_error("Invalid saved binding.");
+    HgssWalkBinding b{};
+    std::copy_n(bytes.data(),23,b.trainerIdentity.data());std::copy_n(bytes.data()+23,136,b.originalPk4.data());
+    std::size_t o=159;b.original={take(bytes,o),take(bytes,o)};b.course=take(bytes,o);
+    b.priorState=take(bytes,o);b.priorBox=take(bytes,o);b.priorCourse=take(bytes,o);b.departureCounter=take(bytes,o);
+    return b;
+}
+std::vector<unsigned> integers(JNIEnv* env,jintArray array,unsigned maximum){
+    if(!array||env->GetArrayLength(array)>static_cast<jsize>(maximum))throw std::runtime_error("Invalid reward inventory.");
+    auto size=env->GetArrayLength(array);
+    std::vector<jint> data(static_cast<std::size_t>(size));
+    if(size)env->GetIntArrayRegion(array,0,size,data.data());
+    if(env->ExceptionCheck())throw std::runtime_error("Unable to read reward inventory.");
+    std::vector<unsigned> result;
+    for(auto n:data){if(n<0)throw std::runtime_error("Negative reward.");result.push_back(static_cast<unsigned>(n));}
+    return result;
+}
+Encounter companion(const HgssCompanion& c){
+    Encounter e{static_cast<std::uint16_t>(c.display.species),c.display.name,
+        static_cast<std::uint16_t>(c.display.level),static_cast<std::uint16_t>(c.heldItem),
+        static_cast<std::uint8_t>(c.display.form),static_cast<std::uint8_t>(c.display.gender)};
+    for(unsigned i=0;i<4;i++)e.moves[i]=static_cast<std::uint16_t>(c.moves[i]);
+    e.shiny=c.display.shiny;return e;
+}
+}
+extern "C" {
+JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_depart(JNIEnv* env,jclass,
+    jbyteArray source,jint box,jint slot,jint course,jint seed){
+    try{
+        if(box<1||slot<1||course<0||seed<0||seed>=86400)throw std::runtime_error("Invalid departure selection.");
+        auto input=bytes(env,source,kHgssSaveSize);std::string why;
+        auto staged=stageHgssDeparture(input.data(),input.size(),{static_cast<unsigned>(box),static_cast<unsigned>(slot)},static_cast<unsigned>(course),why);
+        if(!staged)throw std::runtime_error(why);
+        auto preview=previewHgss(input.data(),input.size(),why);auto route=hgss::course(static_cast<unsigned>(course));
+        if(!preview||!route)throw std::runtime_error("Invalid native departure session.");
+        if(preview->language!=2||preview->gender>1)throw std::runtime_error("Real local walks currently support English HGSS saves only.");
+        auto& c=staged->companion;
+        auto entries=hgss::selectEncounters(*route,static_cast<std::uint32_t>(seed),static_cast<std::uint8_t>(c.type1),static_cast<std::uint8_t>(c.type2));
+        auto session=makeSelectedSessionJson("hgss",std::to_string(course),preview->trainerName,companion(c),
+            static_cast<std::uint8_t>(c.friendship),route->route(),entries,placeholderBackground(route->backgroundId));
+        if(!parseWalkSession(session,why))throw std::runtime_error(why);
+        auto out=env->NewObjectArray(3,env->FindClass("[B"),nullptr);
+        if(!out)return nullptr;
+        auto put=[&](int i,const Bytes& data){auto a=javaBytes(env,data);if(a){env->SetObjectArrayElement(out,i,a);env->DeleteLocalRef(a);}};
+        put(0,staged->image);put(1,encode(staged->binding));put(2,Bytes(session.begin(),session.end()));
+        return env->ExceptionCheck()?nullptr:out;
+    }catch(const std::exception& e){error(env,e.what());return nullptr;}
+}
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_recover(JNIEnv* env,jclass,jbyteArray source,jbyteArray binding){
+    try{
+        auto input=bytes(env,source,kHgssSaveSize);auto b=decode(bytes(env,binding,bindingBytes));std::string why;
+        auto result=stageHgssRecovery(input.data(),input.size(),b,why);
+        if(!result)throw std::runtime_error(why);
+        return javaBytes(env,result->image);
+    }catch(const std::exception& e){error(env,e.what());return nullptr;}
+}
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_returnWalk(JNIEnv* env,jclass,
+    jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day){
+    try{
+        if(steps<0||watts<0||rolls< -1||seed<0||year<0||month<0||day<0)throw std::runtime_error("Invalid reward parameters.");
+        auto input=bytes(env,source,kHgssSaveSize);auto b=decode(bytes(env,binding,bindingBytes));
+        HgssRewards r{};r.steps=steps;r.watts=watts;r.items=integers(env,items,3);r.friendGifts=integers(env,gifts,10);
+        r.captures=integers(env,captures,3);r.uncappedXp=uncapped;
+        if(rolls>=0)r.friendshipRolls=static_cast<unsigned>(rolls);
+        r.encounterSeed=seed;r.year=year;r.month=month;r.day=day;
+        auto draws=integers(env,nature,3);
+        if(draws.size()!=3)throw std::runtime_error("Missing host nature draws.");
+        std::copy(draws.begin(),draws.end(),r.natureStarts.begin());
+        std::string why;auto result=stageHgssReturn(input.data(),input.size(),b,r,why);
+        if(!result)throw std::runtime_error(why);
+        return javaBytes(env,result->image);
+    }catch(const std::exception& e){error(env,e.what());return nullptr;}
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeSaveTransaction_validSession(JNIEnv* env,jclass,jbyteArray json){
+    try{auto data=bytes(env,json,kMaxSessionBytes,false);std::string why;
+        return parseWalkSession(std::string_view(reinterpret_cast<const char*>(data.data()),data.size()),why)!=nullptr;
+    }catch(...){return JNI_FALSE;}
+}
+}

@@ -34,6 +34,13 @@ public final class WalkService extends Service implements SensorEventListener {
             return START_NOT_STICKY;
         }
         if (running) return START_NOT_STICKY;
+        try{
+            LocalWalkJournal journal=new LocalWalkJournal(this);
+            if(journal.pending()||journal.phase().equals("complete")){
+                status="Local transfer pending or finished";stopSelf();return START_NOT_STICKY;
+            }
+            if(journal.walking())journal.activateMarker();
+        }catch(Exception e){status="Local walk unavailable";stopSelf();return START_NOT_STICKY;}
         if (Build.VERSION.SDK_INT >= 29 &&
                 checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
             status = "Physical activity permission required";
@@ -51,7 +58,7 @@ public final class WalkService extends Service implements SensorEventListener {
             return START_NOT_STICKY;
         }
         String error = NativeWalker.init(getFilesDir().getAbsolutePath());
-        if (error != null || !NativeWalker.resetCounter()) {
+        if (error != null || !NativeWalker.activeWalk() || !NativeWalker.resetCounter()) {
             status = "Profile unavailable";
             stopSelf();
             return START_NOT_STICKY;

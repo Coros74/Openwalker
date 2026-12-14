@@ -8,7 +8,7 @@ test=platforms/android/tests
 g++ -O1 -std=c++17 -Wall -Wextra -Wpedantic -shared -fPIC \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     -Icore/include -Icontent/hgss/include -Iplatforms/common -Ihost/include \
-    "$src/cpp/walker_jni.cpp" "$src/cpp/save_preview_jni.cpp" host/hgss/save_preview.cpp \
+    "$src/cpp/walker_jni.cpp" "$src/cpp/save_preview_jni.cpp" "$src/cpp/save_transaction_jni.cpp" host/hgss/save_preview.cpp \
     core/src/*.cpp content/hgss/src/*.cpp \
     platforms/common/local_profile.cpp -o "$tmp/libopenwalker.so"
 javac -d "$tmp" "$src/java/org/openwalker/app/NativeWalker.java" "$test/AndroidSmoke.java"
@@ -72,3 +72,10 @@ launch bound bound
 launch bound bound
 launch bad bad
 echo "Android launch policy passed: fresh/demo hub, active walk resume, and protected damaged profile."
+
+# Device-local image plan and actual native bound profile activation/restart.
+javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/LocalImagePlan.java" "$src/java/org/openwalker/app/NativeSaveTransaction.java" "$test/LocalImagePlanSmoke.java" "$test/NativeLocalWalkSmoke.java"
+java -cp "$tmp" org.openwalker.app.LocalImagePlanSmoke
+mkdir "$tmp/local-walk-fixture"
+java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" depart "$tmp/newest.sav"
+java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" return "$tmp/newest.sav"

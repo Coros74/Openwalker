@@ -354,9 +354,12 @@ std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
     s+='}';
     return s;
 }
-std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
+std::string makeSelectedSessionJson(std::string_view catalog,std::string_view routeId,
+    std::string_view trainer,const Encounter& companion,std::uint8_t friendship,
+    RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
     std::string s="{\"schema\":1,";
-    field(s,"catalog",catalog);s+=",\"trainer\":{\"name\":\"DEMO\"},\"route\":{";
+    field(s,"catalog",catalog);s+=",\"trainer\":{";
+    field(s,"name",trainer);s+="},\"route\":{";
     field(s,"id",routeId);s+=',';field(s,"name",route.name);s+=",\"items\":[";
     for(std::size_t i=0;i<route.itemCount;++i) {
         if(i)s+=',';
@@ -374,7 +377,18 @@ std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeI
     }
     s+="},\"encounters\":[";
     for(std::size_t i=0;i<3;++i) { if(i)s+=',';writeEncounter(s,encounters[i]); }
-    s+="],\"companion\":{\"species\":1,\"name\":\"DEMO POKEMON\",\"level\":5}}";
+    s+="],\"companion\":";
+    writeEncounter(s,companion);s.pop_back();s+=',';field(s,"friendship",friendship);s+="}}";
+    return s;
+}
+std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
+    RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
+    // Keep existing demo document byte-identical for legacy fingerprint caches.
+    Encounter companion{1,"DEMO POKEMON",5};
+    auto s=makeSelectedSessionJson(catalog,routeId,"DEMO",companion,70,route,encounters,routeArt);
+    auto pos=s.rfind(",\"companion\":");
+    s.resize(pos);
+    s+=",\"companion\":{\"species\":1,\"name\":\"DEMO POKEMON\",\"level\":5}}";
     return s;
 }
 }
