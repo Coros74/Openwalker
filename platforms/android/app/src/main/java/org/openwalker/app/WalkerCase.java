@@ -58,11 +58,54 @@ final class WalkerCase extends Drawable {
     }
 
     void styleKey(Button button,boolean confirm) {
-        button(button,confirm?LOWER:0xff30343b,confirm?0xff6b6e73:0xff555b63,
-                0xffd0993a,confirm?INK:LOWER,confirm?0x33000000:0x45ffffff,24);
+        if(confirm) {
+            StateListDrawable surface=new StateListDrawable();
+            surface.addState(new int[]{android.R.attr.state_focused},new ConfirmSurface(true));
+            surface.addState(new int[0],new ConfirmSurface(false));
+            button.setBackgroundTintList(null);
+            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000),surface,null));
+            // The background draws the concentric ball button; keep the
+            // existing accessible description and full-width touch target.
+            button.setText("");
+        } else {
+            button(button,0xff30343b,0xff555b63,0xffd0993a,LOWER,0x45ffffff,24);
+        }
         button.setIncludeFontPadding(false);
         button.setPadding(0,0,0,0);
         button.setMinWidth(0);
+    }
+
+    /** Concentric button face and dark housing, centered on the case stripe. */
+    private static final class ConfirmSurface extends Drawable {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final boolean focused;
+        private int alpha=255;
+
+        ConfirmSurface(boolean focused){this.focused=focused;}
+
+        @Override public void draw(Canvas canvas) {
+            Rect bounds=getBounds();
+            float radius=Math.min(bounds.width(),bounds.height())*.5f;
+            if(radius<=0)return;
+            float x=bounds.exactCenterX(),y=bounds.exactCenterY();
+            disk(canvas,x,y,radius,focused?0xffd0993a:SEAM);
+            disk(canvas,x,y,radius*.93f,0xff53555a);
+            disk(canvas,x,y,radius*.75f,SEAM);
+            disk(canvas,x,y,radius*.68f,LOWER);
+            disk(canvas,x,y,radius*.51f,SEAM);
+            disk(canvas,x,y,radius*.46f,LOWER);
+        }
+
+        private void disk(Canvas canvas,float x,float y,float radius,int color) {
+            paint.setColor(color);
+            paint.setAlpha(alpha);
+            canvas.drawCircle(x,y,radius,paint);
+        }
+
+        @Override public void setAlpha(int value){alpha=value;invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);invalidateSelf();}
+        @SuppressWarnings("deprecation")
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
 
     void styleUtility(Button button,boolean primary) {
