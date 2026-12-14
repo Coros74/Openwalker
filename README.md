@@ -22,8 +22,8 @@ The demo's companion and all three current route encounter species (including
 battle and caught-Pokémon inventory art), interface and sound updates appear
 immediately. Previously imported ZIPs are remapped automatically on app
 startup. The full sprite pack and music are retained for the future graphical host picker.
-Separate JSON and folder imports still work. No ROM or save is imported by
-this operation.
+For a partial custom pack, ZIP just the desired components. Previously installed
+loose-file artwork and sound settings continue to load. No ROM or save is imported by this operation.
 
 For desktop host tools or preparing files for the SD card on 3DS, use:
 

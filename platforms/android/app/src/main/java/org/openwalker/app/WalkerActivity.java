@@ -28,7 +28,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.util.AtomicFile;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -36,7 +35,7 @@ import java.util.ArrayList;
 
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, THEME_REQUEST = 22, SOUND_REQUEST = 23, ART_REQUEST = 24, PACK_REQUEST = 25;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25;
     private static final java.util.Set<File> ACTIVE_STAGING=new java.util.HashSet<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
@@ -44,7 +43,7 @@ public final class WalkerActivity extends Activity {
     private Lcd lcd;
     private Button tracking;
     private TextView status;
-    private boolean initialized, visible, held, failed, refreshOnResume, importingDemoArt, importingPack;
+    private boolean initialized, visible, held, failed, refreshOnResume, importingPack;
     private long lastFrame, lastSave, lastBattery;
     private String lastStatus = "";
     private final Runnable loop = new Runnable() {
@@ -157,104 +156,73 @@ public final class WalkerActivity extends Activity {
         updateStatus();
     }
 
-    private AtomicFile themeFile() {
-        return new AtomicFile(new File(getFilesDir(),"walker.theme.json"));
-    }
-
     private void chooseSettings() {
-        if (importingPack || importingDemoArt) return;
+        if(importingPack)return;
         ArrayList<String> choices=new ArrayList<>();
         choices.add("Import OpenWalker asset pack (ZIP)");
-        choices.add("Import interface icons (walker.theme.json)");
-        choices.add("Import sound effects (native-sound-scores.json)");
-        choices.add("Restore default interface icons");
-        choices.add("Restore default sound effects");
-        if(NativeWalker.canImportDemoArt()){
-            choices.add("Import Bulbasaur demo art (sprite-pack folder)");
-            choices.add("Restore default Pokémon artwork");
-        }
+        choices.add("Restore default assets…");
         if(NativeWalker.canSetDemoNoSleep())
             choices.add("Demo No Sleep: "+(NativeWalker.noSleep()?"On — tap to disable":"Off — tap to enable"));
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("OpenWalker settings");
-        builder.setItems(choices.toArray(new String[0]),(dialog,choice)->{
-            if(choice==0){
+        new AlertDialog.Builder(this).setTitle("OpenWalker settings")
+                .setItems(choices.toArray(new String[0]),(dialog,choice)->{
+            switch(choice){
+            case 0:
                 Intent file=new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 file.setType("*/*");file.addCategory(Intent.CATEGORY_OPENABLE);
-                startActivityForResult(file,PACK_REQUEST);
-                return;
-            }
-            if(choice==choices.size()-1 && NativeWalker.canSetDemoNoSleep()){
-                boolean enabled=!NativeWalker.noSleep();
-                if(NativeWalker.demoNoSleep(enabled)){
-                    getSharedPreferences("walker-options",MODE_PRIVATE).edit().putBoolean("demo_no_sleep",enabled).apply();
-                    refreshAfterLocalConfiguration();
+                startActivityForResult(file,PACK_REQUEST);break;
+            case 1:
+                chooseRestoreAssets();break;
+            case 2:
+                if(NativeWalker.canSetDemoNoSleep()){
+                    boolean enabled=!NativeWalker.noSleep();
+                    if(NativeWalker.demoNoSleep(enabled)){
+                        getSharedPreferences("walker-options",MODE_PRIVATE).edit().putBoolean("demo_no_sleep",enabled).apply();
+                        refreshAfterLocalConfiguration();
+                    }
                 }
-                return;
+                break;
+            default:break;
             }
-            switch(choice-1){
-            case 0:case 1:
-                Intent file=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                file.setType("*/*");file.addCategory(Intent.CATEGORY_OPENABLE);
-                startActivityForResult(file,choice==1?THEME_REQUEST:SOUND_REQUEST);
+        }).show();
+    }
+
+    // Keep individual restore controls available without cluttering the
+    // normal settings menu. Imported components are independent.
+    private void chooseRestoreAssets() {
+        ArrayList<String> choices=new ArrayList<>();
+        choices.add("Restore default interface icons");
+        choices.add("Restore default sound effects");
+        if(NativeWalker.canImportDemoArt())choices.add("Restore default Pokémon artwork");
+        new AlertDialog.Builder(this).setTitle("Restore default assets")
+                .setItems(choices.toArray(new String[0]),(dialog,choice)->{
+            switch(choice){
+            case 0:
+                new AtomicFile(new File(getFilesDir(),"walker.theme.json")).delete();
+                packPrefs().edit().remove("theme").apply();
+                if(NativeWalker.theme(null,true)==null)refreshAfterLocalConfiguration();
+                break;
+            case 1:
+                new AtomicFile(new File(getFilesDir(),"walker.sound.json")).delete();
+                packPrefs().edit().remove("sound").apply();
+                if(NativeWalker.soundTheme(null,true)==null){releaseAudio();refreshAfterLocalConfiguration();}
                 break;
             case 2:
-                themeFile().delete(); packPrefs().edit().remove("theme").apply();
-                if(NativeWalker.theme(null,true)==null)refreshAfterLocalConfiguration();break;
-            case 3:
-                new AtomicFile(new File(getFilesDir(),"walker.sound.json")).delete(); packPrefs().edit().remove("sound").apply();
-                if(NativeWalker.soundTheme(null,true)==null){releaseAudio();refreshAfterLocalConfiguration();}break;
-            case 4:
-                // Only shown for the built-in demo; select the extracted folder
-                // itself, not an arbitrary manifest or ROM.
-                Intent folder=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                startActivityForResult(folder,ART_REQUEST);break;
-            case 5:
+                if(!NativeWalker.canImportDemoArt())return;
                 new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")).delete();
                 packPrefs().edit().remove("demo").remove("sprites").apply();
                 if(NativeWalker.demoArt(null,true)==null && NativeWalker.demoEncounterArt(null,true)==null)
                     refreshAfterLocalConfiguration();
-                prunePacks();break;
-            default:break;
+                break;
+            default:return;
             }
-        });
-        builder.show();
+            prunePacks();
+        }).setNegativeButton("Cancel",null).show();
     }
 
     private void saveAtomic(AtomicFile file,byte[] bytes) throws java.io.IOException {
         FileOutputStream stream=file.startWrite();
         try {stream.write(bytes);file.finishWrite(stream);}
         catch(java.io.IOException e){file.failWrite(stream);throw e;}
-    }
-
-    private void importDemoArt(android.net.Uri folder) {
-        if(!NativeWalker.canImportDemoArt() || importingDemoArt)return;
-        importingDemoArt=true;updateStatus();
-        new Thread(()->{
-            try{
-                byte[] bytes=new DemoSpritePack(getContentResolver(),folder).bulbasaur();
-                ui.post(()->{
-                    if(isFinishing() || isDestroyed())return;
-                    importingDemoArt=false;
-                    try{
-                        String error=NativeWalker.demoArt(bytes,false);
-                        if(error!=null)throw new java.io.IOException(error);
-                        saveAtomic(new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")),bytes);
-                        packPrefs().edit().remove("demo").apply();
-                        error=NativeWalker.demoArt(bytes,true);
-                        if(error!=null)throw new java.io.IOException(error);
-                        refreshAfterLocalConfiguration();
-                        Toast.makeText(this,"Bulbasaur artwork imported",Toast.LENGTH_SHORT).show();
-                    } catch(Exception e){updateStatus();showImportError("Bulbasaur art not imported",e.getMessage());}
-                });
-            }catch(Exception e){
-                ui.post(()->{
-                    if(!isFinishing() && !isDestroyed()){
-                        importingDemoArt=false;updateStatus();
-                        showImportError("Bulbasaur art not imported",e.getMessage());
-                    }
-                });
-            }
-        }).start();
     }
 
     private android.content.SharedPreferences packPrefs() {
@@ -298,7 +266,7 @@ public final class WalkerActivity extends Activity {
     }
 
     private void importPack(android.net.Uri uri) {
-        if(importingPack || importingDemoArt)return;
+        if(importingPack)return;
         importingPack=true;updateStatus();
         // JNI calls stay on the main looper. Pass the immutable session's
         // actual three encounter keys to the archive-validation worker.
@@ -429,35 +397,7 @@ public final class WalkerActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK || data==null || data.getData()==null)return;
-        if(request==PACK_REQUEST){importPack(data.getData());return;}
-        if(request==ART_REQUEST){importDemoArt(data.getData());return;}
-        if(request!=THEME_REQUEST && request!=SOUND_REQUEST)return;
-        boolean sound=request==SOUND_REQUEST;
-        try {
-            byte[] bytes;
-            try (InputStream in=getContentResolver().openInputStream(data.getData());
-                 ByteArrayOutputStream output=new ByteArrayOutputStream()) {
-                if(in==null)throw new java.io.IOException("Unable to read selected file.");
-                byte[] buffer=new byte[4096];
-                for(int n;(n=in.read(buffer))!=-1;){
-                    if(output.size()+n>(sound?16384:65536))throw new java.io.IOException(sound?"Sound theme is larger than 16 KiB.":"Theme is larger than 64 KiB.");
-                    output.write(buffer,0,n);
-                }
-                bytes=output.toByteArray();
-            }
-            String error=sound?NativeWalker.soundTheme(bytes,false):NativeWalker.theme(bytes,false);
-            if(error!=null)throw new java.io.IOException(error);
-            AtomicFile file=sound?new AtomicFile(new File(getFilesDir(),"walker.sound.json")):themeFile();
-            saveAtomic(file,bytes);
-            packPrefs().edit().remove(sound?"sound":"theme").apply();
-            error=sound?NativeWalker.soundTheme(bytes,true):NativeWalker.theme(bytes,true);
-            if(sound)releaseAudio();
-            if(error!=null)throw new java.io.IOException(error);
-            refreshAfterLocalConfiguration();
-        } catch(Exception e) {
-            showImportError(sound?"Sound effects not imported":"Interface icons not imported",
-                    "Expected "+(sound?"native-sound-scores.json":"walker.theme.json")+". "+e.getMessage());
-        }
+        if(request==PACK_REQUEST)importPack(data.getData());
     }
 
     private Button key(String label, String description, int id) {
@@ -534,8 +474,8 @@ public final class WalkerActivity extends Activity {
 
     private void updateStatus() {
         if (status == null) return;
-        String text = importingPack ? "Importing OpenWalker asset pack…" : importingDemoArt ? "Importing Bulbasaur artwork…" : WalkService.status;
-        if (!importingPack && !importingDemoArt && !NativeWalker.awake()) text += " · Hold center to wake";
+        String text = importingPack ? "Importing OpenWalker asset pack…" : WalkService.status;
+        if (!importingPack && !NativeWalker.awake()) text += " · Hold center to wake";
         if (!lastStatus.equals(text)) {
             status.setText(text);
             lastStatus = text;

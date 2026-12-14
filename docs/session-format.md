@@ -145,7 +145,9 @@ roots are rejected. No new manifest or new proprietary format is required.
   restart, without re-extraction. The full sprites/box icons/routes and
   optional menu track are saved for the future graphical picker. An activated
   walk retains its pinned art.
-  Loose JSON and folder imports remain available.
+  ZIP only the desired components to update individual assets. Earlier
+  loose-file imports remain installed. **Restore default assets…** groups the
+  independent artwork, interface and sound reset controls.
 - PC host tools (Python 3.10+): validate/install all recognized components
   with one command, into a new local directory:
 

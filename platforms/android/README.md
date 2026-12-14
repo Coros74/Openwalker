@@ -183,5 +183,7 @@ frames; missing species or variants fall back to the session artwork.
 Previously installed ZIPs are remapped on startup without reimporting.
 The full sprite pack and
 optional menu WAV are saved for the future Pokémon picker. The menu music is
-not played on the walker itself. The separate icon, sound and demo artwork
-import options still work.
+not played on the walker itself. Settings has just one asset import option;
+ZIP only the desired components to update individual assets. Existing loose-file
+imports remain installed. For independent resets, use **Restore default assets…**
+in Settings.

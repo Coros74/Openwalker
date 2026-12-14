@@ -54,10 +54,11 @@ without these optional assets. No theme is needed for defaults.
   the prior PokewalkerX folder if the app uses that legacy profile). Remove
   only this local theme file to restore defaults.
 - Android: use the device **Settings (⚙)** button and choose **Import OpenWalker
-  asset pack (ZIP)** to apply the included theme along with other components,
-  or select the self-contained JSON file individually. Android validates the entire file before installing it in
-  app-private storage. Restore default icons from the same button. This
-  does not clear steps, Watts or the walk's Pokémon.
+  asset pack (ZIP)** to apply the included theme along with other components.
+  A ZIP containing only the self-contained JSON theme is also supported.
+  Android validates the theme before installing it in app-private storage.
+  **Restore default assets… → Restore default interface icons** resets only
+  the theme, without clearing steps, Watts or the walk's Pokémon.
 
 Graphics belong to the walker device, not to the remote session. No theme
 contents enter a walk activation, trainer exchange or return result. A
@@ -110,22 +111,15 @@ in battles and in caught-Pokémon inventory, and the large pair for a
 possible joining companion. Already-caught Pokémon use the same mapping.
 Previous ZIP imports are applied automatically when the app starts.
 
-The Android demo uses species ID 1 (Bulbasaur), with the original placeholder
-art until you import local sprites. Open the Settings gear and choose
-**Import Bulbasaur demo art (sprite-pack folder)**. Select the extracted
-folder containing `manifest.json`, `large/` and `small/`. The app reads only
-the two 64×48 and two 32×24 indexed TXT frames named for base Bulbasaur in
-the national manifest, validates all four, and retains a compact local art
-copy. It does not open the ROM or alter the existing demo checkpoint.
-Successful imports refresh and wake the virtual LCD immediately, even if
-its timer expired while the folder picker was open. No app restart is
-required; normal inactivity sleep still applies. Restore default Pokémon
-artwork from Settings if desired. This is a targeted
-demo import, not yet the full graphical save/route picker or a general
-sprite-pack browser. Activated host sessions continue to supply their own
-pinned companion and route art. The extracted JSON theme files are for
-interface icons and sounds separately: choose `walker.theme.json` or
-`native-sound-scores.json` as indicated.
+The Android demo uses species ID 1 (Bulbasaur), with placeholder art until
+you import local sprites. The same ZIP importer supplies companion and
+encounter art; there is no separate demo-only import button. Successful
+imports refresh and wake the virtual LCD immediately, even if its timer
+expired while the file picker was open. No app restart is required; normal
+inactivity sleep still applies. Existing loose-file imports remain installed.
+Use **Restore default assets… → Restore default Pokémon artwork** if desired.
+Activated host sessions continue to supply their own pinned companion and
+route art. The ZIP can also include interface icons and sound effects.
 
 ## Full-size main menu
 
