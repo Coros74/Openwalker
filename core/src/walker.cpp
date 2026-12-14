@@ -82,6 +82,13 @@ void peerNote(Framebuffer& fb,int x,int y) noexcept {
     }
     drawUiIcon(fb,UiIcon::PeerNoteFull,x,y);
 }
+void menuDecimal(Framebuffer& fb,int lastX,int y,std::uint32_t value) noexcept {
+    // Full-size decimal cells extend left from the least-significant digit.
+    do {
+        drawUiIcon(fb,static_cast<UiIcon>(static_cast<int>(UiIcon::LcdDigit0)+value%10),lastX,y);
+        lastX-=8;value/=10;
+    } while(value);
+}
 void pictogram(Framebuffer& fb,int index,int x,int y) noexcept {
     constexpr std::array<UiIcon,6> icons{UiIcon::MenuRadar,UiIcon::MenuDowsing,
         UiIcon::MenuConnect,UiIcon::MenuTrainer,UiIcon::MenuInventory,UiIcon::MenuSettings};
@@ -679,24 +686,36 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         number(out,93,52,walk_.steps,walk_.steps>99999?1:2);
         break;
     case Screen::Menu:
-        centered(out, 4, kMenu[static_cast<std::size_t>(selected_)]);
-        drawUiIcon(out,UiIcon::NavLeft,1,4);
-        drawUiIcon(out,UiIcon::NavRight,92,4);
+        drawUiIcon(out,static_cast<UiIcon>(static_cast<int>(UiIcon::MenuLabelRadar)+selected_),8,0);
+        drawUiIcon(out,UiIcon::MenuNavLeft,0,0);
+        drawUiIcon(out,UiIcon::MenuNavRight,88,0);
+        // 16x16 icon cells in the original shallow arc; the cursor sits
+        // immediately above the chosen cell, without an extra underline.
         for (int i=0; i<6; ++i) {
             const int x=i*16;
-            const int y=21+(i==2||i==3?4:i==1||i==4?2:0);
-            if (i==selected_) {
-                drawUiIcon(out,UiIcon::MenuTop,x+7,y-6);
-                drawUiIcon(out,UiIcon::MenuBottom,x+1,y+17);
-            }
+            constexpr std::array<int,6> yPositions{24,27,29,29,27,24};
+            const int y=yPositions[i];
+            if (i==selected_)
+                drawUiIcon(out,pokemonFrame()==0?UiIcon::MenuCursorFilled:UiIcon::MenuCursorInset,x+4,y-8);
             pictogram(out,i,x,y);
         }
-        if (kMenuCost[static_cast<std::size_t>(selected_)] > 0) {
-            number(out, 24, 50, kMenuCost[static_cast<std::size_t>(selected_)], 1);
-            out.text(26,50,"W");
+        if (walk_.watts<=9999) {
+            menuDecimal(out,72,48,walk_.watts);
+            drawUiIcon(out,UiIcon::LcdWatts,80,48);
+            if (const auto cost=kMenuCost[static_cast<std::size_t>(selected_)]) {
+                menuDecimal(out,8,48,cost);
+                drawUiIcon(out,UiIcon::LcdWatts,24,48);
+                drawUiIcon(out,UiIcon::LcdSlash,40,48);
+            }
+        } else {
+            // Custom sessions can exceed the native four-digit balance.
+            // Keep every digit visible rather than overlap the cost.
+            number(out,89,54,walk_.watts,1);
+            out.text(91,54,"W");
+            if (const auto cost=kMenuCost[static_cast<std::size_t>(selected_)]) {
+                number(out,17,54,cost,1);out.text(19,54,"W");out.text(35,54,"/");
+            }
         }
-        number(out, 87, 50, walk_.watts, 2);
-        out.text(89,52,"W");
         if (menuMessage_ != MenuMessage::None) {
             out.fill(0,48,96,16,Shade::Background);
             outline(out,0,48,96,16);

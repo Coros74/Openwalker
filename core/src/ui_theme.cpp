@@ -1,10 +1,77 @@
 #include "pwx/ui_theme.hpp"
+#include <algorithm>
 
 namespace pwx {
 namespace {
 void outline(Framebuffer& f,int x,int y,int w,int h) noexcept {
     f.fill(x,y,w,1,Shade::Ink);f.fill(x,y+h-1,w,1,Shade::Ink);
     f.fill(x,y,1,h,Shade::Ink);f.fill(x+w-1,y,1,h,Shade::Ink);
+}
+// Original slender pixel fonts for the default theme. Native artwork is
+// optional and comes only from the user's own extracted ROM.
+using TitleGlyph=std::array<unsigned char,7>;
+TitleGlyph titleGlyph(char c) noexcept {
+    switch(c) {
+    case 'A':return {6,9,9,15,9,9,9};
+    case 'B':return {14,9,9,14,9,9,14};
+    case 'C':return {7,8,8,8,8,8,7};
+    case 'D':return {14,9,9,9,9,9,14};
+    case 'E':return {15,8,8,14,8,8,15};
+    case 'F':return {15,8,8,14,8,8,8};
+    case 'G':return {7,8,8,11,9,9,7};
+    case 'H':return {9,9,9,15,9,9,9};
+    case 'I':return {7,2,2,2,2,2,7};
+    case 'J':return {3,1,1,1,9,9,6};
+    case 'K':return {9,10,12,12,10,9,9};
+    case 'L':return {8,8,8,8,8,8,15};
+    case 'M':return {9,15,15,9,9,9,9};
+    case 'N':return {9,13,13,11,11,9,9};
+    case 'O':return {6,9,9,9,9,9,6};
+    case 'P':return {14,9,9,14,8,8,8};
+    case 'Q':return {6,9,9,9,11,10,5};
+    case 'R':return {14,9,9,14,10,9,9};
+    case 'S':return {7,8,8,6,1,1,14};
+    case 'T':return {15,6,6,6,6,6,6};
+    case 'U':return {9,9,9,9,9,9,6};
+    case 'V':return {9,9,9,9,9,6,6};
+    case 'W':return {9,9,9,9,15,15,9};
+    case 'X':return {9,9,6,6,6,9,9};
+    case 'Y':return {9,9,9,6,6,6,6};
+    case 'Z':return {15,1,2,4,8,8,15};
+    default:return {};
+    }
+}
+void menuLabel(Framebuffer& f,int x,int y,std::string_view text) noexcept {
+    outline(f,x+2,y+1,76,15);
+    const int left=x+(80-static_cast<int>(text.size()*5))/2;
+    for(int shade=1;shade>=0;--shade) {
+        int xx=left;
+        for(char c:text) {
+            const auto glyph=titleGlyph(c);
+            for(int row=0;row<7;++row)for(int col=0;col<4;++col)
+                if(glyph[row]&(1u<<(3-col)))
+                    f.put(xx+col+shade,y+5+row+shade,shade?Shade::Light:Shade::Ink);
+            xx+=5;
+        }
+    }
+}
+constexpr std::array<std::array<unsigned char,9>,10> digitRows{{
+    {{14,17,17,17,17,17,17,17,14}},
+    {{4,12,4,4,4,4,4,4,14}},
+    {{14,17,1,1,2,4,8,16,31}},
+    {{14,17,1,1,6,1,1,17,14}},
+    {{2,6,10,18,18,31,2,2,2}},
+    {{31,16,16,16,30,1,1,17,14}},
+    {{14,17,16,16,30,17,17,17,14}},
+    {{31,1,2,2,4,4,8,8,8}},
+    {{14,17,17,17,14,17,17,17,14}},
+    {{14,17,17,17,15,1,1,17,14}}
+}};
+void lcdDigit(Framebuffer& f,int x,int y,int digit) noexcept {
+    for(int shade=1;shade>=0;--shade)
+        for(int row=0;row<9;++row)for(int col=0;col<5;++col)
+            if(digitRows[digit][row]&(1u<<(4-col)))
+                f.put(x+2+col+shade,y+2+row+shade,shade?Shade::Light:Shade::Ink);
 }
 void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
     using S=Shade;
@@ -86,6 +153,38 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
         f.put(x+5,y+3,S::Ink);f.fill(x+1,y+5,2,2,S::Ink);break;
     case UiIcon::VolumeOff:case UiIcon::VolumeLow:case UiIcon::VolumeHigh:
         f.text(x+4,y+5,id==UiIcon::VolumeOff?"OFF":id==UiIcon::VolumeLow?"LOW":"HIGH");break;
+    case UiIcon::MenuLabelRadar:case UiIcon::MenuLabelDowsing:case UiIcon::MenuLabelConnect:
+    case UiIcon::MenuLabelTrainer:case UiIcon::MenuLabelInventory:case UiIcon::MenuLabelSettings: {
+        constexpr std::array<std::string_view,6> labels{"POKE RADAR","DOWSING","CONNECT",
+            "TRAINER CARD","POKEMON ITEMS","SETTINGS"};
+        menuLabel(f,x,y,labels[static_cast<int>(id)-static_cast<int>(UiIcon::MenuLabelRadar)]);break;
+    }
+    case UiIcon::MenuNavLeft:case UiIcon::MenuNavRight: {
+        // Solid arrow in a full native-size slot, not a tiny text chevron.
+        for(int row=0;row<8;++row) {
+            const int w=1+std::min(row,7-row);
+            const int left=id==UiIcon::MenuNavLeft?7-w:1;
+            f.fill(x+left,y+4+row,w,1,S::Ink);
+        }
+        break;
+    }
+    case UiIcon::MenuCursorFilled:case UiIcon::MenuCursorInset:
+        for(int row=0;row<4;++row) {
+            const auto shade=id==UiIcon::MenuCursorInset?S::Mid:S::Ink;
+            f.fill(x+row,y+2+row,8-2*row,1,shade);
+        }
+        break;
+    case UiIcon::LcdWatts:
+        // Compact lower-case watt symbol; reserve the whole 16x16 cell.
+        f.fill(x+4,y+7,1,4,S::Ink);f.fill(x+6,y+8,1,3,S::Ink);
+        f.fill(x+8,y+7,1,4,S::Ink);f.fill(x+5,y+11,3,1,S::Ink);break;
+    case UiIcon::LcdSlash:
+        for(int row=0;row<10;++row)f.put(x+6-row/2,y+1+row,S::Ink);
+        break;
+    case UiIcon::LcdDigit0:case UiIcon::LcdDigit1:case UiIcon::LcdDigit2:case UiIcon::LcdDigit3:
+    case UiIcon::LcdDigit4:case UiIcon::LcdDigit5:case UiIcon::LcdDigit6:case UiIcon::LcdDigit7:
+    case UiIcon::LcdDigit8:case UiIcon::LcdDigit9:
+        lcdDigit(f,x,y,static_cast<int>(id)-static_cast<int>(UiIcon::LcdDigit0));break;
     case UiIcon::Count:break;
     }
 }

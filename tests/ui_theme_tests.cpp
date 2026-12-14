@@ -35,13 +35,46 @@ int main(int argc,char** argv){
     game->press(Button::Confirm);
     check(game->screen()==Screen::Menu,"enter menu");
     game->draw(a);b.setUiTheme(theme.get());game->draw(b);
-    check(a.at(0,21)!=Shade::Ink && b.at(0,21)==Shade::Ink,"real menu render override");
+    check(a.at(0,24)!=Shade::Ink && b.at(0,24)==Shade::Ink,"real menu render override");
     check(a.at(20,30)==b.at(20,30),"unprovided icon fallback unchanged");
     check(a.pixels()!=b.pixels(),"theme changes render");
     game->press(Button::Right);
     game->draw(a);b.setUiTheme(defaultTheme.get());game->draw(b);
     check(a.pixels()==b.pixels(),"default theme identical in actual menu");
     check(game->walkState().totalSteps==0,"theme leaves gameplay unchanged");
+    // Native-size labels, arrows, cursor and decimal cells are all independently
+    // authorable. Draw the Dowsing menu at a known balance and sample their
+    // actual positions, including zero and the original four-digit limit.
+    auto fullMenu=parseUiTheme("{\"schema\":1,\"icons\":{\"menu.label-dowsing\":\""+std::string(1280,'1')+
+        "\",\"menu.navigation-left\":\""+std::string(128,'2')+
+        "\",\"menu.navigation-right\":\""+std::string(128,'3')+
+        "\",\"menu.cursor-filled\":\""+std::string(64,'1')+
+        "\",\"menu.cursor-inset\":\""+std::string(64,'1')+
+        "\",\"menu.dowsing\":\""+std::string(256,'2')+
+        "\",\"lcd.digit-3\":\""+std::string(128,'3')+
+        "\",\"lcd.digit-0\":\""+std::string(128,'2')+
+        "\",\"lcd.digit-9\":\""+std::string(128,'1')+
+        "\",\"lcd.watts\":\""+std::string(256,'1')+
+        "\",\"lcd.slash\":\""+std::string(128,'2')+"\"}}",error);
+    check(fullMenu!=nullptr,"full native menu theme parses");
+    WalkerGame menu(session->view());
+    menu.press(Button::Right);menu.press(Button::Right);
+    check(menu.selection()==1 && menu.screen()==Screen::Menu,"select Dowsing");
+    a.setUiTheme(fullMenu.get());menu.draw(a);
+    check(a.at(8,0)==Shade::Light && a.at(87,15)==Shade::Light,"full menu title raster");
+    check(a.at(0,0)==Shade::Mid && a.at(95,15)==Shade::Ink,"full navigation raster cells");
+    check(a.at(20,19)==Shade::Light && a.at(27,26)==Shade::Light,"full cursor above Dowsing");
+    check(a.at(16,27)==Shade::Mid && a.at(31,42)==Shade::Mid,"menu icon at native arc position");
+    check(a.at(8,48)==Shade::Ink && a.at(24,48)==Shade::Light &&
+        a.at(40,48)==Shade::Mid && a.at(72,48)==Shade::Mid &&
+        a.at(80,48)==Shade::Light,"cost, slash, zero balance and watt glyph");
+    check(a.at(16,44)==Shade::Background,"no obsolete underline below icon");
+    auto menuState=*menu.checkpoint();menuState.walk.watts=9999;
+    check(menu.restore(menuState),"restore max watt balance");
+    menu.press(Button::Right);menu.press(Button::Right);menu.draw(a);
+    for(int x=48;x<80;++x)check(a.at(x,48)==Shade::Light,"all four balance digits fit");
+    menu.press(Button::Right);menu.draw(a);
+    check(a.at(40,48)==Shade::Background && a.at(24,48)==Shade::Background,"free menu entry omits cost and slash");
     // Use deliberately distinguishable pixels in the existing 8x8 item
     // and ball slots. Older themes can style the home strip unchanged.
     auto inventoryTheme=parseUiTheme("{\"schema\":1,\"icons\":{\"inventory.pokeball\":\""+std::string(64,'1')+

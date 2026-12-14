@@ -1,12 +1,13 @@
 # Replaceable walker interface icons
 
-The 45 supported visual slots have stable names in
+The 67 supported visual slots have stable names in
 [`ui_icons.def`](../core/include/pwx/ui_icons.def), covering menu pictograms
 and selections, home status, battery, inventory item and Poké Ball icons,
 cursors and arrows, follower emotion, dowsing grass, radar grass/indicators,
 battle HP and ball, fallback creature, settings volume symbols and peer note.
-Dynamic numeric text, labels, layout borders, route backgrounds and species
-art remain their existing independent drawing/content systems. This is an
+Main-menu title rasters, full navigation arrows, cursor frames, decimal glyphs,
+Watts symbol and slash are also replaceable. Other dynamic text, labels,
+layout borders, route backgrounds and species art remain independent. This is an
 art replacement interface, not a gameplay or layout change. Native assets
 larger than the current layout can be fitted to the slot; future layout
 improvements can introduce new versioned slots.
@@ -66,7 +67,7 @@ partial theme works even without any external species/route sprite pack.
 The optional Extractor's US HGSS menu UI mode resolves verified original
 overlay 112 source pointers from the supplied ROM, independently of the
 firmware. The game builds the entire EEPROM UI region and a 16-entry sound
-score archive at transfer time. The extractor exports a set of 35
+score archive at transfer time. The extractor exports a set of 57
 mapped icons as a ready-to-use theme; native assets are resized only when
 necessary for the existing slot. Unsupported visuals retain our original
 default. It also exports all 16 native score records as a directly importable
@@ -116,3 +117,23 @@ sprite-pack browser. Activated host sessions continue to supply their own
 pinned companion and route art. The extracted JSON theme files are for
 interface icons and sounds separately: choose `walker.theme.json` or
 `native-sound-scores.json` as indicated.
+
+## Full-size main menu
+
+The main menu now lays out the six 16×16 pictograms on the original shallow
+arc, with a single 8×8 animated selection marker above the chosen icon.
+New 80×16 `menu.label-*` slots include the heading frame and text; the
+8×16 `menu.navigation-*` slots and `lcd.digit-0` through `lcd.digit-9`,
+`lcd.slash` and `lcd.watts` use their full original raster dimensions.
+The original defaults are independently drawn. If a user imports the new
+theme from their own HGSS ROM, these exact menu artwork cells are rendered
+without shrinking, and the decimal cells are assembled from the live Watts
+balance. Previously extracted and authored themes still load; the old
+miniature navigation, selection and other slots are accepted. The main
+menu now uses the full-size slots, with readable fallbacks when missing.
+Update OpenWalker before importing a theme exported by the updated Extractor.
+
+Layout coordinates and the full-size resource fields were cross-checked
+against the reconstructed [main menu renderer](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_pictogram_menu.c)
+and [HGSS UI transfer table](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/asm/overlay_112.s).
+No original raster data was copied into OpenWalker.

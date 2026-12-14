@@ -77,7 +77,7 @@ static Glyph glyph(char c) noexcept {
     case 'U': return {5,5,5,5,7}; case 'V': return {5,5,5,5,2};
     case 'W': return {5,5,7,7,5}; case 'X': return {5,5,2,5,5};
     case 'Y': return {5,5,2,2,2}; case 'Z': return {7,1,2,4,7};
-    case '-': return {0,0,7,0,0}; case '<': return {1,2,4,2,1};
+    case '-': return {0,0,7,0,0}; case '/': return {1,1,2,4,4}; case '<': return {1,2,4,2,1};
     case '>': return {4,2,1,2,4}; case ':': return {0,2,0,2,0};
     case '!': return {2,2,2,0,2}; case '.': return {0,0,0,0,2};
     case '\'': return {2,2,0,0,0};
