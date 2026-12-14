@@ -32,8 +32,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-/** First native host UI: inspect a local HGSS save and preview a walk.
- * No departure, return, save modification or network transfer is performed. */
+/** Native host UI: inspect a local HGSS save and prepare a verified local stroll. */
 public final class SaveHubActivity extends Activity {
     private static final int OPEN_SAVE=61, SIZE=0x80000;
     private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
@@ -671,7 +670,7 @@ public final class SaveHubActivity extends Activity {
         case PENDING:finish();break;
         case LOADING:case WELCOME:showHub();break;
         case BACKUP_NOTE:showWelcome();break;
-        case BOXES:showBackupNote();break;
+        case BOXES:showHub();break;
         case ROUTES:showBoxes();break;
         case SUMMARY:showRoutes();break;
         default:finish();break;

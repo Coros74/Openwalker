@@ -127,6 +127,7 @@ final class LocalWalkJournal {
     private byte[] bindingBytes()throws Exception{return verified("binding.bin",record.getString("binding_hash"),187);}
     byte[] session()throws Exception{return verified("session.json",record.getString("session_hash"),128*1024);}
     private LocalSaveFile source()throws Exception{return new LocalSaveFile(context.getContentResolver(),Uri.parse(record.getString("source")));}
+    private LocalSaveFile saveAt(Uri uri)throws Exception{return new LocalSaveFile(context.getContentResolver(),uri);}
     void resume()throws Exception{
         synchronized(LOCK){reload();
         if(!pending())throw new IOException("No pending local transaction.");
@@ -148,7 +149,9 @@ final class LocalWalkJournal {
         }
         boolean attempted=record.optBoolean(prefix+"_attempted");
         record.put(prefix+"_attempted",true);persist();
-        source().commit(new LocalImagePlan(before,after),attempted);
+        // Older pending journals always returned to the departure source.
+        LocalSaveFile target=departure?source():saveAt(Uri.parse(record.optString("return_target",record.getString("source"))));
+        target.commit(new LocalImagePlan(before,after),attempted);
         record.put("phase",departure?"walking":"complete");persist();
         }
     }
@@ -173,7 +176,42 @@ final class LocalWalkJournal {
         JSONArray a=data.getJSONArray(name);if(a.length()>cap)throw new IOException("Walk inventory exceeds its limit.");
         int[] out=new int[a.length()];for(int i=0;i<a.length();i++)out[i]=a.getInt(i);return out;
     }
-    void stageReturn(String json)throws Exception{
+    /** In-memory preview only. Dropping this review leaves the walk and save untouched. */
+    static final class ReturnReview {
+        final Uri target;
+        final int watts, walkWatts, steps, levelsGained, oldLevel, newLevel;
+        final int[] items, gifts, captures;
+        final String companionName;
+        final String[] captureNames, itemNames, giftNames;
+        private final String walkId;
+        private final LocalImagePlan plan;
+        private ReturnReview(Uri target,String walkId,LocalImagePlan plan,int[] summary,
+                             int[] items,int[] gifts,int[] indexes,int steps,int walkWatts,JSONObject session)throws Exception{
+            this.target=target;this.walkId=walkId;this.plan=plan;
+            this.watts=summary[0];this.oldLevel=summary[1];this.newLevel=summary[2];
+            this.levelsGained=newLevel-oldLevel;this.items=items;this.gifts=gifts;
+            this.steps=steps;this.walkWatts=walkWatts;
+            this.captures=Arrays.copyOfRange(summary,3,3+indexes.length);
+            this.companionName=session.getJSONObject("companion").getString("name");
+            JSONArray encounters=session.getJSONArray("encounters");
+            this.captureNames=new String[indexes.length];
+            for(int i=0;i<indexes.length;i++)captureNames[i]=encounters.getJSONObject(indexes[i]).getString("name");
+            JSONArray routeItems=session.getJSONObject("route").getJSONArray("items");
+            this.itemNames=rewardNames(routeItems,items);this.giftNames=rewardNames(routeItems,gifts);
+        }
+        private static String[] rewardNames(JSONArray catalog,int[] ids)throws Exception{
+            String[] names=new String[ids.length];
+            for(int i=0;i<ids.length;i++){
+                names[i]="Item #"+ids[i];
+                for(int j=0;j<catalog.length();j++){
+                    JSONObject item=catalog.getJSONObject(j);
+                    if(item.getInt("id")==ids[i]){names[i]=item.getString("name");break;}
+                }
+            }
+            return names;
+        }
+    }
+    ReturnReview reviewReturn(Uri target,String json)throws Exception{
         synchronized(LOCK){reload();
         JSONObject result=new JSONObject(json);checkResult(result);byte[] key=unhex(record.getString("key"));
         int[] captures=list(result,"captures",3),nature=new int[3];
@@ -190,19 +228,29 @@ final class LocalWalkJournal {
             for(int i=0;i<steps/128;i++)if((mac(stream,ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(i).array())[0]&1)==0)rolls++;
         }
         Calendar now=Calendar.getInstance();
-        byte[] before=source().read();
-        byte[] after=NativeSaveTransaction.returnWalk(before,bindingBytes(),steps,result.getInt("watts"),
-                list(result,"items",3),list(result,"friend_gifts",10),captures,record.getBoolean("uncapped"),rolls,
-                record.getInt("seed"),nature,now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH));
-        stageReturnImages(before,after);
-        resume();
+        int[] items=list(result,"items",3),gifts=list(result,"friend_gifts",10),summary=new int[6];
+        byte[] before=saveAt(target).read();
+        int walkWatts=result.getInt("watts");
+        byte[] after=NativeSaveTransaction.stageReturn(before,bindingBytes(),steps,walkWatts,
+                items,gifts,captures,record.getBoolean("uncapped"),rolls,
+                record.getInt("seed"),nature,now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH),summary);
+        JSONObject selected=new JSONObject(new String(session(),StandardCharsets.UTF_8));
+        return new ReturnReview(target,id(),new LocalImagePlan(before,after),summary,items,gifts,captures,steps,walkWatts,selected);
         }
     }
-    private void stageReturnImages(byte[] before,byte[] after)throws Exception{
-        new LocalImagePlan(before,after);
+    void commitReturn(ReturnReview review)throws Exception{
+        synchronized(LOCK){reload();
+        if(review==null||!walking()||!id().equals(review.walkId))
+            throw new IOException("Return review does not match the active local walk.");
+        byte[] before=review.plan.before,after=review.plan.after;
+        if(!Arrays.equals(before,saveAt(review.target).read()))
+            throw new IOException("The selected save changed. Close the emulator and review the return again.");
         String backup=new LocalBackupStore(context.getFilesDir()).create("return",id(),before);
         write("return-before.sav",before);write("return-after.sav",after);
-        record.put("return_backup_file",backup).put("return_before",hash(before)).put("return_after",hash(after)).put("phase","returning");persist();
+        record.put("return_target",review.target.toString()).put("return_backup_file",backup)
+              .put("return_before",hash(before)).put("return_after",hash(after)).put("phase","returning");persist();
+        resume();
+        }
     }
     // Marker controls native profile selection, separate from the old demo.
     // It is only published after a verified departure receipt.

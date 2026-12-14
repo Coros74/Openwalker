@@ -36,7 +36,7 @@ import java.util.ArrayList;
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
     static final String OPEN_SETTINGS="org.openwalker.app.OPEN_SETTINGS";
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26;
     private static final java.util.Set<File> ACTIVE_STAGING=new java.util.HashSet<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
@@ -46,7 +46,7 @@ public final class WalkerActivity extends Activity {
     private WalkerCaseStyle caseStyle;
     private Button tracking;
     private TextView status;
-    private boolean initialized, visible, held, failed, refreshOnResume, importingPack,settingsOnly,transferBusy,returnDialog,activityResumed;
+    private boolean initialized, visible, held, failed, refreshOnResume, importingPack,settingsOnly,transferBusy,activityResumed;
     private long lastFrame, lastSave, lastBattery;
     private String lastStatus = "";
     private final Runnable loop = new Runnable() {
@@ -99,6 +99,7 @@ public final class WalkerActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        transferBusy=state!=null&&state.getBoolean("local_return_open");
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending()){openSaveHub();return;}
@@ -528,6 +529,19 @@ public final class WalkerActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==RETURN_REQUEST){
+            transferBusy=false;
+            try {
+                LocalWalkJournal journal=new LocalWalkJournal(this);
+                if(journal.pending()||journal.phase().equals("complete")){
+                    initialized=false;openSaveHub();return;
+                }
+            }catch(Exception e){fail(e.getMessage());return;}
+            if(NativeWalker.returnDestination()==1)NativeWalker.press(1);
+            refreshAfterLocalConfiguration();
+            if(activityResumed&&!failed){visible=true;ui.removeCallbacks(loop);ui.post(loop);}
+            return;
+        }
         if(result!=RESULT_OK || data==null || data.getData()==null)return;
         if(request==PACK_REQUEST)importPack(data.getData());
     }
@@ -558,7 +572,7 @@ public final class WalkerActivity extends Activity {
     }
 
     private void press(int id) {
-        if (failed||transferBusy||settingsOnly||returnDialog) return;
+        if (failed||transferBusy||settingsOnly) return;
         if (!NativeWalker.press(id)) fail("Unable to save the walker profile.");
         else {
             playSound();
@@ -568,52 +582,16 @@ public final class WalkerActivity extends Activity {
     private void offerLocalReturn(){
         try{
             LocalWalkJournal j=new LocalWalkJournal(this);
-            if(!j.walking())return; // e.g. legacy standalone session has no local adapter
+            if(!j.walking())return;
         }catch(Exception e){fail(e.getMessage());return;}
-        returnDialog=true;
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Return your Pokémon?")
-                .setMessage("Close the game or emulator before returning. OpenWalker will verify the trainer, the native outgoing Pokémon, PC and bag space, then return the Pokémon and its rewards.")
-                .setNegativeButton("Cancel",(d,w)->NativeWalker.press(1))
-                .setPositiveButton("Return",(d,w)->completeLocalReturn()).create();
-        dialog.setOnCancelListener(d->NativeWalker.press(1));
-        dialog.setOnDismissListener(d->returnDialog=false);
-        dialog.show();
-    }
-    private void completeLocalReturn(){
-        if(transferBusy)return;
         transferBusy=true;held=false;visible=false;ui.removeCallbacks(loop);
-        WalkService.running=false;WalkService.status="Walking paused";stopService(new Intent(this,WalkService.class));
-        String result=NativeWalker.localReturnResult();
-        if(result==null){transferBusy=false;fail("Unable to verify the settled walk result.");return;}
-        new Thread(()->{
-            try{
-                LocalWalkJournal journal=new LocalWalkJournal(this);
-                journal.stageReturn(result);
-                runOnUiThread(()->{
-                    try{
-                        if(!NativeWalker.finishLocalWalk(journal.id()))throw new java.io.IOException("Unexpected active profile.");
-                        journal.clearMarker();
-                        initialized=false;transferBusy=false;
-                        if(!isFinishing()&&!isDestroyed())openSaveHub();
-                    }catch(Exception e){transferBusy=false;fail(e.getMessage());}
-                });
-            }catch(Exception e){
-                runOnUiThread(()->{
-                    transferBusy=false;if(isFinishing()||isDestroyed())return;
-                    try{
-                        LocalWalkJournal journal=new LocalWalkJournal(this);
-                        if(journal.pending()||journal.phase().equals("complete")){
-                            initialized=false;openSaveHub();return;
-                        }
-                    }catch(Exception ignored){}
-                    NativeWalker.press(1);
-                    if(activityResumed){visible=true;lastFrame=SystemClock.elapsedRealtime();ui.post(loop);}
-                    new AlertDialog.Builder(this).setTitle("Your walk is still active")
-                            .setMessage(e.getMessage()==null?"The return could not be staged; your Pokémon and rewards are preserved.":e.getMessage())
-                            .setPositiveButton("OK",null).show();
-                });
-            }
-        },"local-walk-return").start();
+        if(!NativeWalker.save()){transferBusy=false;fail("Unable to save the walker profile.");return;}
+        startActivityForResult(new Intent(this,LocalReturnActivity.class),RETURN_REQUEST);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out){
+        out.putBoolean("local_return_open",transferBusy);
+        super.onSaveInstanceState(out);
     }
 
     private void toggleWalking() {

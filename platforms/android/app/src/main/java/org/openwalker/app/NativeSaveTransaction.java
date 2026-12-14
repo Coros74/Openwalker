@@ -7,8 +7,15 @@ final class NativeSaveTransaction {
     // [staged save, opaque binding, selected-session UTF-8 JSON]
     static native byte[][] depart(byte[] source,int box,int slot,int course,int seed);
     static native byte[] recover(byte[] source,byte[] binding);
-    static native byte[] returnWalk(byte[] source,byte[] binding,int steps,int watts,
+    static byte[] returnWalk(byte[] source,byte[] binding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
-        int seed,int[] natureStarts,int year,int month,int day);
+        int seed,int[] natureStarts,int year,int month,int day){
+        return stageReturn(source,binding,steps,watts,items,gifts,captures,uncappedXp,
+            friendshipRolls,seed,natureStarts,year,month,day,null);
+    }
+    // summary: Watts actually credited, original/new levels, up to three species IDs.
+    static native byte[] stageReturn(byte[] source,byte[] binding,int steps,int watts,
+        int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
+        int seed,int[] natureStarts,int year,int month,int day,int[] summary);
     static native boolean validSession(byte[] json);
 }

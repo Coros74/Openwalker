@@ -481,13 +481,14 @@ Pk4 encodeRecord(Pk4 plain) {
     if(checkedRecord(raw.data())!=plain)throw std::runtime_error("PK4 failed encryption verification.");
     return raw;
 }
-Pk4 rewardCompanion(const Pk4& raw,const HgssRewards& rewards) {
+Pk4 rewardCompanion(const Pk4& raw,const HgssRewards& rewards, unsigned& fromLevel, unsigned& toLevel) {
     auto plain=checkedRecord(raw.data());
     auto curve=growth[u16(plain.data()+8)];
     auto level=[&](unsigned exp){unsigned n=100;while(n>1&&exp<experience(curve,n))--n;return n;};
     unsigned before=u32(plain.data()+0x10),oldLevel=level(before);
     unsigned limit=experience(curve,rewards.uncappedXp?100:std::min(100u,oldLevel+1));
     unsigned after=std::min(limit,before+rewards.steps),newLevel=level(after);
+    fromLevel=oldLevel;toLevel=newLevel;
     unsigned f=plain[0x14];bool soothe=u16(plain.data()+0xa)==218, luxury=plain[0x83]==11;
     auto eggLocation=u16(plain.data()+0x7e),extended=u16(plain.data()+0x44);
     if(eggLocation==3002&&extended)eggLocation=extended;
@@ -661,7 +662,8 @@ std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t 
         auto chosen=hgss::course(b.course);if(!chosen)throw std::runtime_error("Invalid stock course.");
         auto targets=emptySlots(input,b.original,1+static_cast<unsigned>(r.captures.size()));
         PendingImage pending(input);
-        auto returned=rewardCompanion(b.originalPk4,r);
+        unsigned fromLevel=0,toLevel=0;
+        auto returned=rewardCompanion(b.originalPk4,r,fromLevel,toLevel);
         auto caught=generateCaptures(input,b,r,*chosen);
         std::set<Pk4> existing;
         for(const auto& mon:input.preview.pokemon){Pk4 raw{};std::copy_n(input.storage()+boxOffset(mon.position),pk4Size,raw.begin());existing.insert(raw);}
@@ -679,7 +681,10 @@ std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t 
             auto p=targets[n];dirty.push_back(p.box);
             std::copy(records[n].begin(),records[n].end(),pending.storage.data()+boxOffset(p));
         }
-        HgssReturn result{pending.publish(dirty),targets[0],{targets.begin()+1,targets.end()}};
+        auto wattsAdded=u32(pending.general.data()+wattOffset)-input.preview.watts;
+        HgssReturn result{pending.publish(dirty),targets[0],{targets.begin()+1,targets.end()},
+            wattsAdded,fromLevel,toLevel,{}};
+        for(const auto& raw:caught)result.capturedSpecies.push_back(u16(checkedRecord(raw.data()).data()+8));
         auto verified=checkedImage(result.image.data(),result.image.size());
         auto identity=findIdentity(verified,checkedRecord(b.originalPk4.data()));
         if(verified.preview.nativeCompanionPresent||identity.size()!=1||!sameSlot(identity[0],targets[0]))

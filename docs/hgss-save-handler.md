@@ -411,11 +411,17 @@ cartridges, flashcards and wireless are not yet enabled in this frontend.
 4. Start walking and use the LCD normally. Reopening resumes the bound walk;
    the previous demo profile is kept separate and not exposed as a walk.
 5. To return, close the game, select **Connect → Return Pokémon → Local Save**,
-   then confirm. Hardware step sampling pauses. The host verifies the raw
-   trainer identity and exact native outgoing PK4, counter, room for companion
-   and every catch, valid item stacks, and stock reward limits. No reward is
-   applied partly. It journals and conditionally publishes the native image,
-   then verifies it and only then clears the active walk marker.
+   and choose the current writable local save again. It may have moved, but
+   must contain the post-departure outgoing record. Hardware step sampling
+   pauses while reviewing. The host verifies the raw trainer identity and
+   exact native outgoing PK4, counter, room for companion and every catch,
+   valid item stacks, and stock reward limits, without writing the save.
+   Review the actual staged level gains, Watts and rewards, and choose
+   **Keep walking** to cancel (the original session remains active).
+   Confirm **Transfer back** to revalidate the selected file byte-for-byte,
+   back it up, durably journal the selected destination and publish the native
+   image. The host verifies the entire image before clearing the active walk
+   marker and displaying success. No reward is applied partly.
 6. An interrupted departure/return opens a resumable transaction screen. Pending
    data and verified backups are retained. An exact already-written image is
    treated as a completed commit. If interrupted, only bytes from the recorded
@@ -425,7 +431,7 @@ cartridges, flashcards and wireless are not yet enabled in this frontend.
 
 The core receives the selected companion and route, optional pinned user art,
 and a transfer binding. No whole save leaves the device. Android-specific
-file publication and its interruption handling need physical-device validation;
+file publication was confirmed on a physical Android device; the new return-review workflow and interruption handling still need physical-device validation;
 the native image transformations are covered by fictional differential tests,
 including all 162 stock capture variants and the independent Python/PKHeX
 oracle. The older Python copy-only CLI remains available for desktop testing.

@@ -225,12 +225,18 @@ Use **Save backups** from settings (the hub gear or walker gear) or the pending-
 to export a verified copy. Uninstalling the app removes these private backups.
 Only writable seekable local files are supported. Close the game/emulator before
 the transfer. A bound local walk has its own separate persistent profile. Return
-through **Connect → Return Pokémon → Local Save**; the current trainer, original
-native outgoing record, PC/bag capacity and all rewards are verified before
-writing and reading back the complete native transaction. Interrupted transfers
-remain pending and can resume without duplicating Pokémon. First test using a
-disposable copy. The whole save stays on the device; wireless is disabled.
-On-device publication needs physical testing. Custom imported menu
+through **Connect → Return Pokémon → Local Save**. Choose the current writable
+save again; a moved copy must contain the native outgoing Pokémon after
+departure, not the old pre-stroll file. OpenWalker verifies the trainer,
+exact Pokémon, and PC/bag capacity without changing that file. The themed
+journal reviews Watts credited, level gains, caught Pokémon and items.
+Choose **Keep walking** to cancel with the active session intact, or confirm
+**Transfer back** to publish the verified transaction to the selected file.
+An explicit success screen follows the full readback. Interrupted transfers
+resume against the same destination and cannot duplicate rewards. The whole
+save stays on the device; wireless is disabled. The original Android local
+round trip was verified on a physical device; the updated review workflow
+should be tested using a disposable copy. Custom imported menu
 music starts only after a valid save loads into the picker welcome screen, continues
 through box, route and enhancement selection, and stops on return to the hub or background.
 Mute it independently within the picker. Extracted PCM WAV tracks with a valid

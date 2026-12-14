@@ -98,9 +98,9 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_recov
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
-JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_returnWalk(JNIEnv* env,jclass,
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturn(JNIEnv* env,jclass,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
-    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day){
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary){
     try{
         if(steps<0||watts<0||rolls< -1||seed<0||year<0||month<0||day<0)throw std::runtime_error("Invalid reward parameters.");
         auto input=bytes(env,source,kHgssSaveSize);auto b=decode(bytes(env,binding,bindingBytes));
@@ -113,6 +113,13 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_retur
         std::copy(draws.begin(),draws.end(),r.natureStarts.begin());
         std::string why;auto result=stageHgssReturn(input.data(),input.size(),b,r,why);
         if(!result)throw std::runtime_error(why);
+        if(summary){
+            if(env->GetArrayLength(summary)!=6)throw std::runtime_error("Invalid return summary buffer.");
+            jint data[6]={static_cast<jint>(result->wattsAdded),static_cast<jint>(result->oldLevel),static_cast<jint>(result->newLevel),0,0,0};
+            for(std::size_t i=0;i<result->capturedSpecies.size();++i)data[3+i]=static_cast<jint>(result->capturedSpecies[i]);
+            env->SetIntArrayRegion(summary,0,6,data);
+            if(env->ExceptionCheck())return nullptr;
+        }
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
