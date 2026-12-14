@@ -1,0 +1,106 @@
+"""Differential check pure native departure/recovery; no personal save access."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import struct
+import hmac
+from hashlib import sha256
+from datetime import date
+from test_hgss_save import fixture, finish, HGSSSave, pk4
+from save_handler.capture_fixture import CaptureContext, next_seed
+from save_handler.preview import route_catalog
+from route_data import choose_entries
+from save_handler.native_fixture import stage_native_departure, return_native_fixture, trainer_identity
+
+def main(command):
+    with tempfile.TemporaryDirectory() as d:
+        root=Path(d);source=root/'source.sav'; departure=root/'departure.sav'; recovered=root/'recovered.sav';progress=root/'progress.sav'
+        def call(data, box=18, slot=30, course=0, modified=None, code=0):
+            for p in (departure,recovered):
+                p.unlink(missing_ok=True)
+            source.write_bytes(data)
+            args=[*command,str(source),str(box),str(slot),str(course),str(departure),str(recovered)]
+            if modified is not None:
+                progress.write_bytes(modified);args.append(str(progress))
+            r=subprocess.run(args,capture_output=True,text=True)
+            assert r.returncode==code,(r.returncode,r.stderr)
+            assert source.read_bytes()==data
+            return r
+        raw=bytes(fixture());ref=HGSSSave(raw);sent=stage_native_departure(ref,18,30,0)
+        w=ref.walker
+        def recover(s):
+            return return_native_fixture(s,expected_trainer=trainer_identity(ref),expected_pk4=ref.mon(18,30).raw,
+                course=0,original_box=18,original_slot=30,prior_state=w['state'],prior_box=w['original_box'],
+                prior_course=w['course'],recovery=True)[0].data
+        result=call(raw)
+        assert result.stdout.strip()=="25 25 13 13 149 91"
+        assert departure.read_bytes()==sent.data
+        assert recovered.read_bytes()==recover(sent)
+        # Original slot occupied by a different monster during the walk.
+        data=bytearray(sent.data); off=sent.sector*0x40000
+        _, new=pk4(4<<13,species=4)
+        data[off+0xf700+17*0x1000+29*136:off+0xf700+17*0x1000+30*136]=new
+        finish(data,off+0xf700,0x12310,sent.counter,1)
+        call(raw,modified=data)
+        assert recovered.read_bytes()==recover(HGSSSave(data))
+        # Do not overwrite another trainer or already-returned save.
+        wrong=bytearray(sent.data);wrong[off+0x74]^=1
+        finish(wrong,off,0xf628,sent.counter,0)
+        call(raw,modified=wrong,code=4)
+        call(raw,modified=recover(sent),code=4)
+        call(raw,box=1,slot=2,code=3)
+        call(raw,box=1,slot=1,code=3)
+        call(raw,course=26,code=3)
+        corrupt=bytearray(raw);corrupt[0x40000+0xf700+17*0x1000+29*136+8]^=1
+        finish(corrupt,0x40000+0xf700,0x12310,3,1)
+        call(bytes(corrupt),code=3)
+        dup=bytearray(raw);dup[0x40000+0xf700:0x40000+0xf700+136]=ref.mon(18,30).raw
+        finish(dup,0x40000+0xf700,0x12310,3,1)
+        call(bytes(dup),code=3)
+        # Every stock encounter group, each possible side. Match the same
+        # HMAC-derived nature start and RTC seed against the verified Python
+        # reference (its independent PKHeX oracle covers all 162 entries).
+        catalog=route_catalog()
+        key=b"X"*32;day=date(2026,12,13)
+        unlocked=bytearray(raw);struct.pack_into("<I",unlocked,0x40000+0xe70c,(1<<27)-1)
+        finish(unlocked,0x40000,0xf628,3,0)
+        original=HGSSSave(unlocked)
+        def rewarded(course, seed, capture_indices, items, gifts, steps=9000, watts=99, uncapped=False, friendship=None, fail=False):
+            departed=stage_native_departure(original,18,30,course)
+            context=CaptureContext(seed,key,choose_entries(catalog[course][1],seed),day)
+            starts=[int.from_bytes(hmac.new(key,b"pwx-capture-nature-v1"+bytes((n,index)),sha256).digest(),"big")%24
+                    for n,index in enumerate(capture_indices)]
+            starts+= [0]*(3-len(starts))
+            rolls="-" if friendship is None else str(sum(hmac.digest(friendship,i.to_bytes(4,"little"),"sha256")[0]&1==0
+                          for i in range(steps//128)))
+            source.write_bytes(unlocked)
+            args=[*command,str(source),"18","30",str(course),str(departure),str(recovered),
+                  str(steps),str(watts),str(seed),str(day.year),str(day.month),str(day.day),str(int(uncapped)),rolls,
+                  ",".join(map(str,items)),",".join(map(str,gifts)),",".join(map(str,capture_indices)),",".join(map(str,starts)),"-"]
+            r=subprocess.run(args,capture_output=True,text=True)
+            assert r.returncode==(4 if fail else 0),(course,seed,r.stderr)
+            if fail:return
+            expected=return_native_fixture(departed,expected_trainer=trainer_identity(original),expected_pk4=original.mon(18,30).raw,
+                course=course,original_box=18,original_slot=30,prior_state=original.walker["state"],
+                prior_box=original.walker["original_box"],prior_course=original.walker["course"],
+                total_steps=steps,watts=watts,items=items,friend_gifts=gifts,captures=capture_indices,capture_context=context,
+                uncapped_walking_xp=uncapped,walking_friendship_seed=friendship)[0]
+            assert departure.read_bytes()==departed.data
+            assert recovered.read_bytes()==expected.data,(course,seed)
+        rewarded(0,0,[],[17,17],[149],uncapped=True,friendship=b"F"*32)
+        rewarded(0,0,[],[65535],[],fail=True)
+        for course in range(27):
+            visited=set()
+            for seed in range(86400):
+                rng=seed;selection=[]
+                for _ in range(3):
+                    rng=next_seed(rng);selection.append((rng>>16)&1)
+                if all((g,slot) in visited for g,slot in enumerate(selection)):continue
+                rewarded(course,seed,[0,1,2],[catalog[course][1]["items"][-1]["id"]],[])
+                visited.update(enumerate(selection))
+                if len(visited)==6:break
+            assert len(visited)==6
+    print("Native departure, recovery, rewards and all 162 capture variants match Python reference byte for byte.")
+
+if __name__=="__main__": main(sys.argv[1:])

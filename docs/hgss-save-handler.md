@@ -99,7 +99,10 @@ repository.
    as an entire return, without consuming any earned reward.
 4. **Copy-only desktop workflow:** send, receive, export, return, acknowledge and recover from separate host/walker directories. See [the testing guide](hgss-copy-workflow.md).
 5. Android now has a read-only graphical box/course picker and optional-enhancement preview.
-   Wire verified native departure/return/recovery transactions and separate platform transport adapters next.
+   A portable C++ host stage now produces native image copies for departure, recovery and return (including
+   ordinary rewards and English stock captures), tested byte-for-byte against the Python reference.
+   Wire device-local backup/receipt persistence, activation and publication before enabling writes;
+   the current Android picker remains read-only.
    Other games can implement their own adapter and companion progression
    without changing the portable walker.
 

@@ -4,6 +4,9 @@
 #include <array>
 #include <string_view>
 #include <utility>
+#include <stdexcept>
+#include <map>
+#include <set>
 
 namespace pwx::host {
 namespace {
@@ -89,10 +92,19 @@ unsigned experience(unsigned curve,unsigned n) noexcept {
     }
 }
 enum class Record { Empty,Valid,Invalid };
-Record boxed(const std::uint8_t* raw,BoxedPokemon& out,const char*& error) {
+using Pk4=std::array<std::uint8_t,pk4Size>;
+void put16(std::uint8_t* p,unsigned v) noexcept {
+    p[0]=static_cast<std::uint8_t>(v);p[1]=static_cast<std::uint8_t>(v>>8);
+}
+void put32(std::uint8_t* p,std::uint32_t v) noexcept {
+    put16(p,v);put16(p+2,v>>16);
+}
+constexpr std::array<std::array<unsigned,2>,494> types{{
+#include "types.inc"
+}};
+Record decodeRecord(const std::uint8_t* raw,Pk4& bytes,const char*& error) {
     if(std::all_of(raw,raw+pk4Size,[](auto p){return p==0;}))return Record::Empty;
     if(u16(raw+4)!=0){error="PK4 has an invalid or decrypted on-disk header";return Record::Invalid;}
-    std::array<std::uint8_t,pk4Size> bytes{};
     std::array<std::uint8_t,pk4Size-8> shuffled{};
     const auto expected=u16(raw+6);
     std::uint32_t seed=expected;
@@ -107,6 +119,7 @@ Record boxed(const std::uint8_t* raw,BoxedPokemon& out,const char*& error) {
     if((sum&0xffff)!=expected){error="PK4 checksum mismatch";return Record::Invalid;}
     const auto order=payloadOrder[((u32(raw)>>13)&31)%24];
     for(unsigned i=0;i<4;++i)std::copy_n(shuffled.data()+32*(order[i]-'A'),32,bytes.data()+8+32*i);
+    std::copy_n(raw,8,bytes.data());
     const auto* d=bytes.data();
     const auto species=u16(d+8);
     if(species==0){
@@ -119,6 +132,17 @@ Record boxed(const std::uint8_t* raw,BoxedPokemon& out,const char*& error) {
     if(exp>experience(curve,100)){error="PK4 experience exceeds species maximum";return Record::Invalid;}
     const unsigned gender=(d[0x40]>>1)&3;
     if(gender==3){error="PK4 gender is invalid";return Record::Invalid;}
+    return Record::Valid;
+}
+Record boxed(const std::uint8_t* raw,BoxedPokemon& out,const char*& error) {
+    Pk4 bytes{};
+    auto result=decodeRecord(raw,bytes,error);
+    if(result!=Record::Valid)return result;
+    const auto* d=bytes.data();
+    const auto species=u16(d+8);
+    const auto exp=u32(d+0x10);
+    const auto curve=growth[species];
+    const unsigned gender=(d[0x40]>>1)&3;
     unsigned level=100;
     while(level>1 && exp<experience(curve,level))--level;
     unsigned form=d[0x40]>>3;
@@ -230,4 +254,440 @@ std::string previewHgssJson(const std::uint8_t* data,std::size_t size) {
     }
     return out+"]}";
 }
+namespace {
+constexpr std::size_t outgoing=walker+4, courseOffset=0xe6d4, modifiedBoxes=0x12004;
+using Identity=std::array<std::uint8_t,23>;
+struct Image {
+    const std::uint8_t* bytes;
+    SavePreview preview;
+    const std::uint8_t* general() const {return bytes+preview.sector*sectorSize;}
+    const std::uint8_t* storage() const {return general()+storageOffset;}
+};
+Image checkedImage(const std::uint8_t* bytes,std::size_t size) {
+    std::string why;
+    auto preview=previewHgss(bytes,size,why);
+    if(!preview)throw std::runtime_error(why);
+    // No guessing whether a damaged boxed record is occupied or a duplicate.
+    if(!preview->invalidSlots.empty())throw std::runtime_error("The PC contains an invalid record; native transfer refused.");
+    return {bytes,std::move(*preview)};
+}
+Identity trainerIdentity(const std::uint8_t* general) {
+    Identity id{};
+    std::copy_n(general+0x64,20,id.data());
+    std::copy_n(general+0x7c,2,id.data()+20);
+    id[22]=general[0x80];
+    return id;
+}
+std::size_t boxOffset(BoxSlot p) {
+    if(p.box<1||p.box>boxes||p.slot<1||p.slot>slots)throw std::runtime_error("Invalid PC slot.");
+    return (p.box-1)*boxStride+(p.slot-1)*pk4Size;
+}
+bool sameSlot(BoxSlot a,BoxSlot b) noexcept {return a.box==b.box&&a.slot==b.slot;}
+bool samePokemon(const Pk4& a,const Pk4& b) noexcept {
+    return u32(a.data())==u32(b.data())&&u16(a.data()+8)==u16(b.data()+8)&&
+        u32(a.data()+0xc)==u32(b.data()+0xc);
+}
+std::vector<BoxSlot> findIdentity(const Image& image,const Pk4& mon) {
+    std::vector<BoxSlot> found;
+    for(const auto& m:image.preview.pokemon) {
+        Pk4 candidate{};const char* why=nullptr;
+        if(decodeRecord(image.storage()+boxOffset(m.position),candidate,why)!=Record::Valid)
+            throw std::runtime_error("Invalid boxed record.");
+        if(samePokemon(candidate,mon))found.push_back(m.position);
+    }
+    return found;
+}
+Pk4 checkedRecord(const std::uint8_t* raw) {
+    Pk4 plain{};const char* why=nullptr;
+    if(decodeRecord(raw,plain,why)!=Record::Valid || (u32(plain.data()+0x38)&(std::uint32_t(1)<<30)))
+        throw std::runtime_error(why?why:"Selected slot is empty or an egg.");
+    return plain;
+}
+Pk4 emptyRecord() {
+    Pk4 raw{};std::uint32_t seed=0;
+    for(unsigned i=8;i<pk4Size;i+=2){seed=seed*0x41c64e6du+0x6073u;put16(raw.data()+i,seed>>16);}
+    return raw;
+}
+struct PendingImage {
+    explicit PendingImage(const Image& i):input(i),
+        general(i.general(),i.general()+generalSize),storage(i.storage(),i.storage()+storageSize){}
+    const Image& input;
+    std::vector<std::uint8_t> general,storage;
+    std::vector<std::uint8_t> publish(const std::vector<unsigned>& dirty) {
+        auto flags=u32(storage.data()+modifiedBoxes);
+        for(unsigned b:dirty){
+            if(b<1||b>boxes)throw std::runtime_error("Invalid modified box.");
+            flags|=std::uint32_t(1)<<(b-1);
+        }
+        put32(storage.data()+modifiedBoxes,flags);
+        auto newCounter=input.preview.counter+std::uint32_t(1);
+        auto update=[&](std::vector<std::uint8_t>& v,unsigned index){
+            auto* f=v.data()+v.size()-footerSize;
+            put32(f,newCounter);put32(f+4,static_cast<std::uint32_t>(v.size()));
+            put16(f+12,index);put16(f+14,crc(v.data(),v.size()-footerSize));
+        };
+        update(general,0);update(storage,1);
+        std::vector<std::uint8_t> image(input.bytes,input.bytes+kHgssSaveSize);
+        auto target=1-input.preview.sector;
+        auto* dest=image.data()+target*sectorSize;
+        std::copy(general.begin(),general.end(),dest);
+        std::copy(storage.begin(),storage.end(),dest+storageOffset);
+        auto verified=checkedImage(image.data(),image.size());
+        if(verified.preview.sector!=target || verified.preview.counter!=newCounter ||
+            trainerIdentity(verified.general())!=trainerIdentity(input.general()) ||
+            !std::equal(general.begin(),general.end(),verified.general()) ||
+            !std::equal(storage.begin(),storage.end(),verified.storage()))
+            throw std::runtime_error("Staged image failed native sector verification.");
+        return image;
+    }
+};
+HgssCompanion describeCompanion(const std::uint8_t* raw,BoxSlot pos,const Pk4& plain) {
+    HgssCompanion out{};
+    out.display.position=pos;
+    const char* why=nullptr;
+    if(boxed(raw,out.display,why)!=Record::Valid)throw std::runtime_error("Invalid companion.");
+    out.heldItem=u16(plain.data()+0xa);out.friendship=plain[0x14];
+    auto pair=types[out.display.species];
+    if(out.display.species==413&&(out.display.form==1||out.display.form==2))pair[1]=out.display.form==1?4:8;
+    if(out.display.species==492&&out.display.form==1)pair[1]=2;
+    if(out.display.species==493&&plain[0x15]==121)pair[0]=pair[1]=out.display.form;
+    out.type1=pair[0];out.type2=pair[1];
+    for(unsigned i=0;i<4;i++)out.moves[i]=u16(plain.data()+0x28+2*i);
+    return out;
+}
+void validateBinding(const Image& image,const HgssWalkBinding& b) {
+    boxOffset(b.original);
+    if(b.priorState>1||b.priorBox>0xffff||b.priorCourse>0xffff||!hgss::course(b.course))
+        throw std::runtime_error("Invalid stored walk binding.");
+    if(std::uint32_t(image.preview.counter-b.departureCounter)>=0x80000000u)
+        throw std::runtime_error("Current save counter predates departure.");
+    if(trainerIdentity(image.general())!=b.trainerIdentity)
+        throw std::runtime_error("Wrong trainer or game.");
+    if(image.preview.nativeState!=2 || image.preview.nativeCourse!=b.course ||
+        image.preview.originalBox!=b.original.box-1 ||
+        !std::equal(b.originalPk4.begin(),b.originalPk4.end(),image.general()+outgoing))
+        throw std::runtime_error("The native outgoing Pokémon does not match this walk.");
+    auto original=checkedRecord(b.originalPk4.data());
+    if(!findIdentity(image,original).empty())
+        throw std::runtime_error("The outgoing Pokémon already exists in the PC.");
+}
+std::vector<BoxSlot> emptySlots(const Image& image,BoxSlot preferred,unsigned count) {
+    std::vector<BoxSlot> result;
+    auto consider=[&](BoxSlot p){
+        Pk4 plain{};const char* why=nullptr;
+        auto state=decodeRecord(image.storage()+boxOffset(p),plain,why);
+        if(state==Record::Invalid)throw std::runtime_error("Invalid native PC record.");
+        if(state==Record::Empty)result.push_back(p);
+    };
+    consider(preferred);
+    for(unsigned b=0;b<boxes&&result.size()<count;++b)for(unsigned s=1;s<=slots&&result.size()<count;++s){
+        BoxSlot p{1+(preferred.box-1+b)%boxes,s};
+        if(!sameSlot(p,preferred))consider(p);
+    }
+    if(result.size()!=count)throw std::runtime_error("Not enough PC capacity; the entire walk remains active.");
+    return result;
+}
+}
+std::optional<HgssDeparture> stageHgssDeparture(const std::uint8_t* bytes,std::size_t size,
+    BoxSlot selected,unsigned course,std::string& error) {
+    try{
+        error.clear();auto input=checkedImage(bytes,size);
+        auto off=boxOffset(selected);
+        if(input.preview.nativeState>1||input.preview.nativeCompanionPresent)
+            throw std::runtime_error("Native Pokéwalker already has an outgoing Pokémon or unknown state.");
+        if(std::find(input.preview.unlockedRoutes.begin(),input.preview.unlockedRoutes.end(),course)==input.preview.unlockedRoutes.end())
+            throw std::runtime_error("Selected course is not unlocked.");
+        auto* raw=input.storage()+off;auto plain=checkedRecord(raw);
+        auto matches=findIdentity(input,plain);
+        if(matches.size()!=1||!sameSlot(matches[0],selected))
+            throw std::runtime_error("Selected Pokémon identity is duplicated in the PC.");
+        HgssDeparture result{};
+        auto& binding=result.binding;binding.trainerIdentity=trainerIdentity(input.general());
+        std::copy_n(raw,pk4Size,binding.originalPk4.data());
+        binding.original=selected;binding.course=course;binding.priorState=input.preview.nativeState;
+        binding.priorBox=input.preview.originalBox;binding.priorCourse=input.preview.nativeCourse;
+        binding.departureCounter=input.preview.counter+std::uint32_t(1);
+        result.companion=describeCompanion(raw,selected,plain);
+        PendingImage pending(input);
+        put16(pending.general.data()+walker,2);put16(pending.general.data()+walker+2,selected.box-1);
+        std::copy_n(raw,pk4Size,pending.general.data()+outgoing);
+        put16(pending.general.data()+courseOffset,course);
+        auto empty=emptyRecord();std::copy(empty.begin(),empty.end(),pending.storage.data()+off);
+        result.image=pending.publish({selected.box});
+        auto verified=checkedImage(result.image.data(),result.image.size());
+        validateBinding(verified,binding);
+        Pk4 check{};const char* why=nullptr;
+        if(decodeRecord(verified.storage()+off,check,why)!=Record::Empty)
+            throw std::runtime_error("Outbound identity ownership verification failed.");
+        return result;
+    }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
+}
+std::optional<HgssRestored> stageHgssRecovery(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,std::string& error) {
+    try{
+        error.clear();auto input=checkedImage(bytes,size);
+        validateBinding(input,binding);
+        auto slots=emptySlots(input,binding.original,1);auto restored=slots[0];
+        PendingImage pending(input);
+        put16(pending.general.data()+walker,binding.priorState);put16(pending.general.data()+walker+2,binding.priorBox);
+        std::fill_n(pending.general.data()+outgoing,pk4Size,0);
+        put16(pending.general.data()+courseOffset,binding.priorCourse);
+        std::copy(binding.originalPk4.begin(),binding.originalPk4.end(),pending.storage.data()+boxOffset(restored));
+        HgssRestored result{pending.publish({restored.box}),restored};
+        auto verified=checkedImage(result.image.data(),result.image.size());
+        auto identity=findIdentity(verified,checkedRecord(binding.originalPk4.data()));
+        if(verified.preview.nativeCompanionPresent || identity.size()!=1||!sameSlot(identity[0],restored)||
+            !std::equal(binding.originalPk4.begin(),binding.originalPk4.end(),verified.storage()+boxOffset(restored)))
+            throw std::runtime_error("Recovered ownership verification failed.");
+        return result;
+    }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
+}
+
+namespace {
+constexpr unsigned bag=0x644,dex=0x12b8,nationalDex=dex+0x337,stepOffset=0xe704,
+    wattOffset=0xe708,unlockOffset=0xe70c,counterCap=9999999;
+struct ItemMeta {unsigned pocket,reward;};
+constexpr std::array<ItemMeta,537> itemMeta{{
+#include "items.inc"
+}};
+struct Pocket {unsigned offset,count;};
+constexpr std::array<Pocket,8> pockets{{
+    {0x000,165},{0x294,50},{0x35c,101},{0x4f0,12},{0x520,40},{0x5c0,64},{0x6c0,24},{0x720,30}
+}};
+struct CaptureMeta {
+    unsigned ratio,ability1,ability2,friendship;
+    std::array<unsigned,11> name;
+};
+constexpr std::array<CaptureMeta,494> captureMeta{{
+#include "capture_species.inc"
+}};
+constexpr std::array<unsigned,468> movePp{{
+#include "capture_pp.inc"
+}};
+unsigned cap(unsigned item,unsigned pocket) noexcept {
+    return pocket==1||(item>=420&&item<=427)?1:pocket==2?99:999;
+}
+Pk4 encodeRecord(Pk4 plain) {
+    if(u16(plain.data()+4)!=0||u16(plain.data()+8)==0)throw std::runtime_error("Invalid plaintext record.");
+    unsigned sum=0;
+    for(unsigned i=8;i<pk4Size;i+=2)sum+=u16(plain.data()+i);
+    put16(plain.data()+6,sum&0xffff);
+    Pk4 raw{},shuffle{};
+    std::copy_n(plain.data(),8,raw.data());
+    const auto order=payloadOrder[((u32(plain.data())>>13)&31)%24];
+    for(unsigned i=0;i<4;i++)std::copy_n(plain.data()+8+32*i,32,shuffle.data()+8+32*(order[i]-'A'));
+    std::uint32_t seed=sum&0xffff;
+    for(unsigned i=8;i<pk4Size;i+=2){seed=seed*0x41c64e6du+0x6073u;put16(raw.data()+i,u16(shuffle.data()+i)^(seed>>16));}
+    if(checkedRecord(raw.data())!=plain)throw std::runtime_error("PK4 failed encryption verification.");
+    return raw;
+}
+Pk4 rewardCompanion(const Pk4& raw,const HgssRewards& rewards) {
+    auto plain=checkedRecord(raw.data());
+    auto curve=growth[u16(plain.data()+8)];
+    auto level=[&](unsigned exp){unsigned n=100;while(n>1&&exp<experience(curve,n))--n;return n;};
+    unsigned before=u32(plain.data()+0x10),oldLevel=level(before);
+    unsigned limit=experience(curve,rewards.uncappedXp?100:std::min(100u,oldLevel+1));
+    unsigned after=std::min(limit,before+rewards.steps),newLevel=level(after);
+    unsigned f=plain[0x14];bool soothe=u16(plain.data()+0xa)==218, luxury=plain[0x83]==11;
+    auto eggLocation=u16(plain.data()+0x7e),extended=u16(plain.data()+0x44);
+    if(eggLocation==3002&&extended)eggLocation=extended;
+    for(unsigned n=oldLevel;n<newLevel;n++){
+        unsigned delta=(f<100?5:f<200?3:2)+unsigned(luxury)+unsigned(eggLocation==8);
+        f=std::min(255u,f+(soothe?delta*150/100:delta));
+    }
+    if(rewards.friendshipRolls){
+        unsigned delta=1+unsigned(luxury);
+        if(soothe)delta=delta*150/100;
+        f=std::min(255u,f+delta * (*rewards.friendshipRolls));
+    }else if(rewards.steps>=5000)f=std::min(255u,f+1);
+    put32(plain.data()+0x10,after);plain[0x14]=static_cast<std::uint8_t>(f);
+    return encodeRecord(plain);
+}
+void applyBag(std::vector<std::uint8_t>& g,const hgss::Course& course,const HgssRewards& r) {
+    std::array<std::vector<std::pair<unsigned,unsigned>>,8> adds;
+    auto add=[&](unsigned item){
+        if(item>=itemMeta.size()||!itemMeta[item].reward||itemMeta[item].pocket>=pockets.size()||
+            std::none_of(course.items.begin(),course.items.end(),[&](auto rule){return rule.id==item;}))
+            throw std::runtime_error("Reward item is not valid for the selected stock course.");
+        auto& list=adds[itemMeta[item].pocket];
+        auto known=std::find_if(list.begin(),list.end(),[&](auto p){return p.first==item;});
+        if(known==list.end())list.emplace_back(item,1);else ++known->second;
+    };
+    for(auto i:r.items)add(i);
+    for(auto i:r.friendGifts)add(i);
+    for(unsigned p=0;p<pockets.size();p++){
+        if(adds[p].empty())continue;
+        auto off=bag+pockets[p].offset;
+        std::vector<std::pair<unsigned,unsigned>> slots;
+        std::set<unsigned> seen;
+        for(unsigned i=0;i<pockets[p].count;i++){
+            unsigned item=u16(g.data()+off+4*i),qty=u16(g.data()+off+4*i+2);
+            if(item||qty){
+                if(item>=itemMeta.size()||itemMeta[item].pocket!=p||!seen.insert(item).second||qty<1||qty>cap(item,p))
+                    throw std::runtime_error("Invalid or duplicate native bag stack.");
+            }
+            slots.emplace_back(item,qty);
+        }
+        for(auto add:adds[p]){
+            auto it=std::find_if(slots.begin(),slots.end(),[&](auto s){return s.first==add.first;});
+            if(it==slots.end())it=std::find(slots.begin(),slots.end(),std::pair<unsigned,unsigned>{0,0});
+            if(it==slots.end()||it->second+add.second>cap(add.first,p))
+                throw std::runtime_error("Not enough bag capacity; walk remains active.");
+            *it={add.first,it->second+add.second};
+        }
+        if(p==2||p==5)std::sort(slots.begin(),slots.end(),[](auto a,auto b){
+            return (a.second==0)!=(b.second==0)?a.second!=0:a.first<b.first;
+        });
+        for(unsigned i=0;i<slots.size();i++){
+            put16(g.data()+off+4*i,slots[i].first);put16(g.data()+off+4*i+2,slots[i].second);
+        }
+    }
+}
+void applyProgress(std::vector<std::uint8_t>& g,const HgssRewards& r){
+    auto oldSteps=u32(g.data()+stepOffset),oldWatts=u32(g.data()+wattOffset);
+    if(oldSteps>counterCap||oldWatts>counterCap||u32(g.data()+dex)!=0xbeefcafe||g[nationalDex]>1)
+        throw std::runtime_error("Invalid native walker progression.");
+    auto steps=std::min<std::uint32_t>(counterCap,oldSteps+r.steps),watts=std::min<std::uint32_t>(counterCap,oldWatts+r.watts);
+    auto flags=u32(g.data()+unlockOffset);
+    if(auto next=hgss::nextWattUnlock(flags,watts,g[nationalDex]!=0))flags|=std::uint32_t(1)<<*next;
+    put32(g.data()+stepOffset,steps);put32(g.data()+wattOffset,watts);put32(g.data()+unlockOffset,flags);
+}
+std::uint32_t lcrng(std::uint32_t seed) noexcept {return seed*0x41c64e6du+0x6073u;}
+unsigned genderForPid(std::uint32_t pid,unsigned ratio) noexcept {
+    if(ratio==255)return 2;
+    if(ratio==254)return 1;
+    if(ratio==0)return 0;
+    return unsigned((pid&255)<ratio);
+}
+std::optional<std::uint32_t> walkerPid(std::uint32_t id,unsigned nature,unsigned gender,unsigned ratio){
+    auto ts=(id^(id>>16))&0xffff;
+    std::uint32_t pid=((ts>>8)^255)<<24;
+    pid=pid+nature-pid%25;
+    if(ratio!=0&&ratio!=254&&ratio!=255&&genderForPid(pid,ratio)!=gender){
+        auto low=pid&255;
+        if(gender==0){pid+=25*((ratio-low)/25+1);if((pid&1)!=(nature&1))pid+=25;}
+        else{if(low==ratio)return {};pid-=25*((low-ratio)/25+1);if((pid&1)!=(nature&1))pid-=25;}
+    }
+    if(genderForPid(pid,ratio)!=gender||pid%25!=nature||(ts^(pid>>16)^(pid&0xffff))<8||
+        ((pid&0x00ffff00)!=0&&(pid&0x00ffff00)!=0x00ffff00))return {};
+    return pid;
+}
+bool validDate(unsigned y,unsigned m,unsigned d){
+    if(y<2000||y>2099||m<1||m>12||d<1)return false;
+    constexpr unsigned days[]{31,28,31,30,31,30,31,31,30,31,30,31};
+    return d<=days[m-1]+unsigned(m==2&&y%4==0);
+}
+std::vector<Pk4> generateCaptures(const Image& image,const HgssWalkBinding& b,const HgssRewards& r,const hgss::Course& course){
+    std::vector<Pk4> output;
+    if(r.captures.empty())return output;
+    const auto* g=image.general();
+    if(g[0x7d]!=2||g[0x7c]>1||r.encounterSeed>=86400||!validDate(r.year,r.month,r.day))
+        throw std::runtime_error("Native catches require supported English HGSS, native seed and date.");
+    const auto original=checkedRecord(b.originalPk4.data());
+    auto c=describeCompanion(b.originalPk4.data(),b.original,original);
+    auto encounters=hgss::selectEncounters(course,r.encounterSeed,static_cast<std::uint8_t>(c.type1),static_cast<std::uint8_t>(c.type2));
+    auto trainer=u32(g+0x74);
+    std::array<std::uint8_t,16> ot{};unsigned otCount=0;
+    for(;otCount<8;otCount++){auto code=u16(g+0x64+2*otCount);if(code==0||code==0xffff)break;put16(ot.data()+2*otCount,code);}
+    if(otCount<1||otCount>7)throw std::runtime_error("Invalid native trainer name.");
+    put16(ot.data()+2*otCount,0xffff);
+    auto seed=r.encounterSeed;for(unsigned i=0;i<3;i++)seed=lcrng(seed);
+    for(unsigned n=0;n<r.captures.size();n++){
+        auto index=r.captures[n];if(index>=3||r.natureStarts[n]>=24)throw std::runtime_error("Invalid capture index or host nature draw.");
+        const auto& e=encounters[index];
+        if(e.species>=captureMeta.size()||!e.species||e.form||e.shiny||e.level<1||e.level>100||!captureMeta[e.species].ability1)
+            throw std::runtime_error("Unsupported capture species/form.");
+        const auto& m=captureMeta[e.species];unsigned gender=m.ratio==255?2:e.gender;
+        if(gender>2||(m.ratio==0&&gender!=0)||(m.ratio==254&&gender!=1)||
+            (e.heldItem&&(e.heldItem>=itemMeta.size()||itemMeta[e.heldItem].pocket>=pockets.size())))
+            throw std::runtime_error("Invalid captured gender or held item.");
+        std::optional<std::uint32_t> pid;
+        for(unsigned attempt=0;attempt<24;attempt++){
+            auto candidate=walkerPid(trainer,(r.natureStarts[n]+attempt)%24,gender,m.ratio);
+            if(!candidate||(*candidate==u32(original.data())&&e.species==u16(original.data()+8)&&trainer==u32(original.data()+0xc)))continue;
+            pid=candidate;break;
+        }
+        if(!pid)throw std::runtime_error("No valid native capture PID.");
+        seed=lcrng(seed);auto iv=(seed>>16)&0x7fff;seed=lcrng(seed);iv|=((seed>>16)&0x7fff)<<15;
+        Pk4 plain{};auto* d=plain.data();
+        put32(d,*pid);put16(d+8,e.species);put16(d+0xa,e.heldItem);put32(d+0xc,trainer);
+        put32(d+0x10,experience(growth[e.species],e.level));d[0x14]=static_cast<std::uint8_t>(m.friendship);
+        d[0x15]=static_cast<std::uint8_t>(m.ability2&&(*pid&1)?m.ability2:m.ability1);d[0x17]=2;
+        if(!e.moves[0])throw std::runtime_error("Invalid native capture moves.");
+        for(unsigned i=0;i<4;i++){
+            auto move=e.moves[i];
+            if(move>=movePp.size()||(move&&!movePp[move]))throw std::runtime_error("Unverified native capture move.");
+            put16(d+0x28+2*i,move);d[0x30+i]=static_cast<std::uint8_t>(movePp[move]);
+        }
+        if(((e.species==25&&e.level==10)||(e.species==74&&e.level==8))&&!e.moves[3])d[0x33]=20;
+        put32(d+0x38,iv);d[0x40]=static_cast<std::uint8_t>(gender<<1);put16(d+0x46,233);
+        for(unsigned i=0;i<m.name.size();i++)put16(d+0x48+2*i,m.name[i]);
+        d[0x5f]=g[0x80];std::copy(ot.begin(),ot.end(),d+0x68);
+        d[0x7b]=static_cast<std::uint8_t>(r.year-2000);d[0x7c]=static_cast<std::uint8_t>(r.month);d[0x7d]=static_cast<std::uint8_t>(r.day);
+        put16(d+0x80,3002);d[0x83]=4;d[0x84]=static_cast<std::uint8_t>(e.level|(g[0x7c]<<7));d[0x86]=4;
+        auto raw=encodeRecord(plain);
+        BoxedPokemon check{};const char* why=nullptr;
+        if(boxed(raw.data(),check,why)!=Record::Valid||check.species!=e.species||check.level!=e.level||check.egg||check.shiny||check.gender!=gender)
+            throw std::runtime_error("Capture readback verification failed.");
+        output.push_back(raw);
+    }
+    return output;
+}
+void registerCapture(std::vector<std::uint8_t>& g,const Pk4& raw){
+    if(u32(g.data()+dex)!=0xbeefcafe)throw std::runtime_error("Invalid native Pokédex header.");
+    auto mon=checkedRecord(raw.data());unsigned species=u16(mon.data()+8),gender=(mon[0x40]>>1)&3;
+    if(species>=captureMeta.size()||!captureMeta[species].ability1||gender>2||(mon[0x40]>>3)||mon[0x17]!=2)
+        throw std::runtime_error("Unsupported native capture registration.");
+    unsigned byte=(species-1)/8,mask=1u<<((species-1)%8);
+    unsigned caught=dex+4+byte,seen=caught+0x40,first=seen+0x40,second=first+0x40;
+    bool wasSeen=g[seen]&mask,sex=gender==1;
+    if((g[caught]&mask)&&!wasSeen)throw std::runtime_error("Native Pokédex caught without seen.");
+    auto flag=[&](unsigned index,bool value){g[index]=static_cast<std::uint8_t>(value?g[index]|mask:g[index]&~mask);};
+    if(!wasSeen){flag(first,sex);flag(second,sex);}
+    else if(bool(g[first]&mask)!=sex)flag(second,sex);
+    if(species==422){
+        auto& form=g[dex+0x108];if(!wasSeen)form&=~3;else if((form&3)==3)form&=~2;
+    }
+    g[dex+0x144+species]|=2;g[caught]|=mask;g[seen]|=mask;
+}
+}
+std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& b,const HgssRewards& r,std::string& error){
+    try{
+        error.clear();auto input=checkedImage(bytes,size);validateBinding(input,b);
+        if(r.steps>counterCap||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
+            (r.friendshipRolls&&*r.friendshipRolls>r.steps/128))
+            throw std::runtime_error("Walk rewards exceed native limits.");
+        auto chosen=hgss::course(b.course);if(!chosen)throw std::runtime_error("Invalid stock course.");
+        auto targets=emptySlots(input,b.original,1+static_cast<unsigned>(r.captures.size()));
+        PendingImage pending(input);
+        auto returned=rewardCompanion(b.originalPk4,r);
+        auto caught=generateCaptures(input,b,r,*chosen);
+        std::set<Pk4> existing;
+        for(const auto& mon:input.preview.pokemon){Pk4 raw{};std::copy_n(input.storage()+boxOffset(mon.position),pk4Size,raw.begin());existing.insert(raw);}
+        existing.insert(returned);
+        for(const auto& raw:caught){
+            if(!existing.insert(raw).second)throw std::runtime_error("Captured record would duplicate existing Pokémon; walk remains active.");
+            registerCapture(pending.general,raw);
+        }
+        applyBag(pending.general,*chosen,r);applyProgress(pending.general,r);
+        put16(pending.general.data()+walker,b.priorState);put16(pending.general.data()+walker+2,b.priorBox);
+        std::fill_n(pending.general.data()+outgoing,pk4Size,0);put16(pending.general.data()+courseOffset,b.priorCourse);
+        std::vector<Pk4> records{returned};records.insert(records.end(),caught.begin(),caught.end());
+        std::vector<unsigned> dirty;
+        for(unsigned n=0;n<records.size();n++){
+            auto p=targets[n];dirty.push_back(p.box);
+            std::copy(records[n].begin(),records[n].end(),pending.storage.data()+boxOffset(p));
+        }
+        HgssReturn result{pending.publish(dirty),targets[0],{targets.begin()+1,targets.end()}};
+        auto verified=checkedImage(result.image.data(),result.image.size());
+        auto identity=findIdentity(verified,checkedRecord(b.originalPk4.data()));
+        if(verified.preview.nativeCompanionPresent||identity.size()!=1||!sameSlot(identity[0],targets[0]))
+            throw std::runtime_error("Return ownership verification failed.");
+        for(unsigned n=0;n<records.size();n++)if(!std::equal(records[n].begin(),records[n].end(),verified.storage()+boxOffset(targets[n])))
+            throw std::runtime_error("Native return record verification failed.");
+        return result;
+    }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
+}
+
 }

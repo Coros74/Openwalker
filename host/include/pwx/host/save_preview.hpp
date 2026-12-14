@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -33,4 +34,59 @@ std::optional<SavePreview> previewHgss(const std::uint8_t* bytes,std::size_t siz
                                        std::string& error);
 // JSON transport for frontend boundaries, not a send/return protocol.
 std::string previewHgssJson(const std::uint8_t* bytes,std::size_t size);
+// Native local transaction primitives. These only stage new byte images;
+// the platform owns backups, conditional publication, journaling and receipts.
+// No device path or live save is ever opened by this host library.
+struct HgssWalkBinding {
+    std::array<std::uint8_t,23> trainerIdentity{};
+    std::array<std::uint8_t,136> originalPk4{};
+    BoxSlot original{};
+    unsigned course=0, priorState=0, priorBox=0, priorCourse=0;
+    std::uint32_t departureCounter=0;
+};
+struct HgssCompanion {
+    BoxedPokemon display;
+    unsigned heldItem=0, friendship=0, type1=255, type2=255;
+    std::array<unsigned,4> moves{};
+};
+struct HgssDeparture {
+    std::vector<std::uint8_t> image;
+    HgssWalkBinding binding;
+    HgssCompanion companion;
+};
+struct HgssRestored {
+    std::vector<std::uint8_t> image;
+    BoxSlot companion;
+};
+
+// Stage a native outgoing-slot move on an immutable source snapshot.
+std::optional<HgssDeparture> stageHgssDeparture(const std::uint8_t* bytes,std::size_t size,
+    BoxSlot selected,unsigned course,std::string& error);
+// Recovery only: restore exact original record with no rewards. Reject
+// mismatched trainer, native outgoing record, duplicate identity, or full PC.
+std::optional<HgssRestored> stageHgssRecovery(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,std::string& error);
+
+struct HgssRewards {
+    std::uint32_t steps=0,watts=0;
+    std::vector<unsigned> items,friendGifts,captures;
+    bool uncappedXp=false;
+    // Host-derived number of successful independent 50% friendship rolls.
+    // Absent means authentic one-off bonus. Never accept this from a peer.
+    std::optional<unsigned> friendshipRolls;
+    // Persisted host departure RNG seed and host-derived nature starts/date.
+    std::uint32_t encounterSeed=0;
+    std::array<unsigned,3> natureStarts{};
+    unsigned year=0,month=0,day=0;
+};
+struct HgssReturn {
+    std::vector<std::uint8_t> image;
+    BoxSlot companion;
+    std::vector<BoxSlot> captures;
+};
+// Caller must authenticate the result and verify its session before staging.
+// All changes (companion, catches, items, progression) succeed together.
+std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,const HgssRewards& rewards,std::string& error);
+
 }
