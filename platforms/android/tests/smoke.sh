@@ -48,3 +48,23 @@ for name, data in cases():
 PY
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.SavePickerModelSmoke \
     "$tmp/newest.sav" "$tmp/dense-rollover-corrupt-slot-and-outgoing.sav"
+javac -cp "$tmp" -d "$tmp" "$test/WalkerLaunchSmoke.java"
+mkdir "$tmp/launch-demo" "$tmp/launch-bound" "$tmp/launch-bad"
+python3 - "$tmp" <<'FIXTURE'
+import json
+from pathlib import Path
+import sys
+session = json.loads(Path("examples/custom-session.json").read_text())
+session["transfer"] = {"schema": 1, "walk_id": "0123456789abcdef"*2,
+                       "departure_sha256": "0123456789abcdef"*4}
+(Path(sys.argv[1]) / "launch-bound/incoming-session.json").write_text(json.dumps(session))
+FIXTURE
+launch() {
+    java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.WalkerLaunchSmoke "$tmp/launch-$1" "$2"
+}
+launch demo fresh
+launch demo demo
+launch bound bound
+launch bound bound
+launch bad bad
+echo "Android launch policy passed: fresh/demo hub, active walk resume, and protected damaged profile."

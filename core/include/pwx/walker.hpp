@@ -39,7 +39,8 @@ struct SessionView {
     bool transferLocked=false;
 };
 
-enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending, PeerEncounter, FriendInventory };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending, PeerEncounter, FriendInventory, ConnectMenu, ReturnMenu, ReturnPending };
+enum class ReturnDestination { LocalSave, AnotherDevice };
 enum class TrainerPage { Card, StepCap, Reward };
 enum class SocialEvent { None, Item, Watts50, Watts20, Watts10, Bored, Join };
 constexpr std::uint32_t kSocialOfferMs=1500; // 48 nominal 32 Hz input updates
@@ -64,6 +65,13 @@ public:
     void addSteps(std::uint32_t count) noexcept;
     void observeTime(ActivityTime time) noexcept;
     bool walkingPokemon() const noexcept { return walkingPokemon_; }
+    // A presentation-only request for the platform adapter. Selecting a
+    // return never completes it, writes a save or removes the companion.
+    std::optional<ReturnDestination> returnDestination() const noexcept {
+        if(!awake_ || screen_!=Screen::ReturnPending || !transferLocked_ ||
+           !walkingPokemon_ || companionState_.generated) return std::nullopt;
+        return connectSelection_==0?ReturnDestination::LocalSave:ReturnDestination::AnotherDevice;
+    }
     const WalkDiary& diary() const noexcept { return diary_; }
     TrainerPage trainerPage() const noexcept { return trainerPage_; }
     bool stepCapRewardUnlocked() const noexcept { return stepCapRewardUnlocked_; }
@@ -190,6 +198,7 @@ private:
     MenuMessage menuMessage_ = MenuMessage::None;
     Screen screen_ = Screen::Home;
     int selected_ = 0;
+    int connectSelection_=0;
     int historyPage_ = 0;
     int inventoryPage_ = 0;
     int inventoryCount() const noexcept {

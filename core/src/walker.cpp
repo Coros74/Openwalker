@@ -203,7 +203,7 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     motionMs_=0; resetHomeMotion(); wasHome_=true;
     dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};battleIntroMs_=kBattleIntroMs;
     screen_=Screen::Home; menuMessage_=MenuMessage::None;
-    selected_=historyPage_=inventoryPage_=settingsSelected_=0; phaseMs_=0; batteryMs_=0;
+    selected_=historyPage_=inventoryPage_=settingsSelected_=connectSelection_=0; phaseMs_=0; batteryMs_=0;
     settingsPage_=SettingsPage::Select; awake_=true; wakeNeedsRelease_=false;
     displayMs_=kWakeDisplayMs; holdMs_=0;
     return true;
@@ -635,12 +635,36 @@ void WalkerGame::press(Button button) noexcept {
             case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
             case kConnect:
                 if(!walkingPokemon_) menuMessage_=MenuMessage::NoPokemon;
-                else {peerOffer_.reset();screen_=Screen::Pending;}
+                else {connectSelection_=0;screen_=Screen::ConnectMenu;}
                 break;
             default: break;
             }
             if(menuMessage_!=MenuMessage::None)cue=SoundCue::Failure;
         }
+        return;
+    }
+    if(screen_==Screen::ConnectMenu || screen_==Screen::ReturnMenu) {
+        const bool returning=screen_==Screen::ReturnMenu;
+        if(button!=Button::Confirm) {
+            connectSelection_=(connectSelection_+(button==Button::Left?2:1))%3;
+        } else if(connectSelection_==2) {
+            screen_=returning?Screen::ConnectMenu:Screen::Menu;
+            connectSelection_=returning?1:0;
+            cue=SoundCue::Back;
+        } else if(returning) {
+            screen_=Screen::ReturnPending;
+            if(!returnDestination())cue=SoundCue::Failure;
+        } else if(connectSelection_==0) {
+            peerOffer_.reset();
+            screen_=Screen::Pending;
+        } else {
+            screen_=Screen::ReturnMenu;
+            connectSelection_=0;
+        }
+        return;
+    }
+    if(screen_==Screen::ReturnPending) {
+        if(button!=Button::Right) {screen_=Screen::ReturnMenu;cue=SoundCue::Back;}
         return;
     }
     if (screen_ == Screen::Dowsing) {
@@ -708,7 +732,9 @@ void WalkerGame::press(Button button) noexcept {
         }
         return;
     }
-    if (button == Button::Confirm || button == Button::Left) {peerOffer_.reset();screen_ = Screen::Menu;}
+    if (screen_==Screen::Pending && (button==Button::Confirm || button==Button::Left)) {
+        peerOffer_.reset();screen_=Screen::ConnectMenu;connectSelection_=0;cue=SoundCue::Back;
+    }
 }
 
 int WalkerGame::inventorySlot() const noexcept {
@@ -975,8 +1001,29 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         }
         break;
     }
+    case Screen::ConnectMenu:
+    case Screen::ReturnMenu: {
+        const bool returning=screen_==Screen::ReturnMenu;
+        constexpr std::array<std::string_view,3> connect{"TRAINER EXCHANGE","RETURN POKEMON","BACK"};
+        constexpr std::array<std::string_view,3> destinations{"LOCAL SAVE","SEND TO DEVICE","BACK"};
+        const auto& entries=returning?destinations:connect;
+        centered(out,5,returning?"RETURN POKEMON":"CONNECT");
+        out.fill(0,15,kScreenWidth,1,Shade::Ink);
+        for(int row=0;row<3;++row) {
+            const int y=24+12*row;
+            if(row==connectSelection_)drawUiIcon(out,UiIcon::NavRight,4,y);
+            out.text(13,y,entries[static_cast<std::size_t>(row)]);
+        }
+        break;
+    }
+    case Screen::ReturnPending:
+        centered(out,5,connectSelection_==0?"LOCAL SAVE":"SEND TO DEVICE");
+        centered(out,27,returnDestination()?"RETURN UNAVAILABLE":"NO LINKED WALK");
+        if(returnDestination())centered(out,39,"NO RETURN ADAPTER");
+        centered(out,56,"BACK");
+        break;
     case Screen::Pending:
-        centered(out,5,kMenu[static_cast<std::size_t>(selected_)]);
+        centered(out,5,"TRAINER EXCHANGE");
         centered(out,29,validPeerId(peers_.identity)?"WAITING FOR PEER":"NO LINK ADAPTER");
         centered(out,58,"BACK");
         break;
@@ -984,7 +1031,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     if(batteryStatus_==BatteryStatus::Low && batteryMs_<1000) {
         const bool right=screen_==Screen::Menu || screen_==Screen::TrainerCard ||
             screen_==Screen::Inventory || screen_==Screen::FriendInventory || screen_==Screen::Settings ||
-            screen_==Screen::Pending;
+            screen_==Screen::Pending || screen_==Screen::ConnectMenu ||
+            screen_==Screen::ReturnMenu || screen_==Screen::ReturnPending;
         batteryIcon(out,right?88:0);
     }
 }

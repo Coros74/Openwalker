@@ -35,6 +35,7 @@ import java.util.ArrayList;
 
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
+    static final String OPEN_SETTINGS="org.openwalker.app.OPEN_SETTINGS";
     private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25;
     private static final java.util.Set<File> ACTIVE_STAGING=new java.util.HashSet<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -144,18 +145,20 @@ public final class WalkerActivity extends Activity {
         tracking.setOnClickListener(view -> toggleWalking());
         LinearLayout controls=new LinearLayout(this);
         controls.addView(tracking,new LinearLayout.LayoutParams(0,dp(48),1));
-        Button saves=new Button(this);
-        saves.setAllCaps(false);
-        saves.setText("Save");
-        saves.setContentDescription("Save and transfer");
-        saves.setPadding(0,0,0,0);saves.setMinWidth(0);
-        walkerCase.styleUtility(saves,false);
-        saves.setOnClickListener(view -> {
-            if(!importingPack)startActivity(new Intent(this,SaveHubActivity.class));
-        });
-        LinearLayout.LayoutParams saveSize=new LinearLayout.LayoutParams(dp(60),dp(48));
-        saveSize.setMarginStart(dp(6));
-        controls.addView(saves,saveSize);
+        if(!NativeWalker.activeWalk()){
+            Button saves=new Button(this);
+            saves.setAllCaps(false);
+            saves.setText("Saves");
+            saves.setContentDescription("Save and transfer");
+            saves.setPadding(0,0,0,0);saves.setMinWidth(0);
+            walkerCase.styleUtility(saves,false);
+            saves.setOnClickListener(view -> {
+                if(!importingPack && !NativeWalker.activeWalk())openSaveHub();
+            });
+            LinearLayout.LayoutParams saveSize=new LinearLayout.LayoutParams(dp(60),dp(48));
+            saveSize.setMarginStart(dp(6));
+            controls.addView(saves,saveSize);
+        }
         Button settings=new Button(this);
         settings.setAllCaps(false);
         settings.setText("⚙");
@@ -174,6 +177,28 @@ public final class WalkerActivity extends Activity {
         layout.requestApplyInsets();
         lastFrame = lastSave = SystemClock.elapsedRealtime();
         updateStatus();
+        if(getIntent()!=null&&getIntent().getBooleanExtra(OPEN_SETTINGS,false)){
+            getIntent().removeExtra(OPEN_SETTINGS);
+            ui.post(()->{if(!isFinishing()&&!failed)chooseSettings();});
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);
+        if(intent.getBooleanExtra(OPEN_SETTINGS,false)){
+            intent.removeExtra(OPEN_SETTINGS);
+            if(initialized&&!failed&&!importingPack)chooseSettings();
+        }
+    }
+
+    private void openSaveHub(){
+        startActivity(new Intent(this,SaveHubActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
+    @Override public void onBackPressed(){
+        if(initialized && !NativeWalker.activeWalk() && !failed && !importingPack)openSaveHub();
+        else super.onBackPressed();
     }
 
     @SuppressWarnings("deprecation")

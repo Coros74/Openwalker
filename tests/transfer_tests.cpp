@@ -67,6 +67,19 @@ int main(int argc,char** argv) {
     check(demo!=nullptr,"demo parse");
     auto g=std::make_unique<WalkerGame>(demo->view());
     check(!makeWalkReturnResult(*demo,*g->checkpoint(),demo->fingerprint(),error),"demo cannot return");
+    // Demo users can preview the same flow but it cannot offer a real
+    // return request, even after choosing a destination.
+    auto openReturn=[](WalkerGame& game) {
+        game.press(Button::Confirm); game.press(Button::Confirm);
+        check(game.screen()==Screen::ConnectMenu && !game.returnDestination(),"Connect offers both actions");
+        game.press(Button::Right); game.press(Button::Confirm);
+        check(game.screen()==Screen::ReturnMenu && !game.returnDestination(),"choose return destination");
+    };
+    openReturn(*g);
+    g->press(Button::Confirm);
+    check(g->screen()==Screen::ReturnPending && !g->returnDestination(),"demo has no return intent");
+    g->press(Button::Confirm);
+    check(g->screen()==Screen::ReturnMenu && g->walkingPokemon(),"cancel keeps demo companion");
     auto insert=doc.rfind('}');
     check(insert!=std::string::npos,"fixture JSON");
     doc.insert(insert,",\"transfer\":{\"schema\":1,\"walk_id\":\"0123456789abcdef0123456789abcdef\","
@@ -81,6 +94,29 @@ int main(int argc,char** argv) {
     walker->tick(kWakeDisplayMs);
     check(!walker->awake(),"legacy activated walk still sleeps");
     check(walker->restore(*checkpoint),"restore authentic activated profile");
+    openReturn(*walker);
+    walker->press(Button::Confirm);
+    check(walker->returnDestination()==ReturnDestination::LocalSave && !walker->outgoingPeer(),
+          "local return is separate from peer exchange");
+    Framebuffer localReturn, remoteReturn;
+    walker->draw(localReturn);
+    walker->press(Button::Left);
+    check(!walker->returnDestination() && walker->walkingPokemon(),"cancel removes the request only");
+    walker->press(Button::Right); walker->press(Button::Confirm);
+    check(walker->returnDestination()==ReturnDestination::AnotherDevice,
+          "remote return exposes a distinct intent");
+    walker->draw(remoteReturn);
+    check(localReturn.pixels()!=remoteReturn.pixels(),"portable LCD displays the different destinations");
+    walker->tick(kInputDisplayMs);
+    check(!walker->returnDestination() && walker->walkingPokemon(),"sleep hides pending request without editing walk");
+    check(walker->restore(*checkpoint) && !walker->returnDestination() && walker->screen()==Screen::Home,
+          "restart retains the walk, not an old return request");
+    openReturn(*walker);
+    walker->press(Button::Left); walker->press(Button::Confirm);
+    check(walker->screen()==Screen::ConnectMenu,"Back returns to Connect choices");
+    walker->press(Button::Right); walker->press(Button::Confirm);
+    check(walker->screen()==Screen::Menu && walker->walkingPokemon(),"Connect Back returns to walker menu");
+    check(walker->restore(*checkpoint),"leave the original activated fixture state intact");
     auto rules=doc;
     rules.insert(rules.rfind('}'),",\"walk_rules\":{\"schema\":1,\"no_sleep\":true}");
     auto keepAwake=parseWalkSession(rules,error);

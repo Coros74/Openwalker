@@ -4,6 +4,9 @@ package org.openwalker.app;
 final class NativeWalker {
     static { System.loadLibrary("openwalker"); }
     static native String init(String filesDir);
+    // Route bound walks and damaged existing state to the walker; no fresh profile is created.
+    static native boolean launchWalker(String filesDir);
+    static native boolean activeWalk();
     static native boolean save();
     static native String theme(byte[] document, boolean apply);
     static native String soundTheme(byte[] document, boolean apply);

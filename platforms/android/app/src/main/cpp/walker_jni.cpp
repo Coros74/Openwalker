@@ -189,6 +189,32 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,
         return env->NewStringUTF("Unable to initialize walker.");
     }
 }
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_activeWalk(JNIEnv*,jclass) {
+    return runtime && runtime->session->transfer().has_value();
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_launchWalker(JNIEnv* env,jclass cls,jstring directory) {
+    const auto needsWalker=[] {
+        return !ready() || runtime->session->transfer().has_value();
+    };
+    if(runtime) return needsWalker();
+    if(!directory) return JNI_TRUE;
+    const auto* chars=env->GetStringUTFChars(directory,nullptr);
+    if(!chars)return JNI_TRUE;
+    try {
+        const std::string dir(chars);
+        env->ReleaseStringUTFChars(directory,chars);
+        chars=nullptr;
+        if(!platform::profileDataPresent(dir+"/walker") &&
+           !platform::profileFilePresent(dir+"/incoming-session.json")) return JNI_FALSE;
+        // Validate through the same session/checkpoint loader used on resume.
+        // Invalid state belongs in WalkerActivity's error screen, never the hub.
+        const auto error=Java_org_openwalker_app_NativeWalker_init(env,cls,directory);
+        return error!=nullptr || needsWalker();
+    } catch(const std::exception&) {
+        if(chars)env->ReleaseStringUTFChars(directory,chars);
+        return JNI_TRUE;
+    }
+}
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_theme(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
     if(!ready())return env->NewStringUTF("Walker is not ready.");
     if(!bytes){

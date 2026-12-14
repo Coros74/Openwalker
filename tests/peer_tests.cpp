@@ -11,6 +11,8 @@ PeerId id(unsigned n) {PeerId r{};r[0]=static_cast<std::uint8_t>(n);r[1]=static_
 void connect(WalkerGame& g) {
     check(g.screen()==Screen::Home,"home before connect");
     g.press(Button::Confirm);g.press(Button::Confirm);
+    check(g.screen()==Screen::ConnectMenu && !g.outgoingPeer(),"choose a connection type first");
+    g.press(Button::Confirm);
     check(g.screen()==Screen::Pending,"connect waits for adapter");
 }
 void finish(WalkerGame& g) {
@@ -169,7 +171,7 @@ int main() {
     check(restarted.completePeer(*bb)==PeerStatus::AlreadyMet,"backwards day does not clear");
     restarted.observeTime({101,0,0});
     check(restarted.screen()==Screen::Menu,"rollover cancels stale exchange");
-    restarted.press(Button::Confirm);
+    restarted.press(Button::Confirm);restarted.press(Button::Confirm);
     check(restarted.outgoingPeer().has_value(),"new day exchange snapshot");
     check(restarted.peers().metCount==0 && restarted.peers().giftCount()==10 &&
           restarted.completePeer(*bb)==PeerStatus::Ready,"forward rollover clears only daily list");

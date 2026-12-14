@@ -83,7 +83,10 @@ repository.
    transaction ID, originating save/trainer identity and return acknowledgement.
 2. **Implemented for generated fixtures:** make a **copy-only** native send operation first. Use the original complete
    encrypted Pokémon record, native outgoing slot and game-native semantics;
-   never reconstruct it from LCD fields. Preserve the untouched input backup
+   never reconstruct it from LCD fields. Before a real native departure, show
+   the backup/confirmation step and make a verified, durable backup of the
+   original save; abort without edits if that backup cannot be made. Read-only
+   browsing does not need a backup. Preserve the untouched input backup
    and reject already-outgoing Pokémon, wrong source, invalid checksums,
    stale or conflicting save, and existing destination path.
 3. **Implemented for supported generated fixtures:** return the same

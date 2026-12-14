@@ -277,7 +277,7 @@ int main(int argc,char** argv){
     check(left.setPeerIdentity(idA)&&right.setPeerIdentity(idB),"peer fixture identity");
     for(auto* side:{&left,&right}) {
         side->observeTime({1,1,0});
-        side->press(Button::Confirm);side->press(Button::Confirm);
+        side->press(Button::Confirm);side->press(Button::Confirm);side->press(Button::Confirm);
         check(side->outgoingPeer().has_value(),"peer fixture offer");
     }
     check(left.completePeer(*right.outgoingPeer())==PeerStatus::Ready,"enter peer presentation");

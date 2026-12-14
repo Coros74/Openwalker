@@ -201,7 +201,13 @@ your step counter, save data, or imported artwork.
 
 ### Read-only save and transfer preview
 
-Open **Save** beside Start walking. Choose **Local walk** or **Send to
+On launch, OpenWalker opens **Save & transfer** when no linked walk exists.
+An active or pending linked walk resumes in the walker itself; its **Connect**
+menu offers trainer exchange, or **Return Pokémon → Local save / Send to device**.
+A missing adapter never removes or clears the walk. For development, choose
+**Open demo walker** and use **Saves** or Back to return to the hub. The
+hub gear also opens the asset/case settings for easy first-time setup.
+Choose **Local walk** or **Send to
 another device**, select a raw 512 KiB HGSS save using Android's file picker,
 and browse the 18 PC boxes. The importer validates both save sectors and
 each record. All eligible Pokémon have their actual imported box icons
@@ -215,4 +221,9 @@ edit any save. The whole save stays on the device; no network transport is
 enabled. Return/recovery and device-specific write access will be built on
 the separate verified transaction layer. The existing walker and background
 step tracking remain unchanged while browsing a save. Custom imported menu
-music loops only during the picker and can be muted independently.
+music starts only after a valid save loads into the PC picker, continues during
+route and enhancement selection, and stops on return to the hub or background.
+Mute it independently within the picker. The picker has a teal striped field,
+framed white box and detail panels, and blue controls inspired by the original
+selection screens. The green hub and route pages use independently drawn dotted borders, framed route previews, five courses per page and red selection outlines.
+No screenshot or original interface art is shipped.

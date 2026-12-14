@@ -36,19 +36,20 @@ import java.util.List;
  * No departure, return, save modification or network transfer is performed. */
 public final class SaveHubActivity extends Activity {
     private static final int OPEN_SAVE=61, SIZE=0x80000;
-    private static final int INK=0xff243c35, ACCENT=0xff346b59, MINT=0xffd6ead8,
-        PALE=0xfff3f6ef, LINE=0xffa3c4ad, WHITE=0xffffffff;
+    private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
+        LINE=0xff404d56, WHITE=0xfffafbfd, BOX_BLUE=0xff246fba;
     private enum Page { HUB, LOADING, BOXES, ROUTES, SUMMARY }
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Page page=Page.HUB;
     private SavePickerModel model;
     private PickerArt art;
     private Uri source;
-    private int box,slot=-1,course=-1,loadId;
+    private int box,slot=-1,course=-1,routePage,loadId;
     private boolean sendMode,uncapped,noSleep,friendship,visible,musicEnabled;
     private LinearLayout root,body,footer,toolbar;
     private ScrollView scroll;
-    private TextView detail;
+    private TextView detail,detailMeta,boxPrompt;
+    private Portrait portrait;
     private Button next,music;
     private MediaPlayer player;
     private final List<IconTile> animated=new ArrayList<>();
@@ -58,12 +59,14 @@ public final class SaveHubActivity extends Activity {
             if(!visible)return;
             frame^=1;
             for(IconTile tile:animated)tile.invalidate();
+            if(page==Page.BOXES&&portrait!=null)portrait.invalidate();
             handler.postDelayed(this,500);
         }
     };
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        if(redirectToWalker())return;
         art=new PickerArt(this);
         musicEnabled=getPreferences(MODE_PRIVATE).getBoolean("menu_music",true);
         if(state==null||state.getString("source")==null){showHub();return;}
@@ -71,17 +74,37 @@ public final class SaveHubActivity extends Activity {
         sendMode=state.getBoolean("send");
         box=state.getInt("box");
         slot=state.getInt("slot",-1);
-        course=state.getInt("course",-1);
+        course=state.getInt("course",-1);routePage=state.getInt("route_page",0);
         uncapped=state.getBoolean("uncapped");noSleep=state.getBoolean("no_sleep");friendship=state.getBoolean("friendship");
         Page saved=Page.valueOf(state.getString("page","BOXES"));
         load(source,saved,true);
+    }
+
+    private boolean redirectToWalker(){
+        if(!NativeWalker.launchWalker(getFilesDir().getAbsolutePath()))return false;
+        openWalker();
+        return true;
+    }
+    private void openWalker(){openWalker(false);}
+    private void openWalker(boolean settings){
+        Intent intent=new Intent(this,WalkerActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if(settings)intent.putExtra(WalkerActivity.OPEN_SETTINGS,true);
+        startActivity(intent);
+        finish();
+    }
+    private boolean pickerReady(){
+        return model!=null && (page==Page.BOXES || page==Page.ROUTES || page==Page.SUMMARY);
+    }
+    private void syncMusic(){
+        if(pickerReady())startMusic();
+        else stopMusic();
     }
 
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
         if(source!=null&&page!=Page.HUB){
             out.putString("source",source.toString());out.putString("page",page.name());
-            out.putBoolean("send",sendMode);out.putInt("box",box);out.putInt("slot",slot);out.putInt("course",course);
+            out.putBoolean("send",sendMode);out.putInt("box",box);out.putInt("slot",slot);out.putInt("course",course);out.putInt("route_page",routePage);
             out.putBoolean("uncapped",uncapped);out.putBoolean("no_sleep",noSleep);out.putBoolean("friendship",friendship);
         }
     }
@@ -96,22 +119,28 @@ public final class SaveHubActivity extends Activity {
     }
     private GradientDrawable panel(int color,int outline,int radius){
         GradientDrawable draw=new GradientDrawable();draw.setColor(color);draw.setCornerRadius(dp(radius));
-        if(outline!=0)draw.setStroke(dp(1),outline);return draw;
+        if(outline!=0)draw.setStroke(dp(2),outline);return draw;
     }
     private Button button(String s,boolean primary,Runnable click){
         Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextColor(primary?WHITE:INK);
         b.setTextSize(14);b.setMinWidth(0);b.setMinimumWidth(0);
         b.setPadding(dp(7),dp(5),dp(7),dp(5));b.setMinHeight(dp(44));
+        // The DS-style blue controls use a light top and darker lower edge,
+        // with clearly framed white secondary buttons.
+        GradientDrawable face=primary?new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xff449ae7,0xff246fba,0xff1d5292}):panel(WHITE,LINE,5);
+        if(primary){face.setCornerRadius(dp(5));face.setStroke(dp(2),0xff23476d);}
+        b.setBackgroundTintList(null);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x33405b42),
-                panel(primary?ACCENT:WHITE,primary?ACCENT:LINE,9),null));
+                android.content.res.ColorStateList.valueOf(0x33ffffff),face,null));
         b.setOnClickListener(v->click.run());return b;
     }
     private void enabled(Button b,boolean yes){b.setEnabled(yes);b.setAlpha(yes?1f:.48f);}
     private void begin(Page target,String title){
-        page=target;animated.clear();allTiles.clear();
-        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(PALE);
-        int pad=dp(10);
+        page=target;animated.clear();allTiles.clear();portrait=null;
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(new SavePickerBackdrop(getResources().getDisplayMetrics().density,target==Page.BOXES));
+        int pad=dp(12);
         root.setPadding(pad,pad,pad,pad);
         root.setOnApplyWindowInsetsListener((view,insets)->{
             if(Build.VERSION.SDK_INT>=30){
@@ -120,11 +149,13 @@ public final class SaveHubActivity extends Activity {
             }return insets;
         });
         toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        Button back=button("‹ Back",false,this::onBackPressed);
+        Button back=button("‹ Back",true,this::onBackPressed);
         back.setContentDescription("Back");toolbar.addView(back,new LinearLayout.LayoutParams(dp(68),dp(44)));
-        TextView h=heading(title,19);h.setGravity(Gravity.CENTER);toolbar.addView(h,new LinearLayout.LayoutParams(0,-2,1));
-        if(art.music!=null){
-            music=button(musicEnabled?"♪":"♪ ×",false,()->{
+        TextView h=heading(title,17);h.setGravity(Gravity.CENTER);h.setBackground(panel(WHITE,LINE,5));
+        LinearLayout.LayoutParams titleSize=new LinearLayout.LayoutParams(0,dp(42),1);titleSize.setMargins(dp(3),0,dp(3),0);
+        toolbar.addView(h,titleSize);
+        if(pickerReady()&&art.music!=null){
+            music=button(musicEnabled?"♪":"♪ ×",true,()->{
                 musicEnabled=!musicEnabled;getPreferences(MODE_PRIVATE).edit().putBoolean("menu_music",musicEnabled).apply();
                 if(musicEnabled)startMusic();else stopMusic();
                 music.setText(musicEnabled?"♪":"♪ ×");
@@ -132,6 +163,10 @@ public final class SaveHubActivity extends Activity {
             });
             music.setTextSize(18);music.setContentDescription(musicEnabled?"Mute picker music":"Play picker music");
             toolbar.addView(music,new LinearLayout.LayoutParams(dp(48),dp(44)));
+        }else if(target==Page.HUB){
+            Button gear=button("⚙",true,()->openWalker(true));
+            gear.setTextSize(20);gear.setContentDescription("OpenWalker asset and case settings");
+            toolbar.addView(gear,new LinearLayout.LayoutParams(dp(48),dp(44)));
         }
         root.addView(toolbar);
         scroll=new ScrollView(this);scroll.setFillViewport(false);
@@ -140,12 +175,12 @@ public final class SaveHubActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         footer=new LinearLayout(this);footer.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
-        setContentView(root);root.requestApplyInsets();
+        setContentView(root);root.requestApplyInsets();syncMusic();
     }
 
     private void card(String title,String subtitle,boolean available,Runnable action){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(13),dp(9),dp(13),dp(9));
-        card.setBackground(panel(WHITE,LINE,11));
+        card.setBackground(panel(WHITE,LINE,5));
         TextView h=heading(title,18);card.addView(h);card.addView(label(subtitle,13));
         if(available){card.setClickable(true);card.setFocusable(true);card.setOnClickListener(v->action.run());}
         else card.setAlpha(.58f);
@@ -153,14 +188,16 @@ public final class SaveHubActivity extends Activity {
         body.addView(card,params);
     }
     private void showHub(){
-        model=null;source=null;loadId++;box=0;slot=course=-1;
+        model=null;source=null;loadId++;box=routePage=0;slot=course=-1;
         uncapped=noSleep=friendship=false;
         begin(Page.HUB,"Save & transfer");
-        body.addView(label("Choose how you want to use OpenWalker.",15));
+        TextView welcome=heading("Welcome! Choose how you want to use OpenWalker.",16);
+        welcome.setPadding(dp(9),dp(8),dp(9),dp(8));welcome.setBackground(panel(WHITE,LINE,5));body.addView(welcome);
+        body.addView(label("",4));
         card("Local walk","Choose a local HeartGold or SoulSilver save and preview your walk.",true,()->chooseSave(false));
         card("Send to another device","Select a Pokémon and route from a save on this device.",true,()->chooseSave(true));
         card("Receive a walking Pokémon","Coming later with device-to-device communication.",false,null);
-        card("Return / recover Pokémon","Coming later with verified native save transactions.",false,null);
+        card("Open demo walker","Use the walker without modifying a game save.",true,this::openWalker);
         body.addView(label("Preview milestone: all save access is read-only. Nothing is sent or modified.",13));
     }
 
@@ -173,7 +210,7 @@ public final class SaveHubActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==OPEN_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
-            source=data.getData();slot=course=-1;uncapped=noSleep=friendship=false;
+            source=data.getData();slot=course=-1;routePage=0;uncapped=noSleep=friendship=false;
             load(source,Page.BOXES,false);
         }
     }
@@ -219,23 +256,39 @@ public final class SaveHubActivity extends Activity {
     }
 
     private void trainerLabel(){
-        body.addView(heading(model.trainer.optString("name","Trainer")+" · "+model.trainer.optString("game","HGSS"),17));
-        body.addView(label(model.count+" boxed Pokémon · "+model.walker.optLong("watts")+" W",13));
+        TextView trainer=label(model.trainer.optString("name","Trainer")+" · "+model.trainer.optString("game","HGSS")
+                +"  |  "+model.count+" in boxes  ·  "+model.walker.optLong("watts")+" W",14);
+        trainer.setPadding(dp(7),dp(6),dp(7),dp(6));trainer.setBackground(panel(WHITE,LINE,5));
+        body.addView(trainer);
         if(model.outgoing)body.addView(label("A Pokémon is already out on the native Pokéwalker. Return or recover it in HGSS before choosing another walk.",14));
         if(model.invalidCount>0)body.addView(label(model.invalidCount+" invalid slots will not be selectable.",13));
         if(model.unlocked.isEmpty())body.addView(label("No unlocked courses found in this save.",14));
     }
     private void showBoxes(){
         begin(Page.BOXES,"Choose Pokémon");trainerLabel();
+        // The two DS screens are stacked here as a scrolling detail pane
+        // above a six-column PC box. No fake empty party slots are shown.
+        LinearLayout selected=new LinearLayout(this);selected.setGravity(Gravity.CENTER_VERTICAL);
+        selected.setPadding(dp(5),dp(6),dp(5),dp(6));
+        selected.setBackground(panel(0xff79b2a8,LINE,6));
+        portrait=new Portrait();selected.addView(portrait,new LinearLayout.LayoutParams(dp(82),dp(82)));
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);
+        detail=heading("",16);detail.setPadding(dp(8),dp(5),dp(8),dp(5));detail.setBackground(panel(WHITE,LINE,4));
+        detailMeta=label("",13);detailMeta.setPadding(dp(8),dp(5),dp(8),dp(5));detailMeta.setBackground(panel(WHITE,LINE,4));
+        details.addView(detail,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams metaSize=new LinearLayout.LayoutParams(-1,-2);metaSize.topMargin=dp(3);
+        details.addView(detailMeta,metaSize);selected.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams selectedSize=new LinearLayout.LayoutParams(-1,-2);selectedSize.setMargins(0,dp(6),0,dp(6));
+        body.addView(selected,selectedSize);
         LinearLayout navigation=new LinearLayout(this);navigation.setGravity(Gravity.CENTER_VERTICAL);
-        Button prev=button("◀",false,()->changeBox(-1));prev.setContentDescription("Previous PC box");
+        Button prev=button("◀",true,()->changeBox(-1));prev.setContentDescription("Previous PC box");
         navigation.addView(prev,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        TextView boxName=heading("Box "+(box+1)+" of 18",17);boxName.setGravity(Gravity.CENTER);
-        navigation.addView(boxName,new LinearLayout.LayoutParams(0,-2,1));
-        Button right=button("▶",false,()->changeBox(1));right.setContentDescription("Next PC box");
+        TextView boxName=heading("BOX "+(box+1)+"  /  18",16);boxName.setGravity(Gravity.CENTER);boxName.setBackground(panel(WHITE,LINE,4));
+        navigation.addView(boxName,new LinearLayout.LayoutParams(0,dp(40),1));
+        Button right=button("▶",true,()->changeBox(1));right.setContentDescription("Next PC box");
         navigation.addView(right,new LinearLayout.LayoutParams(dp(44),dp(44)));body.addView(navigation);
         LinearLayout grid=new LinearLayout(this);grid.setOrientation(LinearLayout.VERTICAL);
-        grid.setPadding(dp(4),dp(4),dp(4),dp(4));grid.setBackground(panel(MINT,LINE,10));
+        grid.setPadding(dp(4),dp(4),dp(4),dp(4));grid.setBackground(panel(WHITE,LINE,5));
         for(int r=0;r<5;r++){
             LinearLayout row=new LinearLayout(this);
             for(int c=0;c<6;c++){
@@ -248,22 +301,33 @@ public final class SaveHubActivity extends Activity {
             grid.addView(row,new LinearLayout.LayoutParams(-1,-2));
         }
         body.addView(grid,new LinearLayout.LayoutParams(-1,-2));
-        detail=label("",15);detail.setPadding(dp(3),dp(10),dp(3),dp(4));body.addView(detail);
+        boxPrompt=label("Which Pokémon will you take?",15);
+        boxPrompt.setPadding(dp(8),dp(7),dp(8),dp(7));boxPrompt.setBackground(panel(WHITE,LINE,5));
+        LinearLayout.LayoutParams promptSize=new LinearLayout.LayoutParams(-1,-2);promptSize.topMargin=dp(6);body.addView(boxPrompt,promptSize);
         next=button("Choose route",true,this::showRoutes);footer.addView(next,new LinearLayout.LayoutParams(-1,dp(48)));
         updateSelection();
     }
     private void changeBox(int amount){
-        box=(box+amount+SavePickerModel.BOXES)%SavePickerModel.BOXES;slot=course=-1;showBoxes();
+        box=(box+amount+SavePickerModel.BOXES)%SavePickerModel.BOXES;slot=course=-1;routePage=0;showBoxes();
     }
     private void updateSelection(){
         JSONObject mon=model.mon(box,slot);
         if(mon==null){
-            detail.setText("Select a Pokémon from the PC box.");
+            detail.setText("Choose a Pokémon");
+            detailMeta.setText("Pick a slot from the PC box.");
+            boxPrompt.setText("Which Pokémon will you take?");
         }else{
             String name=mon.optBoolean("egg")?"Egg":mon.optString("name","Pokémon");
             String shiny=mon.optBoolean("shiny")?" · Shiny":"";
-            detail.setText(name+(mon.optBoolean("egg")?" · Eggs cannot walk in authentic mode":
-                " · Lv. "+mon.optInt("level")+" · #"+mon.optInt("species")+shiny)+"\nBox "+(box+1)+", slot "+(slot+1));
+            detail.setText(name+(mon.optBoolean("egg")?"":"    Lv. "+mon.optInt("level")));
+            detailMeta.setText((mon.optBoolean("egg")?"Egg":"No. "+mon.optInt("species")+shiny)+" · Box "+(box+1)+", slot "+(slot+1));
+            boxPrompt.setText(mon.optBoolean("egg")?"Eggs cannot walk in authentic mode.":model.selectable(box,slot)?
+                "Take "+name+" on a stroll?":"No departure is available for this save.");
+        }
+        if(portrait!=null){
+            portrait.mon=mon;portrait.icons=null;
+            for(IconTile tile:allTiles)if(tile.index==slot)portrait.icons=tile.icons;
+            portrait.invalidate();
         }
         enabled(next,model.selectable(box,slot));
         // Repaint all visible tiles without re-reading their files or resetting scroll.
@@ -278,14 +342,14 @@ public final class SaveHubActivity extends Activity {
             super(SaveHubActivity.this);this.index=index;this.mon=mon;this.bad=bad;icons=art.pokemon(mon);
             setContentDescription(bad?"Slot "+(index+1)+", invalid":mon==null?"Slot "+(index+1)+", empty":
                     "Slot "+(index+1)+", "+(mon.optBoolean("egg")?"Egg":mon.optString("name")+", level "+mon.optInt("level")));
-            if(mon!=null){setFocusable(true);setClickable(true);setOnClickListener(v->{slot=index;course=-1;updateSelection();});}
+            if(mon!=null){setFocusable(true);setClickable(true);setOnClickListener(v->{slot=index;course=-1;routePage=0;updateSelection();});}
             allTiles.add(this);
         }
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);
             float w=getWidth(),h=getHeight();float radius=dp(6);
             RectF rect=new RectF(1,1,w-1,h-1);
-            paint.setStyle(Paint.Style.FILL);paint.setColor(mon==null?0xffc1d8c7:WHITE);c.drawRoundRect(rect,radius,radius,paint);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(slot==index?0xffd8ecff:WHITE);c.drawRoundRect(rect,radius,radius,paint);
             if(slot==index||isFocused()){
                 paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2));paint.setColor(ACCENT);
                 c.drawRoundRect(rect,radius,radius,paint);paint.setStyle(Paint.Style.FILL);
@@ -314,8 +378,29 @@ public final class SaveHubActivity extends Activity {
                     paint.setColor(INK);paint.setTextSize(dp(10));c.drawText("#"+mon.optInt("species"),cx,h-dp(5),paint);
                 }
             }else{
-                paint.setColor(0xff739580);paint.setTextSize(dp(12));paint.setTextAlign(Paint.Align.CENTER);
+                paint.setColor(0xffc4d1ce);paint.setTextSize(dp(12));paint.setTextAlign(Paint.Align.CENTER);
                 c.drawText("·",w/2,h/2+dp(4),paint);
+            }
+        }
+    }
+
+    private final class Portrait extends View {
+        JSONObject mon;Bitmap[] icons;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG), imagePaint=new Paint();
+        Portrait(){super(SaveHubActivity.this);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            float w=getWidth(),h=getHeight(),size=Math.min(w,h)-dp(9);
+            if(icons!=null){
+                Bitmap bitmap=icons[frame];
+                float height=size*bitmap.getHeight()/bitmap.getWidth();
+                c.drawBitmap(bitmap,null,new RectF((w-size)/2,(h-height)/2,(w+size)/2,(h+height)/2),imagePaint);
+            }else{
+                paint.setColor(mon==null?0xff548a80:ACCENT);
+                c.drawRoundRect(new RectF(w*.22f,h*.25f,w*.78f,h*.71f),dp(9),dp(9),paint);
+                paint.setColor(WHITE);paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextSize(dp(13));paint.setTextAlign(Paint.Align.CENTER);
+                c.drawText(mon==null?"?":mon.optBoolean("egg")?"Egg":"#"+mon.optInt("species"),w/2,h*.52f,paint);
             }
         }
     }
@@ -331,39 +416,75 @@ public final class SaveHubActivity extends Activity {
         return title.toString();
     }
 
+    private static final int ROUTES_PER_PAGE=5;
+
+    private GradientDrawable routeFace(boolean selected,boolean available){
+        GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,available?
+                new int[]{0xff9aead7,0xff53ccae,0xff24a58c}:new int[]{0xff94c9b3,0xff68b69e});
+        face.setCornerRadius(dp(5));face.setStroke(dp(selected?3:2),selected?0xffd54335:0xff37675c);
+        return face;
+    }
+    private void styleRouteButton(Button button,boolean selected,boolean available){
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33ffffff),routeFace(selected,available),null));
+        button.setTextColor(INK);
+    }
     private void showRoutes(){
         if(!model.selectable(box,slot)){showBoxes();return;}
+        int pages=(model.unlocked.size()+ROUTES_PER_PAGE-1)/ROUTES_PER_PAGE;
+        routePage=Math.max(0,Math.min(routePage,pages-1));
+        int start=routePage*ROUTES_PER_PAGE,end=Math.min(start+ROUTES_PER_PAGE,model.unlocked.size());
+        if(model.route(course)==null)course=model.unlocked.get(start).optInt("id");
         begin(Page.ROUTES,"Choose route");
         JSONObject mon=model.mon(box,slot);
-        body.addView(heading(mon.optString("name")+" · Lv. "+mon.optInt("level"),17));
-        body.addView(label("Select one of the "+model.unlocked.size()+" courses unlocked in this save.",14));
+        TextView h=heading("",18);h.setGravity(Gravity.CENTER);h.setPadding(dp(8),dp(5),dp(8),dp(5));
+        h.setBackground(panel(WHITE,0xffb29241,5));body.addView(h);
+        LinearLayout info=new LinearLayout(this);info.setGravity(Gravity.CENTER_VERTICAL);
+        info.setPadding(dp(7),dp(7),dp(7),dp(7));info.setBackground(panel(WHITE,0xffb29241,5));
+        android.widget.ImageView terrain=new android.widget.ImageView(this);
+        terrain.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        terrain.setContentDescription("Selected route background");
+        info.addView(terrain,new LinearLayout.LayoutParams(dp(86),dp(64)));
+        TextView statement=label(mon.optString("name")+" · Lv. "+mon.optInt("level")+"\nSelect the route for your stroll.",14);
+        info.addView(statement,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams infoSize=new LinearLayout.LayoutParams(-1,-2);infoSize.setMargins(0,dp(5),0,dp(9));
+        body.addView(info,infoSize);
         List<Button> buttons=new ArrayList<>();List<Integer> ids=new ArrayList<>();
-        for(JSONObject route:model.unlocked){
-            int id=route.optInt("id",-1);
-            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        Runnable refresh=()->{
+            JSONObject route=model.route(course);h.setText(routeName(route));
             Bitmap image=art.route(route.optInt("background_id"));
             if(image!=null){
-                android.widget.ImageView view=new android.widget.ImageView(this);
                 android.graphics.drawable.BitmapDrawable drawable=new android.graphics.drawable.BitmapDrawable(getResources(),image);
-                drawable.setFilterBitmap(false);view.setImageDrawable(drawable);
-                view.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-                row.addView(view,new LinearLayout.LayoutParams(dp(64),dp(48)));
+                drawable.setFilterBitmap(false);terrain.setImageDrawable(drawable);terrain.setVisibility(View.VISIBLE);
+            }else{terrain.setImageDrawable(null);terrain.setVisibility(View.GONE);}
+            for(int i=0;i<buttons.size();i++){
+                int id=ids.get(i);boolean selected=id==course;
+                styleRouteButton(buttons.get(i),selected,id>=0);
+                buttons.get(i).setSelected(selected);
             }
-            String name=routeName(route);
-            Button b=button(name,false,()->{
-                course=id;
-                for(int i=0;i<buttons.size();i++)buttons.get(i).setText((ids.get(i)==course?"✓  ":"")+routeName(model.route(ids.get(i))));
-                enabled(next,true);
+        };
+        for(int i=start;i<start+ROUTES_PER_PAGE;i++){
+            final JSONObject route=i<end?model.unlocked.get(i):null;
+            final int id=route==null?-1:route.optInt("id",-1);
+            Button b=button(route==null?"– – – – –":routeName(route),false,()->{
+                if(id>=0){course=id;refresh.run();}
             });
-            b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-            if(id==course)b.setText("✓  "+name);
+            b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setEnabled(id>=0);
             buttons.add(b);ids.add(id);
-            row.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(5);
-            body.addView(row,params);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,dp(43));params.bottomMargin=dp(5);
+            body.addView(b,params);
         }
+        refresh.run();
+        LinearLayout pager=new LinearLayout(this);pager.setGravity(Gravity.CENTER_VERTICAL);
+        Button prev=button("◀",true,()->{routePage--;course=-1;showRoutes();});
+        Button after=button("▶",true,()->{routePage++;course=-1;showRoutes();});
+        enabled(prev,routePage>0);enabled(after,routePage+1<pages);
+        prev.setContentDescription("Previous courses");after.setContentDescription("Next courses");
+        pager.addView(prev,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        TextView counter=heading((routePage+1)+" / "+pages,14);counter.setGravity(Gravity.CENTER);
+        counter.setBackground(panel(WHITE,LINE,4));pager.addView(counter,new LinearLayout.LayoutParams(0,dp(40),1));
+        pager.addView(after,new LinearLayout.LayoutParams(dp(44),dp(44)));body.addView(pager);
         next=button("Walk options",true,this::showSummary);footer.addView(next,new LinearLayout.LayoutParams(-1,dp(48)));
-        enabled(next,model.route(course)!=null);
     }
     private void option(String name,String hint,boolean value,java.util.function.Consumer<Boolean> set){
         CheckBox check=new CheckBox(this);check.setText(name);check.setTextSize(16);check.setTextColor(INK);check.setChecked(value);
@@ -396,7 +517,9 @@ public final class SaveHubActivity extends Activity {
     }
 
     @Override protected void onResume(){
-        super.onResume();visible=true;handler.removeCallbacks(animate);handler.post(animate);startMusic();
+        super.onResume();
+        if(isFinishing() || redirectToWalker())return;
+        visible=true;handler.removeCallbacks(animate);handler.post(animate);syncMusic();
     }
     @Override protected void onPause(){
         visible=false;handler.removeCallbacks(animate);stopMusic();super.onPause();
@@ -405,14 +528,14 @@ public final class SaveHubActivity extends Activity {
         loadId++;handler.removeCallbacksAndMessages(null);stopMusic();super.onDestroy();
     }
     private void startMusic(){
-        if(!visible||!musicEnabled||art.music==null||player!=null)return;
+        if(!visible||!pickerReady()||!musicEnabled||art.music==null||player!=null)return;
         try {
             MediaPlayer next=new MediaPlayer();
             player=next;
             next.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             next.setDataSource(art.music.getAbsolutePath());next.setLooping(true);next.setVolume(.5f,.5f);
-            next.setOnPreparedListener(p->{if(player==p&&visible&&musicEnabled)p.start();});
+            next.setOnPreparedListener(p->{if(player==p&&visible&&pickerReady()&&musicEnabled)p.start();});
             next.setOnErrorListener((p,what,extra)->{if(player==p)stopMusic();return true;});
             next.prepareAsync();
         }catch(Exception e){stopMusic();}

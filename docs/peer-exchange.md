@@ -42,7 +42,7 @@ of the walker's gift settlement.
    set to the same value again); save the checkpoint before exchanging.
    Existing settled checkpoints retain it. The device adapter owns
    generation; never use a public hardware identifier.
-2. Both users choose **Connect**. Each device calls
+2. Both users choose **Connect → Trainer Exchange**. Each device calls
    `outgoingPeer(optionalExtensions)` while its core is awake in the pending
    connection screen. The first successful packet freezes trainer/companion
    and step metadata for that exchange. Subsequent calls reuse it; steps
