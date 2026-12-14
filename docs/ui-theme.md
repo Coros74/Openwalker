@@ -1,6 +1,6 @@
 # Replaceable walker interface icons
 
-The 82 supported visual slots have stable names in
+The 113 supported visual slots have stable names in
 [`ui_icons.def`](../core/include/pwx/ui_icons.def), covering menu pictograms
 and selections, home status, battery, inventory item and Poké Ball icons,
 cursors and arrows, follower emotion, dowsing grass, radar grass/indicators,
@@ -67,7 +67,7 @@ partial theme works even without any external species/route sprite pack.
 The optional Extractor's US HGSS menu UI mode resolves verified original
 overlay 112 source pointers from the supplied ROM, independently of the
 firmware. The game builds the entire EEPROM UI region and a 16-entry sound
-score archive at transfer time. The extractor exports a set of 72
+score archive at transfer time. The extractor exports a set of 103
 mapped icons as a ready-to-use theme; native assets are resized only when
 necessary for the existing slot. Unsupported visuals retain our original
 default. It also exports all 16 native score records as a directly importable
@@ -157,3 +157,31 @@ Coordinates were cross-checked with physical hardware reference photos and
 the reconstructed [trainer card](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_trainer.c)
 and [local settings](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_local_settings.c)
 renderers. Full-size raster pointers were verified against HGSS overlay 112.
+
+## Battle, Dowsing and Pokémon/Items
+
+The inventory detail uses the full native common menu title and return arrow,
+the three capture / item columns, animated full-size selection markers,
+the 32×24 creature or treasure preview, and a boxed left-aligned live name.
+The friend inventory uses its separate gift image.
+
+Dowsing uses the native LEFT label, decimal cell, six grass patches, upward
+cursor, and treasure marker. Failed searches reveal the target only when all
+attempts are used; found items display a joined two-row text panel. Battle
+uses the opponent's small art on the upper left and companion on the lower
+right; only remaining HP segments are shown. Encounter and catch outcomes
+use joined name/message panels, and the full 96×32 ATTACK / EVADE / CATCH
+panel is shown when choosing an action. Native-sized radar indicators and
+message rasters are supported as well. The local theme includes optional
+19 minigame message slots; the renderer adds their borders. Dynamic item
+and creature names come from the current session. Previous themes continue
+to load using independently drawn fallback graphics for the new slots.
+This is a visual pass, not a new battle/loot RNG or a reproduction of every
+original transitional animation.
+
+Coordinates and assets were cross-checked against physical reference
+photos, the reconstructed [battle](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_battle.c),
+[Dowsing](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_dowsing.c),
+[radar](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_pokeradar.c)
+and [inventory](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_pack.c)
+renderers, and the verified HGSS resource transfer table.

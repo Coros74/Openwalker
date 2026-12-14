@@ -35,9 +35,6 @@ void bagIcon(Framebuffer& fb,int x,int y,bool filled) noexcept {
 void creatureIcon(Framebuffer& fb,int x,int y,bool filled) noexcept {
     if(filled) drawUiIcon(fb,UiIcon::CreatureFilled,x,y);
 }
-void bagCursor(Framebuffer& fb,int x,int y,bool blink) noexcept {
-    if(blink) drawUiIcon(fb,UiIcon::BagCursor,x,y);
-}
 void batteryIcon(Framebuffer& fb,int x) noexcept {
     drawUiIcon(fb,UiIcon::BatteryLow,x,0);
 }
@@ -790,46 +787,46 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         }
         break;
     case Screen::Inventory: {
-        centered(out,1,"POKEMON ITEMS");
-        drawUiIcon(out,UiIcon::NavLeft,1,1);
-        if(inventoryPage_+1<inventoryCount() || peers_.giftCount()) drawUiIcon(out,UiIcon::NavRight,92,1);
+        drawUiIcon(out,UiIcon::MenuLabelInventory,8,0);
+        drawUiIcon(out,UiIcon::MenuNavReturn,0,0);
+        if(peers_.giftCount()) drawUiIcon(out,UiIcon::MenuNavRight,88,0);
         const auto slot=inventorySlot();
         const int frame=pokemonFrame();
+        const auto down=frame==0?UiIcon::MenuCursorFilled:UiIcon::MenuCursorInset;
         creatureIcon(out,8,24,walkingPokemon_);
         for(int i=0;i<3;++i) {
             creatureIcon(out,24+8*i,24,i<static_cast<int>(captures_.count()));
             bagIcon(out,24+8*i,40,i<static_cast<int>(inventory_.count()));
         }
         if(slot==0) {
-            bagCursor(out,8,16,frame==0);
+            drawUiIcon(out,down,8,16);
             const auto small=smallArt(frame),large=largeArt(frame);
             if(small.valid()) out.blit(small,60,24);
             else if(large.valid()) for(int y=0;y<24;++y) for(int x=0;x<32;++x) {
                 const auto shade=large.pixels[y*2*64+x*2];
                 if(shade!=Shade::Transparent) out.put(60+x,24+y,shade);
             }
-            centered(out,54,companion().name.empty()?"WALKING POKEMON":companion().name);
+            drawLcdPanel(out,48,companion().name.empty()?"Walking Pokemon":companion().name);
         } else if(slot>=1 && slot<=3) {
             const auto& captured=captures_.slots()[slot-1];
             const auto group=encounterIndex(encounters_,captured);
             const auto art=group<0?SpriteView{}:sprites_.wildSmall[group][frame];
-            bagCursor(out,24+8*(slot-1),16,frame==0);
+            drawUiIcon(out,down,24+8*(slot-1),16);
             if(art.valid()) out.blit(art,60,24);
             else drawEncounterIcon(out,60,24,captured);
-            centered(out,54,captured.name);
+            drawLcdPanel(out,48,captured.name);
         } else if(slot>=6 && slot<=8) {
-            bagCursor(out,24+8*(slot-6),32,frame==0);
-            drawItemIcon(out,70,30,inventory_.at(slot-6));
-            centered(out,54,route_.itemName(inventory_.at(slot-6)));
+            drawUiIcon(out,down,24+8*(slot-6),32);
+            drawUiIcon(out,UiIcon::ItemDetail,60,24);
+            drawLcdItemPanel(out,48,route_.itemName(inventory_.at(slot-6)));
         }
-        outline(out,0,48,96,16);
         break;
     }
     case Screen::Dowsing:
-        drawDowsing(out,dowsing_,route_,sprites_.route,inventory_);
+        drawDowsing(out,dowsing_,route_,sprites_.route,inventory_,pokemonFrame());
         break;
     case Screen::Radar:
-        drawRadar(out,radar_); break;
+        drawRadar(out,radar_,pokemonFrame()); break;
     case Screen::Battle:
         {
             const auto frame=static_cast<std::size_t>(pokemonFrame());
@@ -891,17 +888,15 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         break;
     }
     case Screen::FriendInventory:
-        centered(out,1,"FRIEND ITEMS");
-        drawUiIcon(out,UiIcon::NavLeft,1,1);
-        if(friendPage_+1<static_cast<int>(peers_.giftCount())) drawUiIcon(out,UiIcon::NavRight,92,1);
+        drawUiIcon(out,UiIcon::MenuLabelInventory,8,0);
+        drawUiIcon(out,UiIcon::MenuNavLeft,0,0);
         for(int i=0;i<static_cast<int>(kFriendSlots);++i) {
             const int x=16+(i%5)*8,y=24+(i/5)*16;
             bagIcon(out,x,y,peers_.gifts[i]!=0);
-            if(i==friendPage_) bagCursor(out,x,y-8,pokemonFrame()==0);
+            if(i==friendPage_) drawUiIcon(out,pokemonFrame()==0?UiIcon::MenuCursorFilled:UiIcon::MenuCursorInset,x,y-8);
         }
-        drawItemIcon(out,70,30,peers_.gifts[friendPage_]);
-        outline(out,0,48,96,16);
-        centered(out,54,route_.itemName(peers_.gifts[friendPage_]));
+        drawUiIcon(out,UiIcon::GiftDetail,60,24);
+        drawLcdItemPanel(out,48,route_.itemName(peers_.gifts[friendPage_]));
         break;
     case Screen::PeerEncounter: {
         const int phase=static_cast<int>(peerMs_/2000), frame=pokemonFrame();

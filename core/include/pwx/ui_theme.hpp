@@ -33,6 +33,10 @@ std::unique_ptr<UiTheme> parseUiTheme(std::string_view json,std::string& error);
 void drawUiIcon(Framebuffer& out,UiIcon icon,int x,int y) noexcept;
 // Dynamic trainer/route text uses an independent readable LCD font.
 void drawLcdName(Framebuffer& out,int x,int y,std::string_view name) noexcept;
+// 16-pixel message rows join without an internal rule for two-row panels.
+void drawLcdPanel(Framebuffer& out,int y,std::string_view text,bool top=true,bool bottom=true) noexcept;
+void drawLcdMessagePanel(Framebuffer& out,int y,UiIcon icon,bool top=true,bool bottom=true) noexcept;
+void drawLcdItemPanel(Framebuffer& out,int y,std::string_view name,bool top=true,bool bottom=true) noexcept;
 // Authorable original fallback template in the exact runtime format.
 std::string defaultUiThemeJson();
 }

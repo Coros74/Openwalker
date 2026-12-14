@@ -3,7 +3,7 @@
 #include "pwx/battle.hpp"
 #include "pwx/framebuffer.hpp"
 namespace pwx {
-void drawRadar(Framebuffer& out, const RadarGame& game) noexcept;
+void drawRadar(Framebuffer& out, const RadarGame& game,int frame=0) noexcept;
 void drawBattle(Framebuffer& out, const BattleGame& game, SpriteView player,
                 const CaptureInventory& inventory, SpriteView playerSmall={},
                 const std::array<SpriteView,3>& wild={},const SessionEncounters& entries={}) noexcept;

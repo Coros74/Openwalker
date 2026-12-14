@@ -1,6 +1,8 @@
 #include "pwx/ui_theme.hpp"
 #include "pwx/walker.hpp"
 #include "pwx/session.hpp"
+#include "pwx/dowsing_view.hpp"
+#include "pwx/radar_view.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -8,11 +10,16 @@
 
 using namespace pwx;
 static void check(bool value,const char* msg){if(!value){std::cerr<<msg<<'\n';std::exit(1);}}
+struct FixedRandom:RandomSource {
+    std::uint32_t value=0;
+    std::uint32_t next() noexcept override{return value;}
+};
 int main(int argc,char** argv){
     check(argc==3,"expected default theme and session files");
     std::ifstream input(argv[1]);std::ostringstream disk;disk<<input.rdbuf();
     const auto original=defaultUiThemeJson();
     check(disk.str()==original+"\n","default theme template must match renderer");
+    check(original.size()+1<kMaxUiThemeBytes,"complete editable theme fits portable import bound");
     std::string error;
     auto defaultTheme=parseUiTheme(original,error);
     check(defaultTheme!=nullptr,"parse default theme");
@@ -148,6 +155,86 @@ int main(int argc,char** argv){
     for(int i=0;i<10;++i)check(a.at(8+8*i,40)==Shade::Mid,"all ten shade samples rendered");
     controls.press(Button::Right);controls.draw(a);
     check(a.at(48,32)==Shade::Ink && a.at(40,32)==Shade::Background,"shade cursor follows contrast value");
+    // Match photographed gameplay screens at their native pixel positions.
+    auto playTheme=parseUiTheme(themeJson({
+        {UiIcon::DowsingAttempts,'1'},{UiIcon::DowsingSuffix,'0'},{UiIcon::LcdDigit2,'2'},
+        {UiIcon::LcdDigit1,'3'},{UiIcon::LcdDigit0,'1'},
+        {UiIcon::DowsingDark,'2'},{UiIcon::DowsingLight,'1'},
+        {UiIcon::CursorUpFilled,'3'},{UiIcon::CursorUpInset,'1'},
+        {UiIcon::BagFilled,'3'},{UiIcon::CreatureFilled,'1'},{UiIcon::ItemDetail,'2'},
+        {UiIcon::MenuLabelInventory,'1'},{UiIcon::MenuNavReturn,'2'},{UiIcon::MenuCursorFilled,'3'},
+        {UiIcon::MessageDowsingSearch,'2'},{UiIcon::MessageDowsingFound,'1'},
+        {UiIcon::MessageDowsingEmpty,'3'},{UiIcon::MessageDowsingFar,'1'},
+        {UiIcon::RadarGrass,'1'},{UiIcon::RadarOneFull,'2'},{UiIcon::RadarReveal,'3'},
+        {UiIcon::CursorRightFilled,'3'},{UiIcon::MessageRadarSearch,'2'},{UiIcon::MessageRadarResponse,'1'},
+        {UiIcon::BattleHpNative,'2'},{UiIcon::BattleActions,'1'},
+        {UiIcon::MessageBattleEncounter,'1'},{UiIcon::MessageBattleCaught,'2'}
+    }),error);
+    check(playTheme!=nullptr,"full gameplay theme parses");
+    a.setUiTheme(playTheme.get());FixedRandom random;WalkState active;active.watts=100;
+    ItemInventory found;
+    const auto sample=session->view();
+    DowsingGame dow;random.value=5u<<5;
+    check(dow.begin(active,sample.route,random)==DowsingStart::Started,"Dowsing fixture begins");
+    drawDowsing(a,dow,sample.route,sample.sprites.route,found);
+    check(a.at(32,0)==Shade::Light && a.at(64,0)==Shade::Mid &&
+        a.at(4,40)==Shade::Ink && a.at(5,50)==Shade::Mid,"LEFT, attempts, upward cursor and search message");
+    for(int x=0;x<96;++x)check(a.at(x,24)==Shade::Mid,"six grass cells, no hidden treasure spoiler");
+    dow.press(Button::Confirm,found);dow.tick(1000,0,random);
+    drawDowsing(a,dow,sample.route,sample.sprites.route,found);
+    check(a.at(0,24)==Shade::Light && a.at(64,0)==Shade::Ink,"first miss fades grass and decrements attempts");
+    dow.press(Button::Confirm,found);dow.press(Button::Confirm,found);
+    dow.press(Button::Right,found);dow.press(Button::Confirm,found);dow.tick(1000,0,random);
+    drawDowsing(a,dow,sample.route,sample.sprites.route,found);
+    check(a.at(84,22)==Shade::Ink && a.at(64,0)==Shade::Light && a.at(1,50)==Shade::Ink,
+        "final miss reveals a treasure above the last grass and shows empty message");
+    dow.press(Button::Confirm,found);random.value=0;
+    check(dow.begin(active,sample.route,random)==DowsingStart::Started,"Dowsing fixture restarts");
+    dow.press(Button::Confirm,found);dow.tick(1000,0,random);
+    drawDowsing(a,dow,sample.route,sample.sprites.route,found);
+    check(a.at(4,24)==Shade::Ink && a.at(95,32)==Shade::Ink && a.at(1,50)==Shade::Light &&
+        a.at(90,48)==Shade::Light,"found treasure and joined two-row message frame");
+    // Radar cursor, visible ! bubble and reveal marker in the actual grass cells.
+    RadarGame radar;
+    check(radar.begin(active,sample.encounters,true,random)==RadarStart::Started,"Radar fixture begins");
+    drawRadar(a,radar);
+    check(a.at(0,8)==Shade::Ink && a.at(8,0)==Shade::Light && a.at(24,0)==Shade::Light,
+        "radar starts with cursor and grass; ! remains hidden");
+    radar.tick(157,random);drawRadar(a,radar);
+    check(a.at(24,0)==Shade::Mid,"native-sized ! bubble on visible patch");
+    radar.press(Button::Confirm);drawRadar(a,radar);
+    check(a.at(24,0)==Shade::Ink && a.at(1,50)==Shade::Light,"native reveal marker and found prompt");
+    // Opponent is on the upper left (mirrored if not fixed-facing);
+    // companion on the right; HP segments are drawn in their native cells.
+    CaptureInventory caught;BattleGame battle;
+    auto foes=sample.encounters;foes[0].fixedFacing=false;
+    std::array<Shade,768> wildPixels{},ownPixels{};
+    wildPixels.fill(Shade::Background);ownPixels.fill(Shade::Light);wildPixels[0]=Shade::Ink;
+    std::array<SpriteView,3> foeArts{{{32,24,wildPixels.data(),wildPixels.size()},{},{}}};
+    const SpriteView ownArt{32,24,ownPixels.data(),ownPixels.size()};
+    battle.begin(foes[0]);drawBattle(a,battle,{},caught,ownArt,foeArts,foes);
+    check(a.at(39,0)==Shade::Ink && a.at(8,0)==Shade::Background &&
+        a.at(56,8)==Shade::Light && a.at(56,0)==Shade::Mid && a.at(8,24)==Shade::Mid,
+        "opponent mirrors left, companion right, HP above and below");
+    check(a.at(0,32)==Shade::Ink && a.at(1,50)==Shade::Light,"encounter joins name and appeared message");
+    battle.press(Button::Confirm,active,caught,random);drawBattle(a,battle,{},caught,ownArt,foeArts,foes);
+    check(a.at(0,32)==Shade::Light && a.at(95,63)==Shade::Light,"full 96x32 attack/evade/catch artwork");
+    battle.press(Button::Confirm,active,caught,random);battle.tick(2250,active,random);
+    check(battle.phase()==BattlePhase::Caught,"capture fixture");
+    drawBattle(a,battle,{},caught,ownArt,foeArts,foes);
+    check(a.at(20,12)==Shade::Light && a.at(8,24)==Shade::Background &&
+        a.at(0,32)==Shade::Ink && a.at(1,50)==Shade::Mid,"caught ball, no phantom opponent HP, joined result");
+    WalkerGame pack(sample);
+    auto packState=*pack.checkpoint();packState.captures={0,kEmptyCapture,kEmptyCapture};
+    packState.items={sample.route.items[0].id,0,0};
+    check(pack.restore(packState),"mixed inventory fixture");
+    pack.press(Button::Left);pack.press(Button::Left);pack.press(Button::Confirm);pack.draw(a);
+    check(a.at(8,0)==Shade::Light && a.at(0,0)==Shade::Mid && a.at(8,16)==Shade::Ink &&
+        a.at(8,24)==Shade::Light && a.at(24,24)==Shade::Light && a.at(24,40)==Shade::Ink,
+        "native title, return, active/held balls, item marker and cursor");
+    pack.press(Button::Right);pack.press(Button::Right);pack.draw(a);
+    check(pack.inventorySlot()==6 && a.at(24,32)==Shade::Ink && a.at(60,24)==Shade::Mid &&
+        a.at(91,47)==Shade::Mid && a.at(0,48)==Shade::Ink,"selected item has full-size detail and boxed name");
     // Use deliberately distinguishable pixels in the existing 8x8 item
     // and ball slots. Older themes can style the home strip unchanged.
     auto inventoryTheme=parseUiTheme("{\"schema\":1,\"icons\":{\"inventory.pokeball\":\""+std::string(64,'1')+

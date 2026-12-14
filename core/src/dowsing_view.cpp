@@ -1,32 +1,17 @@
 #include "pwx/dowsing_view.hpp"
 #include "pwx/ui_theme.hpp"
-#include <cstdio>
+#include <algorithm>
 
 namespace pwx {
 namespace {
 void centered(Framebuffer& out, int y, std::string_view label, int scale = 1) noexcept {
     out.text((kScreenWidth - Framebuffer::textWidth(label, scale))/2, y, label, scale);
 }
-void border(Framebuffer& out, int x, int y, int w, int h) noexcept {
-    out.fill(x, y, w, 1, Shade::Ink);
-    out.fill(x, y+h-1, w, 1, Shade::Ink);
-    out.fill(x, y, 1, h, Shade::Ink);
-    out.fill(x+w-1, y, 1, h, Shade::Ink);
-}
 void patch(Framebuffer& out,int x,int y,bool empty) noexcept {
     drawUiIcon(out,empty?UiIcon::DowsingLight:UiIcon::DowsingDark,x,y);
 }
 void cursor(Framebuffer& out,int x,int y) noexcept {
     drawUiIcon(out,UiIcon::DowsingCursor,x-2,y);
-}
-void message(Framebuffer& out, std::string_view first, std::string_view second = {}) noexcept {
-    out.fill(0,48,96,16,Shade::Background);
-    border(out,0,48,96,16);
-    if (second.empty()) centered(out,53,first);
-    else {
-        centered(out,50,first);
-        centered(out,57,second);
-    }
 }
 } // namespace
 
@@ -35,7 +20,7 @@ void drawItemIcon(Framebuffer& out,int x,int y,ItemId item) noexcept {
 }
 
 void drawDowsing(Framebuffer& out, const DowsingGame& game, RouteData route,
-                 SpriteView background, const ItemInventory& inventory) noexcept {
+                 SpriteView background, const ItemInventory& inventory,int frame) noexcept {
     out.clear();
     if (game.phase() == DowsingPhase::Replace) {
         centered(out,3,"REPLACE ITEM?");
@@ -46,40 +31,44 @@ void drawDowsing(Framebuffer& out, const DowsingGame& game, RouteData route,
             drawItemIcon(out,x,30,inventory.at(static_cast<std::size_t>(i)));
             if (i==game.replacementSlot()) cursor(out,x+5,44);
         }
-        message(out,route.itemName(inventory.at(static_cast<std::size_t>(game.replacementSlot()))),"CONFIRM OR LEFT");
+        out.fill(0,48,96,16,Shade::Background);
+        out.fill(0,48,96,1,Shade::Ink);out.fill(0,63,96,1,Shade::Ink);
+        out.fill(0,48,1,16,Shade::Ink);out.fill(95,48,1,16,Shade::Ink);
+        centered(out,50,route.itemName(inventory.at(static_cast<std::size_t>(game.replacementSlot()))));
+        centered(out,57,"CONFIRM OR LEFT");
         return;
     }
     out.blit(background,0,0);
-    char attempts[16]{};
-    std::snprintf(attempts,sizeof(attempts),"ATTEMPTS: %d",game.attemptsLeft());
-    out.text(34,4,attempts);
-    for (int i=0; i<kDowsingPatches; ++i) {
-        const int x = i*16;
-        const bool isRevealed = i == game.revealedPatch();
-        if (isRevealed) {
-            drawItemIcon(out,x+2,26,game.foundItem() ? game.foundItem() : 1);
-        } else {
-            const int bounce = game.phase()==DowsingPhase::Reveal && i==game.selectedPatch()
-                ? static_cast<int>((game.revealRemainingMs()/250)%2)*2 : 0;
-            patch(out,x,24-bounce,i==game.emptyPatch());
-        }
+    drawUiIcon(out,UiIcon::DowsingAttempts,32,0);
+    drawUiIcon(out,static_cast<UiIcon>(static_cast<int>(UiIcon::LcdDigit0)+std::clamp(game.attemptsLeft(),0,9)),64,0);
+    drawUiIcon(out,UiIcon::DowsingSuffix,72,0);
+    for (int i=0;i<kDowsingPatches;++i) {
+        const int x=i*16;
+        if(game.phase()==DowsingPhase::Found && i==game.revealedPatch()) continue;
+        const int bounce=game.phase()==DowsingPhase::Reveal && i==game.selectedPatch()
+            ? ((game.revealRemainingMs()/250)%2?2:-2):0;
+        patch(out,x,24+bounce,i==game.emptyPatch());
     }
+    if(game.revealedPatch()>=0)
+        drawUiIcon(out,UiIcon::BagFilled,game.revealedPatch()*16+4,
+            game.phase()==DowsingPhase::Found?24:22);
     switch (game.phase()) {
     case DowsingPhase::Select:
-        cursor(out,game.selectedPatch()*16+8,40);
-        message(out,"FIND AN ITEM");
+        drawUiIcon(out,frame==0?UiIcon::CursorUpFilled:UiIcon::CursorUpInset,game.selectedPatch()*16+4,40);
+        drawLcdMessagePanel(out,48,UiIcon::MessageDowsingSearch);
         break;
     case DowsingPhase::Reveal:
-        message(out,"SEARCHING...");
+        drawLcdMessagePanel(out,48,UiIcon::MessageDowsingSearch);
         break;
     case DowsingPhase::Found:
-        message(out,route.itemName(game.foundItem()),"FOUND!");
+        drawLcdItemPanel(out,32,route.itemName(game.foundItem()),true,false);
+        drawLcdMessagePanel(out,48,UiIcon::MessageDowsingFound,false,true);
         break;
     case DowsingPhase::Empty:
-        message(out,"NOTHING!",game.attemptsLeft()==0?"NO CHANCES LEFT":"TRY AGAIN");
+        drawLcdMessagePanel(out,48,UiIcon::MessageDowsingEmpty);
         break;
     case DowsingPhase::Hint:
-        message(out,game.hint()==DowsingHint::Near?"IT IS NEAR!":"IT IS FAR!");
+        drawLcdMessagePanel(out,48,game.hint()==DowsingHint::Near?UiIcon::MessageDowsingNear:UiIcon::MessageDowsingFar);
         break;
     default: break;
     }

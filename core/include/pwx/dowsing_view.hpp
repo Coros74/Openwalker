@@ -4,6 +4,6 @@
 
 namespace pwx {
 void drawDowsing(Framebuffer& out, const DowsingGame& game, RouteData route,
-                 SpriteView background, const ItemInventory& inventory) noexcept;
+                 SpriteView background, const ItemInventory& inventory,int frame=0) noexcept;
 void drawItemIcon(Framebuffer& out, int x, int y, ItemId item) noexcept;
 } // namespace pwx

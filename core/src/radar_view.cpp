@@ -13,13 +13,18 @@ void message(Framebuffer& out,std::string_view a,std::string_view b={}) noexcept
     center(out,b.empty()?53:50,a); if(!b.empty()) center(out,57,b);
 }
 void hp(Framebuffer& out,int x,int y,int n) noexcept {
-    for(int i=0;i<4;++i) drawUiIcon(out,i<n?UiIcon::BattleHpFull:UiIcon::BattleHpEmpty,x+i*8,y);
+    for(int i=0;i<n;++i) drawUiIcon(out,UiIcon::BattleHpNative,x+i*8,y);
 }
 void scaleHalf(Framebuffer& out,SpriteView sprite,int x,int y) noexcept {
     if(!sprite.valid()) return;
     for(int row=0;row<sprite.height/2;++row)
         for(int col=0;col<sprite.width/2;++col)
             out.put(x+col,y+row,sprite.pixels[static_cast<std::size_t>(row*2*sprite.width+col*2)]);
+}
+void opponentArt(Framebuffer& out,SpriteView sprite,int x,int y,bool fixedFacing) noexcept {
+    if(!sprite.valid())return;
+    for(int row=0;row<sprite.height;++row)for(int col=0;col<sprite.width;++col)
+        out.put(x+col,y+row,sprite.pixels[static_cast<std::size_t>(row*sprite.width+(fixedFacing?col:sprite.width-1-col))]);
 }
 std::string_view outcomeLabel(BattleOutcome value) noexcept {
     switch(value) {
@@ -39,22 +44,24 @@ void drawEncounterIcon(Framebuffer& out,int x,int y,const Encounter& e) noexcept
     if (!e.species) return;
     drawUiIcon(out,UiIcon::EncounterFallback,x,y);
 }
-void drawRadar(Framebuffer& out,const RadarGame& game) noexcept {
+void drawRadar(Framebuffer& out,const RadarGame& game,int frame) noexcept {
     out.clear();
     constexpr int xs[4]={8,16,56,64};
     for(int i=0;i<4;++i) {
         const int x=xs[i], y=(i%2)*24;
         drawUiIcon(out,UiIcon::RadarGrass,x,y);
-        if(i==game.cursor() && game.phase()!=RadarPhase::Escaped) drawUiIcon(out,UiIcon::NavRight,x-7,y+15);
+        if(i==game.cursor() && game.phase()!=RadarPhase::Escaped)
+            drawUiIcon(out,frame==0?UiIcon::CursorRightFilled:UiIcon::CursorRightInset,x-8,y+8);
         if(i==game.visiblePatch()) {
-            const auto indicator=game.round()<2?UiIcon::RadarOne:game.round()==2?UiIcon::RadarTwo:UiIcon::RadarThree;
-            drawUiIcon(out,indicator,x+12,y);
+            const auto indicator=game.phase()==RadarPhase::Reveal?UiIcon::RadarReveal:
+                game.round()<2?UiIcon::RadarOneFull:game.round()==2?UiIcon::RadarTwoFull:UiIcon::RadarThreeFull;
+            drawUiIcon(out,indicator,x+16,y);
         }
     }
     switch(game.phase()) {
-    case RadarPhase::Reveal: message(out,"SOMETHING MOVED!"); break;
-    case RadarPhase::Escaped: message(out,"IT GOT AWAY!"); break;
-    default: message(out,"SEARCHING..."); break;
+    case RadarPhase::Reveal: drawLcdMessagePanel(out,48,UiIcon::MessageRadarResponse);break;
+    case RadarPhase::Escaped: drawLcdMessagePanel(out,48,UiIcon::MessageRadarEscape);break;
+    default: drawLcdMessagePanel(out,48,UiIcon::MessageRadarSearch);break;
     }
 }
 void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
@@ -74,32 +81,51 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
         return;
     }
     hp(out,56,0,game.playerHp());
-    hp(out,8,24,game.opponentHp());
-    if(playerSmall.valid()) out.blit(playerSmall,56,5);
-    else scaleHalf(out,player,56,5);
-    if(game.phase()!=BattlePhase::Shake && game.phase()!=BattlePhase::Caught &&
-       game.phase()!=BattlePhase::Escaped) {
+    if(playerSmall.valid()) out.blit(playerSmall,56,8);
+    else scaleHalf(out,player,56,8);
+    const bool opponentVisible=game.phase()!=BattlePhase::Shake && game.phase()!=BattlePhase::Caught &&
+        game.phase()!=BattlePhase::Escaped;
+    if(opponentVisible) {
+        hp(out,8,24,game.opponentHp());
         const int group=encounterIndex(entries,game.opponent());
-        if(group>=0 && wild[group].valid()) out.blit(wild[group],8,28);
-        else drawEncounterIcon(out,8,28,game.opponent());
+        if(group>=0 && wild[group].valid()) opponentArt(out,wild[group],8,0,game.opponent().fixedFacing);
+        else drawEncounterIcon(out,8,0,game.opponent());
     }
     switch(game.phase()) {
-    case BattlePhase::Encounter: message(out,game.opponent().name,"APPEARED!"); break;
-    case BattlePhase::Choose: message(out,outcomeLabel(game.outcome()),"ATK  CATCH  EVADE"); break;
-    case BattlePhase::Action: message(out,outcomeLabel(game.outcome())); break;
-    case BattlePhase::Shake: case BattlePhase::Caught:
-        drawUiIcon(out,UiIcon::BattleBall,19,33);
-        if(game.phase()==BattlePhase::Caught) message(out,game.opponent().name,"CAUGHT!");
-        else {
-            char s[16]{}; std::snprintf(s,sizeof(s),"SHAKES: %d",game.shakes());
-            message(out,"CATCHING...",s);
+    case BattlePhase::Encounter:
+        drawLcdPanel(out,32,game.opponent().name,true,false);
+        drawLcdMessagePanel(out,48,UiIcon::MessageBattleEncounter,false,true);
+        break;
+    case BattlePhase::Choose:drawUiIcon(out,UiIcon::BattleActions,0,32);break;
+    case BattlePhase::Action:
+        switch(game.outcome()) {
+        case BattleOutcome::Hit:case BattleOutcome::Counter:
+            drawLcdMessagePanel(out,48,UiIcon::MessageBattleAttack);break;
+        case BattleOutcome::Critical:
+            drawLcdMessagePanel(out,32,UiIcon::MessageBattleCritical,true,false);
+            drawLcdMessagePanel(out,48,UiIcon::MessageBattleHit,false,true);break;
+        case BattleOutcome::Dodged:drawLcdMessagePanel(out,48,UiIcon::MessageBattleDodge);break;
+        case BattleOutcome::Stare:drawLcdMessagePanel(out,48,UiIcon::MessageBattleStare);break;
+        case BattleOutcome::Fled:drawLcdMessagePanel(out,48,UiIcon::MessageBattleEscape);break;
+        default:drawLcdPanel(out,48,outcomeLabel(game.outcome()));break;
         }
         break;
+    case BattlePhase::Shake:case BattlePhase::Caught:
+        drawUiIcon(out,UiIcon::CreatureFilled,20+(game.phase()==BattlePhase::Shake?game.shakes()%2:0),12);
+        if(game.phase()==BattlePhase::Caught) {
+            drawLcdPanel(out,32,game.opponent().name,true,false);
+            drawLcdMessagePanel(out,48,UiIcon::MessageBattleCaught,false,true);
+        } else drawLcdMessagePanel(out,48,UiIcon::MessageBattleThrow);
+        break;
     case BattlePhase::Lost: {
-        char s[24]{}; std::snprintf(s,sizeof(s),"LOST %lu W",static_cast<unsigned long>(game.wattsLost()));
-        message(out,"YOUR POKEMON LOST!",s); break;
+        char s[24]{};std::snprintf(s,sizeof(s),"Lost %lu W",static_cast<unsigned long>(game.wattsLost()));
+        drawLcdPanel(out,32,s,true,false);
+        drawLcdMessagePanel(out,48,UiIcon::MessageBattleDefeat,false,true);break;
     }
-    case BattlePhase::Escaped: message(out,outcomeLabel(game.outcome())); break;
+    case BattlePhase::Escaped:
+        if(game.outcome()==BattleOutcome::Fainted) drawLcdPanel(out,48,"It fainted!");
+        else drawLcdMessagePanel(out,48,UiIcon::MessageBattleEscape);
+        break;
     default: break;
     }
 }

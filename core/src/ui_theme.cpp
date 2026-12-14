@@ -79,6 +79,7 @@ TitleGlyph titleGlyph(char c) noexcept {
     case ':':return {0,0,2,0,0,2,0};
     case '\'':return {2,2,0,0,0,0,0};
     case '!':return {2,2,2,2,2,0,2};
+    case '&':return {6,9,10,4,10,9,6};
     case ' ':return {};
     default:return {6,9,1,2,2,0,2};
     }
@@ -94,6 +95,21 @@ void tallText(Framebuffer& f,int x,int y,std::string_view text) noexcept {
             xx+=5;
         }
     }
+}
+void lcdTextRow(Framebuffer& f,int x,int y,int width,std::string_view text) noexcept {
+    const auto fit=static_cast<std::size_t>((width-4)/5);
+    if(text.size()<=fit) {tallText(f,x+2,y+4,text);return;}
+    if(text.size()>2*fit) {f.text(x+2,y+5,text.substr(0,(width-4)/4));return;}
+    auto split=text.rfind(' ',fit);
+    if(split==std::string_view::npos || split==0 || text.size()-split-1>fit) split=fit;
+    tallText(f,x+2,y,text.substr(0,split));
+    if(text[split]==' ')++split;
+    tallText(f,x+2,y+8,text.substr(split,fit));
+}
+void panelBorders(Framebuffer& f,int y,bool top,bool bottom) noexcept {
+    f.fill(0,y,1,16,Shade::Ink);f.fill(95,y,1,16,Shade::Ink);
+    if(top)f.fill(0,y,96,1,Shade::Ink);
+    if(bottom)f.fill(0,y+15,96,1,Shade::Ink);
 }
 void menuLabel(Framebuffer& f,int x,int y,std::string_view text) noexcept {
     outline(f,x+2,y+1,76,15);
@@ -210,7 +226,7 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
     case UiIcon::MenuLabelRadar:case UiIcon::MenuLabelDowsing:case UiIcon::MenuLabelConnect:
     case UiIcon::MenuLabelTrainer:case UiIcon::MenuLabelInventory:case UiIcon::MenuLabelSettings: {
         constexpr std::array<std::string_view,6> labels{"POKE RADAR","DOWSING","CONNECT",
-            "TRAINER CARD","POKEMON ITEMS","SETTINGS"};
+            "TRAINER CARD","POKEMON & ITEMS","SETTINGS"};
         menuLabel(f,x,y,labels[static_cast<int>(id)-static_cast<int>(UiIcon::MenuLabelRadar)]);break;
     }
     case UiIcon::MenuNavLeft:case UiIcon::MenuNavRight: {
@@ -274,6 +290,55 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
         f.fill(x+3,y+5,2,2,S::Ink);f.fill(x+3,y+10,2,2,S::Ink);break;
     case UiIcon::LcdHyphen:
         f.fill(x+2,y+7,5,2,S::Ink);break;
+    case UiIcon::CursorUpFilled:case UiIcon::CursorUpInset:
+        for(int row=0;row<4;++row)
+            f.fill(x+3-row,y+2+row,2+2*row,1,id==UiIcon::CursorUpInset?S::Mid:S::Ink);
+        break;
+    case UiIcon::DowsingAttempts:tallText(f,x+2,y+4,"LEFT:");break;
+    case UiIcon::DowsingSuffix:break; // English has no additional suffix
+    case UiIcon::BattleHpNative:f.fill(x,y+3,7,3,S::Ink);break;
+    case UiIcon::BattleActions:
+        outline(f,x,y,96,32);
+        for(int row=0;row<8;++row) {
+            const auto w=1+std::min(row,7-row);
+            f.fill(x+7-w,y+5+row,w,1,S::Ink);
+            f.fill(x+89,y+5+row,w,1,S::Ink);
+        }
+        tallText(f,x+10,y+5,"ATTACK");tallText(f,x+59,y+5,"EVADE");
+        f.fill(x+26,y+21,5,5,S::Ink);f.fill(x+25,y+22,7,3,S::Ink);
+        tallText(f,x+34,y+21,"CATCH");break;
+    case UiIcon::ItemDetail:
+        outline(f,x+5,y+4,22,19);f.fill(x+8,y+2,16,2,S::Mid);
+        f.fill(x+6,y+10,20,1,S::Ink);f.fill(x+10,y+12,12,8,S::Light);
+        outline(f,x+13,y+11,6,4);break;
+    case UiIcon::GiftDetail:
+        outline(f,x+5,y+8,22,15);f.fill(x+14,y+8,4,15,S::Mid);
+        outline(f,x+3,y+5,26,5);outline(f,x+8,y+1,8,4);outline(f,x+16,y+1,8,4);break;
+    case UiIcon::RadarOneFull:case UiIcon::RadarTwoFull:case UiIcon::RadarThreeFull:
+        f.fill(x+1,y,14,11,S::Background);outline(f,x+1,y,14,11);
+        f.put(x+5,y+11,S::Ink);f.put(x+4,y+12,S::Ink);
+        {const auto t=id==UiIcon::RadarOneFull?"!":id==UiIcon::RadarTwoFull?"!!":"!!!";
+         f.text(x+(16-Framebuffer::textWidth(t))/2,y+3,t);}
+        break;
+    case UiIcon::RadarReveal:
+        f.fill(x+1,y,14,12,S::Background);
+        f.fill(x+3,y+1,2,5,S::Ink);f.put(x+4,y+7,S::Ink);
+        f.fill(x+8,y+2,2,4,S::Ink);f.put(x+11,y+5,S::Ink);f.put(x+10,y+6,S::Ink);break;
+    case UiIcon::MessageDowsingSearch:case UiIcon::MessageDowsingFound:case UiIcon::MessageDowsingEmpty:
+    case UiIcon::MessageDowsingNear:case UiIcon::MessageDowsingFar:
+    case UiIcon::MessageRadarSearch:case UiIcon::MessageRadarResponse:case UiIcon::MessageRadarEscape:
+    case UiIcon::MessageBattleEncounter:case UiIcon::MessageBattleCaught:case UiIcon::MessageBattleEscape:
+    case UiIcon::MessageBattleDefeat:case UiIcon::MessageBattleAttack:case UiIcon::MessageBattleDodge:
+    case UiIcon::MessageBattleCritical:case UiIcon::MessageBattleHit:case UiIcon::MessageBattleThrow:
+    case UiIcon::MessageBattleAlmost:case UiIcon::MessageBattleStare: {
+        constexpr std::array<std::string_view,19> messages{
+            "Discover an item!","found!","Nothing found.","It's near!","It's far!",
+            "Find a Pokemon!","Found something!","It got away!",
+            "appeared!","was caught!","It got away!","Your Pokemon lost!",
+            "Attacked!","Dodged!","Critical hit!","It hit!","Threw a Ball!","So close!","Staredown!"};
+        lcdTextRow(f,x,y,96,messages[static_cast<int>(id)-static_cast<int>(UiIcon::MessageDowsingSearch)]);
+        break;
+    }
     case UiIcon::Count:break;
     }
 }
@@ -291,15 +356,32 @@ void drawUiIcon(Framebuffer& out,UiIcon icon,int x,int y) noexcept {
     fallback(out,icon,x,y);
 }
 void drawLcdName(Framebuffer& out,int x,int y,std::string_view name) noexcept {
-    // Keep mixed case as supplied by the host. Up to 15 characters fit on
-    // one line; longer custom names wrap into the same 80x16 cell.
-    constexpr std::size_t fit=15;
-    if(name.size()<=fit) {tallText(out,x+2,y+4,name);return;}
-    auto split=name.rfind(' ',fit);
-    if(split==std::string_view::npos || split==0 || name.size()-split-1>fit) split=fit;
-    tallText(out,x+2,y,name.substr(0,split));
-    if(name[split]==' ')++split;
-    tallText(out,x+2,y+8,name.substr(split,fit));
+    lcdTextRow(out,x,y,80,name);
+}
+void drawLcdPanel(Framebuffer& out,int y,std::string_view text,bool top,bool bottom) noexcept {
+    out.fill(0,y,96,16,Shade::Background);lcdTextRow(out,0,y,96,text);panelBorders(out,y,top,bottom);
+}
+void drawLcdMessagePanel(Framebuffer& out,int y,UiIcon icon,bool top,bool bottom) noexcept {
+    out.fill(0,y,96,16,Shade::Background);drawUiIcon(out,icon,0,y);panelBorders(out,y,top,bottom);
+}
+void drawLcdItemPanel(Framebuffer& out,int y,std::string_view name,bool top,bool bottom) noexcept {
+    // HGSS catalogs historically store item names in uppercase. Use normal
+    // item-label capitalization without altering the content or save ID;
+    // preserve mixed-case names, initials and codes.
+    if(name.size()>22 || std::any_of(name.begin(),name.end(),[](char c){return c>='a' && c<='z';})) {
+        drawLcdPanel(out,y,name,top,bottom);return;
+    }
+    std::array<char,22> display{};
+    for(std::size_t i=0;i<name.size();) {
+        if(name[i]==' ') {display[i]=name[i];++i;continue;}
+        auto end=name.find(' ',i);if(end==std::string_view::npos)end=name.size();
+        const auto word=name.substr(i,end-i);
+        const bool title=word.size()>2 && std::all_of(word.begin(),word.end(),[](char c){return c>='A' && c<='Z';});
+        for(std::size_t j=i;j<end;++j)
+            display[j]=title && j!=i?static_cast<char>(name[j]-'A'+'a'):name[j];
+        i=end;
+    }
+    drawLcdPanel(out,y,{display.data(),name.size()},top,bottom);
 }
 std::string defaultUiThemeJson() {
     std::string result="{\"schema\":1,\"icons\":{";

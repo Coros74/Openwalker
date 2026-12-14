@@ -29,7 +29,7 @@ class SpritePackTests(unittest.TestCase):
             pack=generate(root/"original")
             info=validate(pack)
             self.assertEqual(info,{"species_namespace":"national","entries":493,
-                             "species":493,"assets":2966+82,"backgrounds":8,"box_entries":493,"ui_icons":82})
+                             "species":493,"assets":2966+113,"backgrounds":8,"box_entries":493,"ui_icons":113})
             self.assertEqual({d.name for d in pack.iterdir() if d.is_dir()},
                              {"large","small","box","ui","routes"})
             self.assertTrue((pack/"large/000-0.png").is_file() and
