@@ -75,6 +75,79 @@ int main(int argc,char** argv){
     for(int x=48;x<80;++x)check(a.at(x,48)==Shade::Light,"all four balance digits fit");
     menu.press(Button::Right);menu.draw(a);
     check(a.at(40,48)==Shade::Background && a.at(24,48)==Shade::Background,"free menu entry omits cost and slash");
+    // Exercise real trainer/settings screens using a deliberately distinct
+    // local theme, including dynamic clock and maximum native step history.
+    auto themeJson=[](const std::initializer_list<std::pair<UiIcon,char>>& entries){
+        std::string out="{\"schema\":1,\"icons\":{";
+        bool first=true;
+        for(const auto& entry:entries) {
+            const auto &spec=kUiIconSpecs[static_cast<std::size_t>(entry.first)];
+            if(!first)out+=',';
+            first=false;
+            out+='"';out+=spec.name;out+="\":\"";out+=std::string(spec.width*spec.height,entry.second);out+='"';
+        }
+        return out+"}}";
+    };
+    auto cardTheme=parseUiTheme(themeJson({
+        {UiIcon::MenuLabelTrainer,'1'},{UiIcon::MenuLabelSettings,'2'},
+        {UiIcon::MenuNavReturn,'2'},{UiIcon::MenuNavRight,'1'},{UiIcon::MenuNavLeft,'3'},
+        {UiIcon::TrainerIcon,'1'},{UiIcon::CourseIcon,'2'},
+        {UiIcon::LcdTime,'1'},{UiIcon::LcdSteps,'2'},{UiIcon::LcdDays,'1'},
+        {UiIcon::LcdTotalDays,'2'},{UiIcon::LcdDigit0,'1'},{UiIcon::LcdDigit1,'2'},
+        {UiIcon::LcdDigit2,'3'},{UiIcon::LcdDigit3,'1'},{UiIcon::LcdDigit4,'2'},
+        {UiIcon::LcdDigit9,'3'},{UiIcon::LcdColon,'3'},{UiIcon::LcdHyphen,'2'},
+        {UiIcon::SettingsSound,'1'},{UiIcon::SettingsShade,'2'},
+        {UiIcon::CursorRightFilled,'3'},{UiIcon::CursorRightInset,'3'},{UiIcon::CursorRightOutline,'1'},
+        {UiIcon::VolumeOff,'1'},{UiIcon::VolumeLow,'2'},{UiIcon::VolumeHigh,'3'},
+        {UiIcon::SettingsContrastSample,'2'},{UiIcon::MenuCursorFilled,'3'},{UiIcon::MenuCursorInset,'3'}
+    }),error);
+    check(cardTheme!=nullptr,"trainer/settings full theme parses");
+    WalkerGame card(session->view());
+    card.observeTime({5,12,34,9});
+    card.press(Button::Confirm);card.press(Button::Right);card.press(Button::Confirm);
+    check(card.screen()==Screen::TrainerCard && card.historyPage()==0,"trainer page selected");
+    a.setUiTheme(cardTheme.get());card.draw(a);
+    check(a.at(0,0)==Shade::Mid && a.at(8,0)==Shade::Light && a.at(88,0)==Shade::Light,
+        "trainer heading and native arrows");
+    check(a.at(0,16)==Shade::Light && a.at(0,32)==Shade::Mid && a.at(0,48)==Shade::Light,
+        "trainer, course and time cells aligned");
+    check(a.at(32,48)==Shade::Mid && a.at(40,48)==Shade::Ink && a.at(48,48)==Shade::Ink &&
+        a.at(56,48)==Shade::Light && a.at(64,48)==Shade::Mid && a.at(72,48)==Shade::Ink &&
+        a.at(80,48)==Shade::Light && a.at(88,48)==Shade::Ink,"six clock digits including leading zero and colons");
+    card.press(Button::Right);card.draw(a);
+    check(a.at(24,0)==Shade::Mid && a.at(32,0)==Shade::Mid && a.at(40,0)==Shade::Light,
+        "history day offset -1 with boxed label");
+    check(a.at(56,16)==Shade::Mid && a.at(0,32)==Shade::Mid && a.at(56,48)==Shade::Mid,
+        "three accurate aligned history labels");
+    check(a.at(48,16)==Shade::Light && a.at(88,32)==Shade::Light && a.at(48,48)==Shade::Light,
+        "history zero counts are displayed");
+    for(int i=0;i<6;++i)card.press(Button::Right);
+    card.draw(a);check(card.historyPage()==7 && a.at(95,15)==Shade::Background,
+        "right arrow omitted on last history page");
+    WalkState fullHistory;
+    fullHistory.history[0]=99999;fullHistory.totalSteps=9999999;fullHistory.days=9999;
+    WalkerGame maxCard(session->view(),fullHistory);
+    maxCard.press(Button::Confirm);maxCard.press(Button::Right);maxCard.press(Button::Confirm);
+    maxCard.press(Button::Right);maxCard.draw(a);
+    for(int x=16;x<56;++x)check(a.at(x,16)==Shade::Ink,"all five daily-history digits fit");
+    for(int x=64;x<96;++x)check(a.at(x,32)==Shade::Ink,"all four day-count digits fit");
+    for(int x=0;x<56;++x)check(a.at(x,48)==Shade::Ink,"all seven lifetime-step digits fit");
+    WalkerGame controls(session->view());
+    controls.press(Button::Left);controls.press(Button::Confirm);controls.draw(a);
+    check(a.at(8,0)==Shade::Mid && a.at(8,16)==Shade::Light && a.at(56,16)==Shade::Mid &&
+        a.at(0,20)==Shade::Ink && a.at(24,48)==Shade::Background,"settings select shows labels and cursor only");
+    controls.press(Button::Confirm);controls.draw(a);
+    check(a.at(0,20)==Shade::Light && a.at(8,40)==Shade::Light &&
+        a.at(40,40)==Shade::Mid && a.at(72,40)==Shade::Ink && a.at(64,44)==Shade::Ink,
+        "three native volume cells and selection marker");
+    controls.press(Button::Right);controls.draw(a);
+    check(a.at(0,44)==Shade::Ink && a.at(64,44)==Shade::Background,"volume marker follows selection");
+    controls.press(Button::Confirm);controls.press(Button::Left);controls.press(Button::Confirm);
+    controls.press(Button::Right);controls.press(Button::Confirm);controls.draw(a);
+    check(a.at(48,20)==Shade::Light && a.at(40,32)==Shade::Ink,"shade selected at default contrast level");
+    for(int i=0;i<10;++i)check(a.at(8+8*i,40)==Shade::Mid,"all ten shade samples rendered");
+    controls.press(Button::Right);controls.draw(a);
+    check(a.at(48,32)==Shade::Ink && a.at(40,32)==Shade::Background,"shade cursor follows contrast value");
     // Use deliberately distinguishable pixels in the existing 8x8 item
     // and ball slots. Older themes can style the home strip unchanged.
     auto inventoryTheme=parseUiTheme("{\"schema\":1,\"icons\":{\"inventory.pokeball\":\""+std::string(64,'1')+

@@ -1,6 +1,6 @@
 # Replaceable walker interface icons
 
-The 67 supported visual slots have stable names in
+The 82 supported visual slots have stable names in
 [`ui_icons.def`](../core/include/pwx/ui_icons.def), covering menu pictograms
 and selections, home status, battery, inventory item and Poké Ball icons,
 cursors and arrows, follower emotion, dowsing grass, radar grass/indicators,
@@ -67,7 +67,7 @@ partial theme works even without any external species/route sprite pack.
 The optional Extractor's US HGSS menu UI mode resolves verified original
 overlay 112 source pointers from the supplied ROM, independently of the
 firmware. The game builds the entire EEPROM UI region and a 16-entry sound
-score archive at transfer time. The extractor exports a set of 57
+score archive at transfer time. The extractor exports a set of 72
 mapped icons as a ready-to-use theme; native assets are resized only when
 necessary for the existing slot. Unsupported visuals retain our original
 default. It also exports all 16 native score records as a directly importable
@@ -137,3 +137,23 @@ Layout coordinates and the full-size resource fields were cross-checked
 against the reconstructed [main menu renderer](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_pictogram_menu.c)
 and [HGSS UI transfer table](https://github.com/pret/pokeheartgold/blob/1d3ed07c1eb41af5943ac525e734a7217600e243/asm/overlay_112.s).
 No original raster data was copied into OpenWalker.
+
+## Trainer Card and Settings
+
+The current trainer card reuses the native title frame and full-size arrows,
+with independent trainer/course icon cells, mixed-case live names and
+native-sized clock digits (including colons). Previous-day cards use the
+boxed DAYS, STEPS, and TOTAL DAYS cells with firmly aligned labels and
+right-aligned decimal counters. The final history page omits the next arrow.
+The Settings screen shares the original title and uses boxed SOUND and SHADE
+labels, a right-pointing cursor, three illustrated volume choices, and the
+same repeated LCD contrast sample in all ten cells. The cursor follows the
+current setting; the LCD palette changes as before. The return arrow,
+cursor variants, label rasters, trainer/course icons and sample are optional
+theme overrides. Names and values remain session-specific, never extracted
+as fixed text. Existing themes fall back to independent original drawings.
+
+Coordinates were cross-checked with physical hardware reference photos and
+the reconstructed [trainer card](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_trainer.c)
+and [local settings](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_local_settings.c)
+renderers. Full-size raster pointers were verified against HGSS overlay 112.

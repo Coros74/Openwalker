@@ -31,6 +31,8 @@ private:
 // Theme is device-local and has no effect on a walk/session/checkpoint.
 std::unique_ptr<UiTheme> parseUiTheme(std::string_view json,std::string& error);
 void drawUiIcon(Framebuffer& out,UiIcon icon,int x,int y) noexcept;
+// Dynamic trainer/route text uses an independent readable LCD font.
+void drawLcdName(Framebuffer& out,int x,int y,std::string_view name) noexcept;
 // Authorable original fallback template in the exact runtime format.
 std::string defaultUiThemeJson();
 }

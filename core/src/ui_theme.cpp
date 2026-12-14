@@ -38,22 +38,70 @@ TitleGlyph titleGlyph(char c) noexcept {
     case 'X':return {9,9,6,6,6,9,9};
     case 'Y':return {9,9,9,6,6,6,6};
     case 'Z':return {15,1,2,4,8,8,15};
-    default:return {};
+    case 'a':return {0,0,6,1,7,9,7};
+    case 'b':return {8,8,14,9,9,9,14};
+    case 'c':return {0,0,7,8,8,8,7};
+    case 'd':return {1,1,7,9,9,9,7};
+    case 'e':return {0,0,6,9,15,8,7};
+    case 'f':return {3,4,14,4,4,4,4};
+    case 'g':return {0,0,7,9,7,1,6};
+    case 'h':return {8,8,14,9,9,9,9};
+    case 'i':return {2,0,6,2,2,2,7};
+    case 'j':return {1,0,1,1,1,9,6};
+    case 'k':return {8,8,9,10,12,10,9};
+    case 'l':return {6,2,2,2,2,2,7};
+    case 'm':return {0,0,15,15,9,9,9};
+    case 'n':return {0,0,14,9,9,9,9};
+    case 'o':return {0,0,6,9,9,9,6};
+    case 'p':return {0,0,14,9,14,8,8};
+    case 'q':return {0,0,7,9,7,1,1};
+    case 'r':return {0,0,11,12,8,8,8};
+    case 's':return {0,0,7,8,6,1,14};
+    case 't':return {4,4,14,4,4,4,3};
+    case 'u':return {0,0,9,9,9,9,7};
+    case 'v':return {0,0,9,9,9,6,6};
+    case 'w':return {0,0,9,9,9,15,6};
+    case 'x':return {0,0,9,9,6,9,9};
+    case 'y':return {0,0,9,9,7,1,6};
+    case 'z':return {0,0,15,1,6,8,15};
+    case '0':return {6,9,9,9,9,9,6};
+    case '1':return {2,6,2,2,2,2,7};
+    case '2':return {6,9,1,2,4,8,15};
+    case '3':return {14,1,1,6,1,1,14};
+    case '4':return {9,9,9,15,1,1,1};
+    case '5':return {15,8,8,14,1,1,14};
+    case '6':return {6,8,8,14,9,9,6};
+    case '7':return {15,1,2,2,4,4,4};
+    case '8':return {6,9,9,6,9,9,6};
+    case '9':return {6,9,9,7,1,1,6};
+    case '-':return {0,0,0,7,0,0,0};
+    case '.':return {0,0,0,0,0,0,2};
+    case ':':return {0,0,2,0,0,2,0};
+    case '\'':return {2,2,0,0,0,0,0};
+    case '!':return {2,2,2,2,2,0,2};
+    case ' ':return {};
+    default:return {6,9,1,2,2,0,2};
     }
 }
-void menuLabel(Framebuffer& f,int x,int y,std::string_view text) noexcept {
-    outline(f,x+2,y+1,76,15);
-    const int left=x+(80-static_cast<int>(text.size()*5))/2;
+void tallText(Framebuffer& f,int x,int y,std::string_view text) noexcept {
     for(int shade=1;shade>=0;--shade) {
-        int xx=left;
+        int xx=x;
         for(char c:text) {
             const auto glyph=titleGlyph(c);
             for(int row=0;row<7;++row)for(int col=0;col<4;++col)
                 if(glyph[row]&(1u<<(3-col)))
-                    f.put(xx+col+shade,y+5+row+shade,shade?Shade::Light:Shade::Ink);
+                    f.put(xx+col+shade,y+row+shade,shade?Shade::Light:Shade::Ink);
             xx+=5;
         }
     }
+}
+void menuLabel(Framebuffer& f,int x,int y,std::string_view text) noexcept {
+    outline(f,x+2,y+1,76,15);
+    tallText(f,x+(80-static_cast<int>(text.size()*5))/2,y+5,text);
+}
+void smallBoxLabel(Framebuffer& f,int x,int y,int width,std::string_view text) noexcept {
+    outline(f,x+1,y+1,width-2,14);
+    tallText(f,x+(width-static_cast<int>(text.size()*5))/2,y+4,text);
 }
 constexpr std::array<std::array<unsigned char,9>,10> digitRows{{
     {{14,17,17,17,17,17,17,17,14}},
@@ -151,8 +199,14 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
     case UiIcon::PeerNoteFull:
         f.fill(x+3,y+1,1,5,S::Ink);f.fill(x+4,y+2,2,1,S::Ink);
         f.put(x+5,y+3,S::Ink);f.fill(x+1,y+5,2,2,S::Ink);break;
-    case UiIcon::VolumeOff:case UiIcon::VolumeLow:case UiIcon::VolumeHigh:
-        f.text(x+4,y+5,id==UiIcon::VolumeOff?"OFF":id==UiIcon::VolumeLow?"LOW":"HIGH");break;
+    case UiIcon::VolumeOff:case UiIcon::VolumeLow:case UiIcon::VolumeHigh: {
+        outline(f,x+2,y+2,20,12);
+        f.fill(x+5,y+6,3,4,S::Ink);
+        f.fill(x+8,y+5,2,6,S::Ink);f.fill(x+10,y+4,1,8,S::Ink);
+        if(id!=UiIcon::VolumeOff) {f.fill(x+13,y+6,1,4,S::Ink);f.put(x+12,y+5,S::Ink);f.put(x+12,y+10,S::Ink);}
+        if(id==UiIcon::VolumeHigh) {f.fill(x+17,y+5,1,6,S::Ink);f.put(x+16,y+4,S::Ink);f.put(x+16,y+11,S::Ink);}
+        break;
+    }
     case UiIcon::MenuLabelRadar:case UiIcon::MenuLabelDowsing:case UiIcon::MenuLabelConnect:
     case UiIcon::MenuLabelTrainer:case UiIcon::MenuLabelInventory:case UiIcon::MenuLabelSettings: {
         constexpr std::array<std::string_view,6> labels{"POKE RADAR","DOWSING","CONNECT",
@@ -185,6 +239,41 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
     case UiIcon::LcdDigit4:case UiIcon::LcdDigit5:case UiIcon::LcdDigit6:case UiIcon::LcdDigit7:
     case UiIcon::LcdDigit8:case UiIcon::LcdDigit9:
         lcdDigit(f,x,y,static_cast<int>(id)-static_cast<int>(UiIcon::LcdDigit0));break;
+    case UiIcon::MenuNavReturn:
+        // Bent back-arrow, distinct from the nav chevron.
+        f.fill(x+5,y+4,2,5,S::Ink);f.fill(x+2,y+8,5,2,S::Ink);
+        f.fill(x+2,y+7,1,4,S::Ink);f.put(x+1,y+8,S::Ink);f.put(x+1,y+9,S::Ink);
+        f.put(x+3,y+6,S::Ink);f.put(x+3,y+11,S::Ink);break;
+    case UiIcon::CursorRightFilled:case UiIcon::CursorRightInset:case UiIcon::CursorRightOutline:
+        for(int row=0;row<8;++row) {
+            const int width=1+std::min(row,7-row);
+            if(id==UiIcon::CursorRightOutline) {
+                f.put(x+2,y+row,S::Ink);f.put(x+1+width+1,y+row,S::Ink);
+            } else f.fill(x+2,y+row,width,1,id==UiIcon::CursorRightInset?S::Mid:S::Ink);
+        }
+        break;
+    case UiIcon::TrainerIcon:
+        outline(f,x+2,y+1,12,14);f.fill(x+5,y+3,6,6,S::Mid);
+        f.fill(x+4,y+10,8,3,S::Ink);f.put(x+6,y+5,S::Ink);f.put(x+9,y+5,S::Ink);break;
+    case UiIcon::CourseIcon:
+        f.fill(x+2,y+12,12,2,S::Ink);f.fill(x+5,y+6,1,6,S::Ink);
+        f.fill(x+3,y+4,5,5,S::Mid);f.fill(x+9,y+8,5,4,S::Mid);f.put(x+11,y+7,S::Ink);break;
+    case UiIcon::LcdSteps:smallBoxLabel(f,x,y,40,"STEPS");break;
+    case UiIcon::LcdTime:smallBoxLabel(f,x,y,32,"TIME");break;
+    case UiIcon::LcdDays:smallBoxLabel(f,x,y,40,"DAYS");break;
+    case UiIcon::LcdTotalDays:smallBoxLabel(f,x,y,64,"TOTAL DAYS");break;
+    case UiIcon::SettingsSound:smallBoxLabel(f,x,y,40,"SOUND");break;
+    case UiIcon::SettingsShade:smallBoxLabel(f,x,y,40,"SHADE");break;
+    case UiIcon::SettingsContrastSample:
+        // The same test pattern repeated in each cell; LCD contrast itself
+        // changes the visible shades, rather than representing a color ramp.
+        f.fill(x,y+2,8,1,S::Ink);f.fill(x,y+14,8,1,S::Ink);
+        f.fill(x,y+3,2,11,S::Ink);f.fill(x+3,y+3,2,11,S::Mid);
+        f.fill(x+6,y+3,2,11,S::Light);break;
+    case UiIcon::LcdColon:
+        f.fill(x+3,y+5,2,2,S::Ink);f.fill(x+3,y+10,2,2,S::Ink);break;
+    case UiIcon::LcdHyphen:
+        f.fill(x+2,y+7,5,2,S::Ink);break;
     case UiIcon::Count:break;
     }
 }
@@ -200,6 +289,17 @@ void drawUiIcon(Framebuffer& out,UiIcon icon,int x,int y) noexcept {
         if(sprite.valid()){out.blit(sprite,x,y);return;}
     }
     fallback(out,icon,x,y);
+}
+void drawLcdName(Framebuffer& out,int x,int y,std::string_view name) noexcept {
+    // Keep mixed case as supplied by the host. Up to 15 characters fit on
+    // one line; longer custom names wrap into the same 80x16 cell.
+    constexpr std::size_t fit=15;
+    if(name.size()<=fit) {tallText(out,x+2,y+4,name);return;}
+    auto split=name.rfind(' ',fit);
+    if(split==std::string_view::npos || split==0 || name.size()-split-1>fit) split=fit;
+    tallText(out,x+2,y,name.substr(0,split));
+    if(name[split]==' ')++split;
+    tallText(out,x+2,y+8,name.substr(split,fit));
 }
 std::string defaultUiThemeJson() {
     std::string result="{\"schema\":1,\"icons\":{";

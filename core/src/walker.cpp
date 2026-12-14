@@ -89,6 +89,25 @@ void menuDecimal(Framebuffer& fb,int lastX,int y,std::uint32_t value) noexcept {
         lastX-=8;value/=10;
     } while(value);
 }
+void lcdField(Framebuffer& fb,int x,int width,int y,std::uint32_t value) noexcept {
+    char digits[11]{};
+    const auto count=std::snprintf(digits,sizeof(digits),"%lu",static_cast<unsigned long>(value));
+    if(count*8<=width) menuDecimal(fb,x+width-8,y,value);
+    else number(fb,x+width-1,y+5,value,1);
+}
+void lcdClock(Framebuffer& fb,const std::optional<ActivityTime>& time) noexcept {
+    for(int part=0;part<3;++part) {
+        const int x=32+24*part;
+        const auto value=time?(part==0?time->hour:part==1?time->minute:time->second):0;
+        if(time) {
+            drawUiIcon(fb,static_cast<UiIcon>(static_cast<int>(UiIcon::LcdDigit0)+value/10),x,48);
+            drawUiIcon(fb,static_cast<UiIcon>(static_cast<int>(UiIcon::LcdDigit0)+value%10),x+8,48);
+        } else {
+            drawUiIcon(fb,UiIcon::LcdHyphen,x,48);drawUiIcon(fb,UiIcon::LcdHyphen,x+8,48);
+        }
+        if(part<2)drawUiIcon(fb,UiIcon::LcdColon,x+16,48);
+    }
+}
 void pictogram(Framebuffer& fb,int index,int x,int y) noexcept {
     constexpr std::array<UiIcon,6> icons{UiIcon::MenuRadar,UiIcon::MenuDowsing,
         UiIcon::MenuConnect,UiIcon::MenuTrainer,UiIcon::MenuInventory,UiIcon::MenuSettings};
@@ -740,29 +759,34 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             drawUiIcon(out,UiIcon::NavRight,91,57);
             break;
         }
-        centered(out, 3, "TRAINER CARD");
-        drawUiIcon(out,UiIcon::NavLeft,1,3);
-        if(historyPage_<static_cast<int>(walk_.history.size())) drawUiIcon(out,UiIcon::NavRight,92,3);
         if (historyPage_ == 0) {
-            out.text(4,12,"TRAINER:");
-            out.text(4,20,trainerName_);
-            out.text(4,29,"ROUTE:");
-            out.text(4,37,route_.name.empty()?"DEMO":route_.name);
-            if (walk_.latestTime) {
-                char buffer[12]{};
-                std::snprintf(buffer,sizeof(buffer),"%02u:%02u:%02u",
-                    static_cast<unsigned>(walk_.latestTime->hour),static_cast<unsigned>(walk_.latestTime->minute),static_cast<unsigned>(walk_.latestTime->second));
-                centered(out,49,buffer,2);
-            } else centered(out,49,"--:--:--",2);
+            drawUiIcon(out,UiIcon::MenuLabelTrainer,8,0);
+            drawUiIcon(out,UiIcon::MenuNavReturn,0,0);
+            drawUiIcon(out,UiIcon::MenuNavRight,88,0);
+            drawUiIcon(out,UiIcon::TrainerIcon,0,16);
+            drawLcdName(out,16,16,trainerName_);
+            drawUiIcon(out,UiIcon::CourseIcon,0,32);
+            drawLcdName(out,16,32,route_.name.empty()?"DEMO":route_.name);
+            drawUiIcon(out,UiIcon::LcdTime,0,48);
+            lcdClock(out,walk_.latestTime);
         } else {
-            char age[12]{};
-            std::snprintf(age,sizeof(age),"%d DAYS AGO",historyPage_);
-            centered(out,16,age);
-            number(out,93,23,walk_.history[static_cast<std::size_t>(historyPage_-1)],2);
-            out.text(3,37,"DAYS");
-            number(out,93,37,walk_.days,1);
-            out.text(3,50,"TOTAL");
-            number(out,93,49,walk_.totalSteps,2);
+            drawUiIcon(out,UiIcon::MenuNavLeft,0,0);
+            if(historyPage_<static_cast<int>(walk_.history.size()))drawUiIcon(out,UiIcon::MenuNavRight,88,0);
+            drawUiIcon(out,UiIcon::LcdHyphen,24,0);
+            menuDecimal(out,32,0,static_cast<std::uint32_t>(historyPage_));
+            drawUiIcon(out,UiIcon::LcdDays,40,0);
+            lcdField(out,0,56,16,walk_.history[static_cast<std::size_t>(historyPage_-1)]);
+            drawUiIcon(out,UiIcon::LcdSteps,56,16);
+            if(walk_.days>99999999) {
+                // Wider custom counters still fit without overwriting a label.
+                out.text(1,37,"TOT DAYS");
+                number(out,95,37,walk_.days,1);
+            } else {
+                drawUiIcon(out,UiIcon::LcdTotalDays,0,32);
+                lcdField(out,64,32,32,walk_.days);
+            }
+            lcdField(out,0,56,48,walk_.totalSteps);
+            drawUiIcon(out,UiIcon::LcdSteps,56,48);
         }
         break;
     case Screen::Inventory: {
@@ -814,27 +838,25 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
             drawBattle(out,battle_,largeArt(frame),captures_,smallArt(frame),wild,encounters_);
         }
         break;
-    case Screen::Settings:
-        centered(out,5,"SETTINGS");
-        drawUiIcon(out,UiIcon::NavLeft,1,5);
-        out.text(8,20,"SOUND"); out.text(56,20,"CONTRAST");
-        outline(out,settingsSelected_==0?6:54,17,42,12);
+    case Screen::Settings: {
+        drawUiIcon(out,UiIcon::MenuLabelSettings,8,0);
+        drawUiIcon(out,UiIcon::MenuNavReturn,0,0);
+        drawUiIcon(out,UiIcon::SettingsSound,8,16);
+        drawUiIcon(out,UiIcon::SettingsShade,56,16);
+        const auto rightCursor=pokemonFrame()==0?UiIcon::CursorRightFilled:UiIcon::CursorRightInset;
+        const auto downCursor=pokemonFrame()==0?UiIcon::MenuCursorFilled:UiIcon::MenuCursorInset;
+        drawUiIcon(out,settingsPage_==SettingsPage::Select?rightCursor:UiIcon::CursorRightOutline,
+            settingsSelected_*48,20);
         if(settingsPage_==SettingsPage::Volume) {
             constexpr std::array<UiIcon,3> levels{UiIcon::VolumeOff,UiIcon::VolumeLow,UiIcon::VolumeHigh};
-            for(int i=0;i<3;++i) {
-                drawUiIcon(out,levels[i],i*32+3,39);
-                if(i==settings_.volume) outline(out,i*32+3,39,26,15);
-            }
+            for(int i=0;i<3;++i)drawUiIcon(out,levels[i],i*32+8,40);
+            drawUiIcon(out,rightCursor,settings_.volume*32,44);
         } else if(settingsPage_==SettingsPage::Contrast) {
-            for(int i=0;i<10;++i) {
-                const int x=8+8*i;
-                out.fill(x,41,7,12,static_cast<Shade>(i*3/9));
-                out.text(x+2,54,std::string_view("0123456789"+i,1));
-                if(i==settings_.contrast) drawUiIcon(out,UiIcon::NavRight,x+2,33);
-            }
-        } else centered(out,44,"CHOOSE SETTING");
-        if(settingsPage_!=SettingsPage::Select) centered(out,59,"CONFIRM TO SAVE");
+            for(int i=0;i<10;++i)drawUiIcon(out,UiIcon::SettingsContrastSample,8+8*i,40);
+            drawUiIcon(out,downCursor,8+8*settings_.contrast,32);
+        }
         break;
+    }
     case Screen::Social: {
         const auto frame=pokemonFrame();
         if(socialEvent_!=SocialEvent::Join || socialPage_!=0) {
