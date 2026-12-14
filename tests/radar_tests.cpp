@@ -1,4 +1,5 @@
 #include "pwx/walker.hpp"
+#include "pwx/radar_view.hpp"
 #include "pwx/hgss/routes.hpp"
 #include <cstdlib>
 #include <iostream>
@@ -71,9 +72,58 @@ int main() {
     radar.tick(500,win);
     check(radar.phase()==RadarPhase::Battle && radar.encounter().species==entries[2].species,"hidden confirm and battle transition");
 
+    for(unsigned rounds=1;rounds<=4;++rounds) {
+        RadarGame search;
+        WalkState funded;
+        funded.watts=10;
+        funded.steps=rounds<=2?0:3000;
+        Sequence rng{0,rounds%2?0u:8u,0,0,32,0,64,0,96};
+        check(search.begin(funded,entries,true,rng)==RadarStart::Started &&
+              search.rounds()==static_cast<int>(rounds),"hardware permits each of one to four rounds");
+        search.tick(157,rng);
+        for(unsigned round=0;round<rounds;++round) {
+            check(search.visiblePatch()==static_cast<int>(round),"active patch visible in round");
+            if(round)search.press(Button::Right);
+            search.press(Button::Confirm);
+            search.tick(500,rng);
+            if(round+1<rounds) {
+                check(search.phase()==RadarPhase::Searching && search.visiblePatch()==-1,
+                    "intermediate reveal pauses and opens another search");
+                search.tick(500,rng);
+            }
+        }
+        check(search.phase()==RadarPhase::Battle && funded.watts==0 &&
+              rng.index==3+2*(rounds-1),"final reveal only starts battle; one fee and exact RNG draws");
+    }
+
     BattleGame battle; CaptureInventory captured;
     const auto opponent=entries[2];
     auto open=[&](Sequence& random){battle.begin(opponent);battle.press(Button::Confirm,walk,captured,random);};
+    {
+        BattleGame animation;
+        WalkState funds;
+        CaptureInventory bag;
+        Sequence rng{800,0,0,0,0};
+        animation.begin(opponent);
+        animation.press(Button::Confirm,funds,bag,rng);
+        animation.press(Button::Left,funds,bag,rng);
+        Framebuffer first,moving;
+        const auto sprites=demoSprites();
+        drawBattle(first,animation,sprites.pokemon[0],bag,sprites.small[0]);
+        animation.tick(250,funds,rng);
+        drawBattle(moving,animation,sprites.pokemon[0],bag,sprites.small[0]);
+        check(first.pixels()!=moving.pixels() && rng.index==1 && animation.playerHp()==4 &&
+              animation.opponentHp()==4,"attack animation changes render without extra rolls or HP changes");
+        animation.tick(750,funds,rng);
+        animation.press(Button::Confirm,funds,bag,rng);
+        drawBattle(first,animation,sprites.pokemon[0],bag,sprites.small[0]);
+        animation.tick(250,funds,rng);
+        drawBattle(moving,animation,sprites.pokemon[0],bag,sprites.small[0]);
+        check(first.pixels()!=moving.pixels() && rng.index==2 && animation.shakes()==0,
+              "throw animation arcs before the first capture roll");
+        animation.tick(2000,funds,rng);
+        check(animation.phase()==BattlePhase::Caught && rng.index==5,"same three capture checks");
+    }
     Sequence fight{80u*8,0,20u*8,60u*8};
     open(fight);
     battle.press(Button::Left,walk,captured,fight); battle.tick(1000,walk,fight);

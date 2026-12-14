@@ -87,6 +87,8 @@ public:
     // Device-local demo artwork only. The supplied borrowed views and name
     // must outlive this game. Genuine activated walks retain their artwork.
     bool setDemoCompanionArt(const WalkerSprites& art,std::string_view name) noexcept;
+    // Replace only the unbound demo's route background.
+    bool setDemoRouteArt(SpriteView art) noexcept;
     // Replace only the three preselected encounters' borrowed visual frames
     // and the possible joining companion's large frames. No reroll, change
     // to species identity, retained capture, or checkpoint data.
@@ -105,6 +107,9 @@ public:
     // interaction, not a gameplay button or an OS screen-awake request.
     // Preserve the current game view and reset only the virtual LCD timer.
     void wakeAfterLocalConfiguration() noexcept;
+    // A no-sleep display still has a logical inactivity deadline. Resume
+    // after real background time without advancing a minigame's clocks.
+    void resumeNoSleep(std::uint32_t awayMs) noexcept;
     const WalkerSettings& settings() const noexcept { return settings_; }
     SettingsPage settingsPage() const noexcept { return settingsPage_; }
     int settingsSelection() const noexcept { return settingsSelected_; }

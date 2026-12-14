@@ -1,6 +1,6 @@
 # Replaceable walker interface icons
 
-The 113 supported visual slots have stable names in
+The 117 supported visual slots have stable names in
 [`ui_icons.def`](../core/include/pwx/ui_icons.def), covering menu pictograms
 and selections, home status, battery, inventory item and Poké Ball icons,
 cursors and arrows, follower emotion, dowsing grass, radar grass/indicators,
@@ -69,7 +69,7 @@ partial theme works even without any external species/route sprite pack.
 The optional Extractor's US HGSS menu UI mode resolves verified original
 overlay 112 source pointers from the supplied ROM, independently of the
 firmware. The game builds the entire EEPROM UI region and a 16-entry sound
-score archive at transfer time. The extractor exports a set of 103
+score archive at transfer time. The extractor exports a set of 107
 mapped icons as a ready-to-use theme; native assets are resized only when
 necessary for the existing slot. Unsupported visuals retain our original
 default. It also exports all 16 native score records as a directly importable
@@ -99,7 +99,11 @@ The home speech bubble appears only during a follower offer, at the original
 native rasters, selected by event rather than a static clock icon.
 Older `social.exclaim` and `social.bored` overrides work when the corresponding
 new slot is missing. The always-on placeholder clock is gone; only explicitly
-imported legacy `home.clock` art is still shown while idle.
+imported legacy `home.clock` art is still shown while idle. The original
+musical-note/feeling bubble indicates a follower interaction, not a permanent
+status symbol. With No Sleep, returning after logical display inactivity or
+pressing a button after that interval still makes a follower-offer check
+possible; unattended rendering never repeatedly rolls rewards.
 
 ### Android Pokémon artwork
 
@@ -109,7 +113,9 @@ installed manifest maps National species IDs, forms, gender and shiny
 selectors to both animation frames. This applies the appropriate small sprite
 in battles and in caught-Pokémon inventory, and the large pair for a
 possible joining companion. Already-caught Pokémon use the same mapping.
-Previous ZIP imports are applied automatically when the app starts.
+The demo also reads the imported course background from `route-backgrounds.json`
+for the home and Dowsing screens. Previous ZIP imports are applied automatically
+when the app starts.
 
 The Android demo uses species ID 1 (Bulbasaur), with placeholder art until
 you import local sprites. The same ZIP importer supplies companion and
@@ -117,7 +123,7 @@ encounter art; there is no separate demo-only import button. Successful
 imports refresh and wake the virtual LCD immediately, even if its timer
 expired while the file picker was open. No app restart is required; normal
 inactivity sleep still applies. Existing loose-file imports remain installed.
-Use **Restore default assets… → Restore default Pokémon artwork** if desired.
+Use **Restore default assets… → Restore default Pokémon and route artwork** if desired.
 Activated host sessions continue to supply their own pinned companion and
 route art. The ZIP can also include interface icons and sound effects.
 

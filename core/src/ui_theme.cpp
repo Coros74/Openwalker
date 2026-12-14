@@ -296,6 +296,24 @@ void fallback(Framebuffer& f,UiIcon id,int x,int y) noexcept {
         break;
     case UiIcon::DowsingAttempts:tallText(f,x+2,y+4,"LEFT:");break;
     case UiIcon::DowsingSuffix:break; // English has no additional suffix
+    case UiIcon::BattleHitEffect: case UiIcon::BattleCriticalEffect: {
+        const int radius=id==UiIcon::BattleCriticalEffect?7:4;
+        f.fill(x+8-radius,y+14,2*radius+1,2,S::Ink);
+        f.fill(x+8,y+14-radius,2,2*radius+1,S::Ink);
+        for(int d=-radius/2;d<=radius/2;++d){
+            f.put(x+8+d,y+14+d,S::Ink);
+            f.put(x+8+d,y+14-d,S::Ink);
+        }
+        break;
+    }
+    case UiIcon::BattleCloud:
+        for(int j=3;j<20;++j)for(int i=2;i<30;++i){
+            const int a=i-15,b=j-11;
+            if(a*a*2+b*b*4<300) f.put(x+i,y+j,(a*a*2+b*b*4<220)?S::Background:S::Mid);
+        }
+        break;
+    case UiIcon::BattleStar:
+        f.fill(x+1,y+3,7,1,S::Ink);f.fill(x+4,y,1,7,S::Ink);break;
     case UiIcon::BattleHpNative:f.fill(x,y+3,7,3,S::Ink);break;
     case UiIcon::BattleActions:
         outline(f,x,y,96,32);

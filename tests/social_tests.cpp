@@ -100,6 +100,39 @@ int main() {
     pending.press(Button::Right);pending.tick(1);
     check(pending.screen()==Screen::Home && pending.socialOffer()==SocialEvent::Watts20,"deferred offer on home");
 
+    // No Sleep changes only the LCD, not access to follower offers.
+    // No background or render-loop RNG rolls: a virtual wake requires
+    // resuming after inactivity or the next deliberate button press.
+    Sequence keepAwakeRng;
+    WalkerGame noSleep(session,{},&keepAwakeRng);
+    check(noSleep.setDemoNoSleep(true),"enable no sleep");
+    noSleep.observeTime({0,0,0});noSleep.observeTime({0,1,0});noSleep.addSteps(250);
+    noSleep.tick(kWakeDisplayMs*3);
+    check(noSleep.awake() && noSleep.socialOffer()==SocialEvent::None &&
+          keepAwakeRng.draws==0,"unattended no sleep does not reroll offers");
+    noSleep.press(Button::Confirm);
+    check(noSleep.screen()==Screen::Home && noSleep.socialOffer()==SocialEvent::Watts20 &&
+          keepAwakeRng.draws==1,"first post-idle input offers rather than instantly accepting");
+    verifyFeeling(noSleep,2);
+    auto balance=noSleep.walkState().watts;
+    noSleep.press(Button::Confirm);
+    check(noSleep.walkState().watts==balance+20,"second input accepts exactly one reward");
+
+    WalkerGame resumed(session,{},&keepAwakeRng);
+    resumed.setDemoNoSleep(true);
+    resumed.observeTime({0,0,0});resumed.observeTime({0,1,0});resumed.addSteps(250);
+    const auto drawsBefore=keepAwakeRng.draws;
+    resumed.resumeNoSleep(kWakeDisplayMs-1);
+    check(resumed.socialOffer()==SocialEvent::None && keepAwakeRng.draws==drawsBefore,
+          "short foreground absence does not reroll");
+    resumed.resumeNoSleep(1);
+    check(resumed.socialOffer()==SocialEvent::Watts20 && keepAwakeRng.draws==drawsBefore+1,
+          "no sleep foreground return checks an offer after logical sleep");
+    resumed.resumeNoSleep(0);
+    check(resumed.socialOffer()==SocialEvent::Watts20 && keepAwakeRng.draws==drawsBefore+1,
+          "repeated immediate resume does not reroll");
+    verifyFeeling(resumed,2);
+
     // Full inventory falls back to watts. Clock carries seconds and rejects
     // duplicate/backward time, including a profile restart.
     session.friendship=100;WalkerGame full(session);

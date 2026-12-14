@@ -51,10 +51,18 @@ struct Runtime {
     std::array<DemoSmall,2> demoSmall{};
     std::array<std::array<DemoSmall,2>,3> demoEncounters{};
     std::array<DemoLarge,2> demoJoining{};
+    DemoSmall demoRoute{};
     bool canImportDemoArt() const noexcept {
         const auto view=session->view();
         return !session->transfer() && session->catalog()=="hgss" && view.trainerName=="DEMO" &&
             view.companion.species==1 && view.walkingPokemon;
+    }
+    int demoBackgroundId() const {
+        if(!canImportDemoArt())return 0;
+        for(const auto& course:hgss::courses())
+            if(session->routeId()==std::to_string(course.id))
+                return static_cast<int>(course.backgroundId);
+        return 0;
     }
     static constexpr std::size_t demoArtBytes=2*(kPokemonWidth*kPokemonHeight+kSmallWidth*kSmallHeight);
     bool demoArt(std::string_view text,bool apply) noexcept {
@@ -238,6 +246,32 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_demoArt(JNIEnv* e
     if(apply)runtime->game->wakeAfterLocalConfiguration();
     return nullptr;
 }
+JNIEXPORT jint JNICALL Java_org_openwalker_app_NativeWalker_demoBackgroundId(JNIEnv*,jclass) {
+    return ready()?runtime->demoBackgroundId():0;
+}
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_demoRouteArt(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
+    if(!ready() || !runtime->demoBackgroundId())
+        return env->NewStringUTF("Route art is available only for the built-in demo.");
+    auto art=runtime->session->view().sprites.route;
+    if(bytes){
+        constexpr auto count=kRouteWidth*kRouteHeight;
+        if(env->GetArrayLength(bytes)!=count)return env->NewStringUTF("Invalid route artwork size.");
+        std::array<jbyte,count> data{};
+        env->GetByteArrayRegion(bytes,0,count,data.data());
+        if(env->ExceptionCheck())return nullptr;
+        for(auto c:data)if(c!='.' && (c<'0'||c>'3'))return env->NewStringUTF("Invalid route artwork pixels.");
+        if(apply){
+            for(std::size_t i=0;i<data.size();++i)
+                runtime->demoRoute[i]=data[i]=='.'?Shade::Transparent:static_cast<Shade>(data[i]-'0');
+            art={kRouteWidth,kRouteHeight,runtime->demoRoute.data(),runtime->demoRoute.size()};
+        }
+    }
+    if(apply){
+        if(!runtime->game->setDemoRouteArt(art))return env->NewStringUTF("Unable to apply route artwork.");
+        runtime->game->wakeAfterLocalConfiguration();
+    }
+    return nullptr;
+}
 // The adapter asks the actual persisted session for identities; it never
 // infers species from a route seed or a numbered ROM archive filename.
 JNIEXPORT jintArray JNICALL Java_org_openwalker_app_NativeWalker_demoEncounterKeys(JNIEnv* env,jclass) {
@@ -281,6 +315,11 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_demoNoSleep(JNIE
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_noSleep(JNIEnv*,jclass) {
     return ready()&&runtime->game->noSleep();
+}
+JNIEXPORT void JNICALL Java_org_openwalker_app_NativeWalker_resumeNoSleep(JNIEnv*,jclass,jint awayMs) {
+    if(!ready())return;
+    runtime->time();
+    runtime->game->resumeNoSleep(static_cast<std::uint32_t>(std::clamp(awayMs,0,90000)));
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_save(JNIEnv*,jclass) {
     if(!ready()) return JNI_FALSE;

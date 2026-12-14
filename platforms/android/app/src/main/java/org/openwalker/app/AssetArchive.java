@@ -9,7 +9,7 @@ import java.util.zip.*;
 final class AssetArchive {
     static final long MAX_BYTES = 128L * 1024 * 1024;
     static final String THEME = "walker.theme.json", SOUND = "native-sound-scores.json",
-            SPRITES = "manifest.json", MUSIC = "music/pokewalker-menu.wav",
+            SPRITES = "manifest.json", ROUTES = "route-backgrounds.json", MUSIC = "music/pokewalker-menu.wav",
             MUSIC_ROOT = "pokewalker-menu.wav", MUSIC_MP3 = "music/pokewalker-menu.mp3",
             MP3_ROOT = "pokewalker-menu.mp3";
 
@@ -83,7 +83,7 @@ final class AssetArchive {
     }
 
     private static boolean hasComponent(File root) {
-        for(String name:new String[]{THEME,SOUND,SPRITES,MUSIC,MUSIC_ROOT,MUSIC_MP3,MP3_ROOT})
+        for(String name:new String[]{THEME,SOUND,SPRITES,ROUTES,MUSIC,MUSIC_ROOT,MUSIC_MP3,MP3_ROOT})
             if(new File(root,name).isFile())return true;
         return false;
     }
@@ -97,7 +97,7 @@ final class AssetArchive {
         File musicFolder=new File(out,"music");
         if(roots.contains(out) && roots.contains(musicFolder) &&
                 !new File(musicFolder,THEME).isFile() && !new File(musicFolder,SOUND).isFile() &&
-                !new File(musicFolder,SPRITES).isFile())roots.remove(musicFolder);
+                !new File(musicFolder,SPRITES).isFile() && !new File(musicFolder,ROUTES).isFile())roots.remove(musicFolder);
         if(roots.size()!=1)throw new IOException(roots.isEmpty()
                 ?"No supported OpenWalker assets found.":"ZIP contains multiple asset pack folders.");
         File root=roots.iterator().next();

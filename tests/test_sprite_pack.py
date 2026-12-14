@@ -10,6 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 from generate_placeholder_pack import generate, background, cpp_include
 from sprite_pack import import_pack, validate
+from ui_theme import slot_specs
 from build_session import artwork, parse_pack
 from box_art import box_artwork, rgba_frame, small_to_box
 from save_handler.preview import prepare
@@ -29,7 +30,7 @@ class SpritePackTests(unittest.TestCase):
             pack=generate(root/"original")
             info=validate(pack)
             self.assertEqual(info,{"species_namespace":"national","entries":493,
-                             "species":493,"assets":2966+113,"backgrounds":8,"box_entries":493,"ui_icons":113})
+                             "species":493,"assets":2966+len(slot_specs()),"backgrounds":8,"box_entries":493,"ui_icons":len(slot_specs())})
             self.assertEqual({d.name for d in pack.iterdir() if d.is_dir()},
                              {"large","small","box","ui","routes"})
             self.assertTrue((pack/"large/000-0.png").is_file() and

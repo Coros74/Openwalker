@@ -19,8 +19,8 @@ Import OpenWalker asset pack (ZIP)** and select that file directly. The app
 detects the included sprite pack, interface icons, sound effects and optional
 menu track. Missing components leave previously imported components alone.
 The demo's companion and all three current route encounter species (including
-battle and caught-Pokémon inventory art), interface and sound updates appear
-immediately. Previously imported ZIPs are remapped automatically on app
+battle and caught-Pokémon inventory art), the route background, interface and
+sound updates appear immediately. Previously imported ZIPs are remapped automatically on app
 startup. The full sprite pack and music are retained for the future graphical host picker.
 For a partial custom pack, ZIP just the desired components. Previously installed
 loose-file artwork and sound settings continue to load. No ROM or save is imported by this operation.

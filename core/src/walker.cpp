@@ -135,6 +135,13 @@ bool WalkerGame::setDemoCompanionArt(const WalkerSprites& art,std::string_view n
     companion_.name=name;
     return true;
 }
+bool WalkerGame::setDemoRouteArt(SpriteView art) noexcept {
+    if(!canSetDemoNoSleep() || trainerName_!="DEMO" || companion_.species!=1 ||
+       !art.valid() || art.width!=kRouteWidth || art.height!=kRouteHeight)
+        return false;
+    sprites_.route=art;
+    return true;
+}
 bool WalkerGame::setDemoEncounterArt(const WalkerSprites& art) noexcept {
     if(!canSetDemoNoSleep() || trainerName_!="DEMO" || companion_.species!=1 || !art.valid())
         return false;
@@ -428,6 +435,17 @@ void WalkerGame::wakeAfterLocalConfiguration() noexcept {
     holdMs_=0;
     displayMs_=kInputDisplayMs;
 }
+void WalkerGame::resumeNoSleep(std::uint32_t awayMs) noexcept {
+    if(!noSleep_ || !awake_) return;
+    displayMs_-=std::min(displayMs_,awayMs);
+    if(displayMs_!=0) return;
+    // A real wake would request exactly one social-offer check, deferred
+    // until Home when waking on another screen. No Sleep suppresses LCD
+    // blanking, not this opportunity to interact with the companion.
+    displayMs_=kWakeDisplayMs;
+    socialPending_=true;
+    checkSocialOffer();
+}
 bool WalkerGame::setDemoNoSleep(bool enabled) noexcept {
     if(!canSetDemoNoSleep()) return false;
     if(noSleep_==enabled) return true;
@@ -456,6 +474,11 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
         elapsedMs=std::min(elapsedMs,displayMs_);
         displayMs_-=elapsedMs;
         if(sleeping) { awake_=false; wakeNeedsRelease_=confirmHeld; holdMs_=0; }
+    } else {
+        // Let the logical inactivity clock expire without blanking the LCD.
+        // Wait for a real interaction/resume, rather than rolling rewards
+        // repeatedly by leaving the device unattended.
+        displayMs_-=std::min(displayMs_,elapsedMs);
     }
     batteryMs_=(batteryMs_+elapsedMs%2000u)%2000u;
     phaseMs_ = (phaseMs_ + elapsedMs % 1000u) % 1000u;
@@ -515,6 +538,12 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
 
 void WalkerGame::press(Button button) noexcept {
     if(!awake_ || battleIntroActive()) return;
+    if(noSleep_ && !displayMs_) {
+        resumeNoSleep(0);
+        // If the virtual wake reveals a feeling bubble, let the walker see
+        // it before accepting it. Otherwise the original button still works.
+        if(screen_==Screen::Home && offer_!=SocialEvent::None) return;
+    }
     displayMs_=kInputDisplayMs;
     initializeDiary(std::nullopt);
     if(screen_==Screen::Settings) {

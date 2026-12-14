@@ -112,17 +112,46 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
         message(out,inventory.slots()[game.replacementSlot()].name,"CONFIRM OR LEFT");
         return;
     }
-    hp(out,56,0,game.playerHp());
-    if(playerSmall.valid()) out.blit(playerSmall,56,8);
-    else scaleHalf(out,player,56,8);
-    const bool opponentVisible=game.phase()!=BattlePhase::Shake && game.phase()!=BattlePhase::Caught &&
-        game.phase()!=BattlePhase::Escaped;
+    const auto phase=game.phase();
+    const auto elapsed=game.animationMs();
+    int playerX=56,playerY=8,opponentX=8,opponentY=0;
+    bool impact=false, critical=false;
+    if(phase==BattlePhase::Action && game.outcome()!=BattleOutcome::Stare &&
+            game.outcome()!=BattleOutcome::Fled) {
+        // Hardware horizontal coordinates. Fit the two documented poses into
+        // the existing one-second action window without changing input/HP timing.
+        constexpr int playerTurn[][2]={{56,8},{56,8},{54,8},{52,8},{53,0},
+                                      {54,0},{55,4},{56,8},{56,8}};
+        constexpr int opponentTurn[][2]={{56,8},{56,8},{56,10},{56,12},{64,12},
+                                        {64,11},{64,10},{60,9},{56,8}};
+        const unsigned beat=(elapsed%500)*9/500;
+        const bool counter=game.outcome()==BattleOutcome::Counter;
+        const bool playerMoves=(elapsed<500)!=counter;
+        const auto& pos=playerMoves?playerTurn[beat]:opponentTurn[beat];
+        playerX=pos[0];opponentX=pos[1];
+        impact=beat==4 && (playerMoves ? game.outcome()!=BattleOutcome::Dodged : !counter);
+        critical=playerMoves && game.outcome()==BattleOutcome::Critical;
+    }
+    if(phase==BattlePhase::Escaped && elapsed<375){
+        constexpr int departure[]{8,-4,-16};
+        opponentX=departure[elapsed/125];
+    }
+    if(phase!=BattlePhase::Lost) {
+        hp(out,56,0,game.playerHp());
+        if(playerSmall.valid()) out.blit(playerSmall,playerX,playerY);
+        else scaleHalf(out,player,playerX,playerY);
+    }
+    const bool throwing=phase==BattlePhase::Shake && game.shakes()==0 && elapsed<375;
+    const bool opponentVisible=(phase!=BattlePhase::Shake || throwing) &&
+        phase!=BattlePhase::Caught && (phase!=BattlePhase::Escaped || elapsed<375);
     if(opponentVisible) {
         hp(out,8,24,game.opponentHp());
         const int group=encounterIndex(entries,game.opponent());
-        if(group>=0 && wild[group].valid()) opponentArt(out,wild[group],8,0,game.opponent().fixedFacing);
-        else drawEncounterIcon(out,8,0,game.opponent());
+        if(group>=0 && wild[group].valid())
+            opponentArt(out,wild[group],opponentX,opponentY,game.opponent().fixedFacing);
+        else drawEncounterIcon(out,opponentX,opponentY,game.opponent());
     }
+    if(impact)drawUiIcon(out,critical?UiIcon::BattleCriticalEffect:UiIcon::BattleHitEffect,40,0);
     switch(game.phase()) {
     case BattlePhase::Encounter:
         drawLcdPanel(out,32,game.opponent().name,true,false);
@@ -143,7 +172,22 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
         }
         break;
     case BattlePhase::Shake:case BattlePhase::Caught:
-        drawUiIcon(out,UiIcon::CreatureFilled,20+(game.phase()==BattlePhase::Shake?game.shakes()%2:0),12);
+        if(throwing){
+            constexpr int heights[]{20,13,8,5,8,12};
+            const auto pose=std::min(5u,elapsed/62);
+            drawUiIcon(out,UiIcon::CreatureFilled,44-int(pose)*4,heights[pose]);
+        }else if(phase==BattlePhase::Shake && game.shakes()==0 && elapsed<500){
+            drawUiIcon(out,UiIcon::BattleCloud,8,0);
+        }else{
+            constexpr int wobble[]{0,-2,0,2,0};
+            const auto pose=std::min(4u,elapsed/150);
+            drawUiIcon(out,UiIcon::CreatureFilled,20+(phase==BattlePhase::Shake?wobble[pose]:0),12);
+            if(phase==BattlePhase::Caught && elapsed<500){
+                const int pose=static_cast<int>(elapsed/125);
+                drawUiIcon(out,UiIcon::BattleStar,12-pose,10-pose*2);
+                drawUiIcon(out,UiIcon::BattleStar,28+pose,12-pose*2);
+            }
+        }
         if(game.phase()==BattlePhase::Caught) {
             drawLcdPanel(out,32,game.opponent().name,true,false);
             drawLcdMessagePanel(out,48,UiIcon::MessageBattleCaught,false,true);

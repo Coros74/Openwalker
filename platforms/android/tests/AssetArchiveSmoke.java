@@ -33,6 +33,10 @@ public final class AssetArchiveSmoke {
             File wrapped=unpack(tmp,"my pack/native-sound-scores.json","__MACOSX/my pack/.hidden");
             if(!wrapped.getName().equals("my pack") || new File(wrapped,"walker.theme.json").exists())
                 throw new AssertionError("Wrong partial pack root.");
+            File routes=unpack(tmp,"route only/route-backgrounds.json","route only/routes/wood.txt");
+            if(!routes.getName().equals("route only") || !new File(routes,"routes/wood.txt").isFile())
+                throw new AssertionError("Route-only ZIP root not retained.");
+            reject(tmp,"walker.theme.json","other/route-backgrounds.json");
             reject(tmp,"walker.theme.json","../unsafe.txt");
             reject(tmp,"walker.theme.json","WALKER.THEME.JSON");
             reject(tmp,"walker.theme.json","other/native-sound-scores.json");

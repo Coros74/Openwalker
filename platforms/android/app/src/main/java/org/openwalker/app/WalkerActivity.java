@@ -192,7 +192,7 @@ public final class WalkerActivity extends Activity {
         ArrayList<String> choices=new ArrayList<>();
         choices.add("Restore default interface icons");
         choices.add("Restore default sound effects");
-        if(NativeWalker.canImportDemoArt())choices.add("Restore default Pokémon artwork");
+        if(NativeWalker.canImportDemoArt())choices.add("Restore default Pokémon and route artwork");
         new AlertDialog.Builder(this).setTitle("Restore default assets")
                 .setItems(choices.toArray(new String[0]),(dialog,choice)->{
             switch(choice){
@@ -209,8 +209,9 @@ public final class WalkerActivity extends Activity {
             case 2:
                 if(!NativeWalker.canImportDemoArt())return;
                 new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")).delete();
-                packPrefs().edit().remove("demo").remove("sprites").apply();
-                if(NativeWalker.demoArt(null,true)==null && NativeWalker.demoEncounterArt(null,true)==null)
+                packPrefs().edit().remove("demo").remove("sprites").remove("routes").apply();
+                if(NativeWalker.demoArt(null,true)==null && NativeWalker.demoEncounterArt(null,true)==null &&
+                        NativeWalker.demoRouteArt(null,true)==null)
                     refreshAfterLocalConfiguration();
                 break;
             default:return;
@@ -234,6 +235,12 @@ public final class WalkerActivity extends Activity {
         applySavedAsset("sound",16384,NativeWalker::soundTheme);
         if(NativeWalker.canImportDemoArt()){
             applySavedAsset("demo",7680,NativeWalker::demoArt);
+            try {
+                byte[] route=AssetPack.routeFrame(savedRoutes(),NativeWalker.demoBackgroundId());
+                if(route!=null)checkAsset(NativeWalker.demoRouteArt(route,true));
+            } catch(Exception e) {
+                Toast.makeText(this,"Unable to load imported route artwork",Toast.LENGTH_LONG).show();
+            }
             // A ZIP on the previous version already retained the complete
             // sprite manifest. Resolve current encounter identities on startup,
             // not from a new route roll or a stale cached species selection.
@@ -246,6 +253,16 @@ public final class WalkerActivity extends Activity {
                 Toast.makeText(this,"Unable to load imported encounter artwork",Toast.LENGTH_LONG).show();
             }
         }
+    }
+
+    private File savedRoutes() throws java.io.IOException {
+        String routeManifest=packPrefs().getString("routes",null);
+        if(routeManifest!=null)return new File(getFilesDir(),AssetArchive.path(routeManifest));
+        // Existing ZIP imports already retained the manifest beside the sprites.
+        String spriteManifest=packPrefs().getString("sprites",null);
+        if(spriteManifest==null)return null;
+        File previous=new File(new File(getFilesDir(),AssetArchive.path(spriteManifest)).getParentFile(),AssetArchive.ROUTES);
+        return previous.isFile()?previous:null;
     }
 
     private interface AssetApply { String run(byte[] bytes, boolean apply); }
@@ -271,6 +288,7 @@ public final class WalkerActivity extends Activity {
         // JNI calls stay on the main looper. Pass the immutable session's
         // actual three encounter keys to the archive-validation worker.
         int[] keys=NativeWalker.demoEncounterKeys();
+        int backgroundId=NativeWalker.demoBackgroundId();
         new Thread(()->{
             File staging=null;
             try {
@@ -285,8 +303,9 @@ public final class WalkerActivity extends Activity {
                 }
                 byte[] encounterArt=pack.sprites!=null && keys!=null?
                         AssetPack.encounterFrames(pack.sprites,keys):null;
+                byte[] routeArt=AssetPack.routeFrame(pack.routes,backgroundId);
                 File ready=staging;
-                ui.post(()->finishPack(ready,pack,keys,encounterArt));
+                ui.post(()->finishPack(ready,pack,keys,encounterArt,backgroundId,routeArt));
             } catch(Exception e) {
                 if(staging!=null) discardStage(staging);
                 ui.post(()->{
@@ -299,13 +318,16 @@ public final class WalkerActivity extends Activity {
         }).start();
     }
 
-    private void finishPack(File staging,AssetPack pack,int[] keys,byte[] encounterArt) {
+    private void finishPack(File staging,AssetPack pack,int[] keys,byte[] encounterArt,int backgroundId,byte[] routeArt) {
         boolean published=false, keepStage=false;
         try {
             if(isFinishing() || isDestroyed())return;
             boolean useDemo=pack.demo!=null && NativeWalker.canImportDemoArt();
             boolean useEncounters=encounterArt!=null &&
                     java.util.Arrays.equals(keys,NativeWalker.demoEncounterKeys());
+            boolean useRoute=backgroundId!=0 && backgroundId==NativeWalker.demoBackgroundId() && pack.routes!=null;
+            File previousRoutes=savedRoutes();
+            if(useRoute)checkAsset(NativeWalker.demoRouteArt(routeArt,false));
             if(useEncounters)checkAsset(NativeWalker.demoEncounterArt(encounterArt,false));
             if(pack.theme!=null)checkAsset(NativeWalker.theme(pack.theme,false));
             if(pack.sound!=null)checkAsset(NativeWalker.soundTheme(pack.sound,false));
@@ -332,6 +354,12 @@ public final class WalkerActivity extends Activity {
                     applied.add("sprite pack ("+(useDemo?"Bulbasaur and ":"")+matched+"/3 route encounters applied)");
                 }else applied.add(useDemo?"sprite pack (Bulbasaur applied)":"sprite pack (saved for the Pokémon picker)");
             }
+            if(pack.routes!=null){
+                next.putString("routes",assetRelative(pack.routes));
+                applied.add(routeArt!=null && useRoute?"route background":"route backgrounds (saved)");
+            } else if(previousRoutes!=null) {
+                next.putString("routes",assetRelative(previousRoutes));
+            }
             if(useDemo) next.putString("demo",assetRelative(demoFile));
             if(pack.music!=null){
                 next.putString("music",assetRelative(pack.music));
@@ -355,6 +383,7 @@ public final class WalkerActivity extends Activity {
             if(pack.sound!=null){checkAsset(NativeWalker.soundTheme(pack.sound,true));releaseAudio();}
             if(useDemo)checkAsset(NativeWalker.demoArt(pack.demo,true));
             if(useEncounters)checkAsset(NativeWalker.demoEncounterArt(encounterArt,true));
+            if(useRoute)checkAsset(NativeWalker.demoRouteArt(routeArt,true));
             refreshAfterLocalConfiguration();
             new AlertDialog.Builder(this).setTitle("Asset pack imported")
                     .setMessage(String.join("\n",applied)).setPositiveButton("OK",null).show();
@@ -527,7 +556,13 @@ public final class WalkerActivity extends Activity {
         held = false;
         // With No Sleep, backgrounded time must not consume a radar/battle
         // interaction window while the user cannot see the app.
-        if(refreshOnResume || NativeWalker.noSleep())lastFrame=SystemClock.elapsedRealtime();
+        boolean noSleep=NativeWalker.noSleep();
+        if(refreshOnResume || noSleep){
+            long now=SystemClock.elapsedRealtime();
+            if(noSleep && !refreshOnResume)
+                NativeWalker.resumeNoSleep((int)Math.min(90000,Math.max(0,now-lastFrame)));
+            lastFrame=now;
+        }
         refreshOnResume=false;
         readBattery();
         lastBattery = SystemClock.elapsedRealtime();

@@ -39,6 +39,21 @@ public class AndroidSmoke {
         check(pixels[6*96+7]==before);
         check(NativeWalker.canImportDemoArt());
         int[] defaultArt=pixels.clone();
+        check(NativeWalker.demoBackgroundId()==1); // Refreshing Field uses variant 1
+        byte[] route="3".repeat(768).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        check(NativeWalker.demoRouteArt(route,false)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(java.util.Arrays.equals(defaultArt,pixels));
+        check(NativeWalker.demoRouteArt(route,true)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[24*96]==0xff273027); // route begins at (0, 24)
+        route[0]='x';
+        check(NativeWalker.demoRouteArt(route,true)!=null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(pixels[24*96]==0xff273027);
+        check(NativeWalker.demoRouteArt(null,true)==null);
+        check(NativeWalker.frame(0,false,pixels));
+        check(java.util.Arrays.equals(defaultArt,pixels));
         byte[] art="3".repeat(7680).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         check(NativeWalker.demoArt(art,false)==null);
         check(NativeWalker.frame(0,false,pixels));

@@ -6,6 +6,11 @@ constexpr int responses[5][3]={{45,35,20},{40,30,30},{50,40,10},{60,30,10},{20,3
 constexpr int capture[4]={97,79,66,56};
 constexpr std::uint32_t actionMs=1000, shakeMs=750;
 }
+std::uint32_t BattleGame::animationMs() const noexcept {
+    if (phase_==BattlePhase::Action) return actionMs-remaining_;
+    if (phase_==BattlePhase::Shake) return shakeMs-remaining_;
+    return resultMs_;
+}
 void BattleGame::begin(Encounter opponent) noexcept {
     *this=BattleGame{};
     opponent_=opponent;
@@ -71,6 +76,8 @@ void BattleGame::tick(std::uint32_t elapsedMs, WalkState& walk, RandomSource& rn
         if (phase_==BattlePhase::Action) finishAction(walk);
         else advanceShake(rng);
     }
+    if (phase_==BattlePhase::Caught || phase_==BattlePhase::Escaped)
+        resultMs_+=std::min(elapsedMs,1000u-resultMs_);
     // The hardware advances its random source even when awaiting an action.
     if (phase_==BattlePhase::Choose) {
         auto units=static_cast<std::uint64_t>(elapsedMs)*32u+idleFraction_;

@@ -11,7 +11,7 @@ import java.util.*;
 final class AssetPack {
     final File root;
     final byte[] theme, sound, demo;
-    final File sprites, music;
+    final File sprites, routes, music;
     private final Set<File> retained = new HashSet<>();
 
     AssetPack(File root) throws Exception {
@@ -26,6 +26,9 @@ final class AssetPack {
         if(manifestDoc!=null && sprites==null && theme==null)
             throw new IOException("No playable sprite or interface theme in manifest.json.");
         demo = sprites == null ? null : validateSprites();
+        File routesFile=new File(root,AssetArchive.ROUTES);
+        routes=routesFile.isFile()?routesFile:null;
+        if(routes!=null)validateRoutes();
         File track=null;
         for(String path:new String[]{AssetArchive.MUSIC,AssetArchive.MUSIC_ROOT,AssetArchive.MUSIC_MP3,AssetArchive.MP3_ROOT}){
             File file=new File(root,path);
@@ -119,24 +122,37 @@ final class AssetPack {
         JSONObject ui=doc.optJSONObject("ui");
         if (doc.has("ui") && ui==null) throw new IOException("Invalid UI mapping.");
         if (ui!=null) for (Iterator<String> keys=ui.keys(); keys.hasNext();) asset(label(ui,keys.next(),240));
-        if (new File(root,"route-backgrounds.json").exists()) {
-            JSONObject routes = json("route-backgrounds.json",1024*1024);
-            number(routes,"schema",1,1);
-            label(routes,"catalog",80);
-            JSONObject backgrounds=routes.getJSONObject("backgrounds");
-            if(backgrounds.length()>8192)throw new IOException("Too many route backgrounds.");
-            for (Iterator<String> keys=backgrounds.keys(); keys.hasNext();){
-                String key=keys.next();
-                if(!validLabel(key,80))throw new IOException("Invalid route background identifier.");
-                frame(assets,label(backgrounds,key,240),"small");
-            }
-        }
         if (base==null) return null;
         for (String kind:new String[]{"large","small"})
             for(int i=0;i<2;i++) if(!base.getJSONArray(kind).getString(i).endsWith(".txt"))return null;
         byte[] demo=DemoSpritePack.frames((path,limit)->AssetArchive.read(asset(path),limit),base);
         if(demo.length!=7680)throw new IOException("Incorrect demo frame length.");
         return demo;
+    }
+
+    private void validateRoutes() throws Exception {
+        JSONObject doc=json(AssetArchive.ROUTES,1024*1024);
+        number(doc,"schema",1,1);
+        label(doc,"catalog",80);
+        JSONObject backgrounds=doc.getJSONObject("backgrounds");
+        if(backgrounds.length()>8192)throw new IOException("Too many route backgrounds.");
+        Set<String> validated=new HashSet<>();
+        for(Iterator<String> keys=backgrounds.keys();keys.hasNext();){
+            String key=keys.next();
+            if(!validLabel(key,80))throw new IOException("Invalid route background identifier.");
+            frame(validated,label(backgrounds,key,240),"small");
+        }
+    }
+
+    static byte[] routeFrame(File routes,int backgroundId) throws Exception {
+        if(routes==null || backgroundId==0)return null;
+        JSONObject doc=new JSONObject(new String(AssetArchive.read(routes,1024*1024),StandardCharsets.UTF_8));
+        number(doc,"schema",1,1);
+        if(!"hgss".equals(label(doc,"catalog",80)))return null;
+        JSONObject backgrounds=doc.getJSONObject("backgrounds");
+        String key=Integer.toString(backgroundId);
+        if(!backgrounds.has(key))return null;
+        return readFrame(routes.getParentFile(),label(backgrounds,key,240),32,24);
     }
 
     /**

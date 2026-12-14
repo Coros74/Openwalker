@@ -138,8 +138,8 @@ roots are rejected. No new manifest or new proprietary format is required.
   assets are validated in private staging storage before switching selections.
   Missing components preserve the import already installed. The demo's
   Bulbasaur artwork, the current three route encounters (including battle,
-  existing/new catches and a joining companion), icon theme and sound effects
-  apply immediately. Manifest selection uses species ID plus optional
+  existing/new catches and a joining companion), route background, icon theme
+  and sound effects apply immediately. Manifest selection uses species ID plus optional
   form/gender/shiny specificity independently for each frame size; missing
   entries fall back to the session artwork. Earlier imported ZIPs work on
   restart, without re-extraction. The full sprites/box icons/routes and

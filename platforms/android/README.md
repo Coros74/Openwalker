@@ -180,6 +180,8 @@ active. It uses the exact identities of the three preselected encounter
 records in the saved walk, not file numbers or a new encounter roll.
 Battle, capture/inventory and joining-companion displays use matching
 frames; missing species or variants fall back to the session artwork.
+The demo also uses the imported background for its active course from
+`route-backgrounds.json`, both on the walking screen and in Dowsing.
 Previously installed ZIPs are remapped on startup without reimporting.
 The full sprite pack and
 optional menu WAV are saved for the future Pokémon picker. The menu music is
