@@ -72,12 +72,13 @@ int main(int argc,char** argv) {
     check(game.radar().visiblePatch()==1,"deterministic radar patch");
     game.press(Button::Right);game.press(Button::Confirm);game.tick(500);
     check(game.screen()==Screen::Battle && game.battle().opponent().species==50005,"custom encounter battle");
-    game.draw(fb);
+    game.tick(kBattleIntroMs);game.draw(fb);
     match=false;
-    auto wild=view.sprites.wildSmall[2][0];
-    for(int y=0;y<20 && !match;++y) for(int x=0;x<32;++x) {
+    auto wild=view.sprites.wildSmall[2][game.pokemonFrame()];
+    for(int y=0;y<24 && !match;++y) for(int x=0;x<32;++x) {
         const auto shade=wild.pixels[y*32+x];
-        if(shade==Shade::Light && fb.at(8+x,28+y)==shade){match=true;break;}
+        const auto dx=view.encounters[2].fixedFacing?x:31-x;
+        if(shade==Shade::Light && fb.at(8+dx,y)==shade){match=true;break;}
     }
     check(match,"wild custom sprite rendered");
     game.press(Button::Confirm);game.press(Button::Confirm);game.tick(2250);game.press(Button::Confirm);

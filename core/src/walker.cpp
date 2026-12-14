@@ -187,7 +187,7 @@ bool WalkerGame::restore(const WalkerCheckpoint& saved) noexcept {
     diary_=saved.diary; peers_=saved.peer; activePeer_={}; peerOffer_.reset(); peerGift_={}; peerMs_=0; friendPage_=0; stepCapRewardUnlocked_=saved.stepCapRewardUnlocked; trainerPage_=TrainerPage::Card;
     socialPending_=false; offer_=socialEvent_=SocialEvent::None; offerMs_=0; socialPage_=socialVariant_=0; socialItem_=0;
     motionMs_=0; resetHomeMotion(); wasHome_=true;
-    dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};
+    dowsing_=DowsingGame{}; radar_=RadarGame{}; battle_=BattleGame{};battleIntroMs_=kBattleIntroMs;
     screen_=Screen::Home; menuMessage_=MenuMessage::None;
     selected_=historyPage_=inventoryPage_=settingsSelected_=0; phaseMs_=0; batteryMs_=0;
     settingsPage_=SettingsPage::Select; awake_=true; wakeNeedsRelease_=false;
@@ -479,13 +479,21 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
         const auto patch=radar_.visiblePatch();
         radar_.tick(elapsedMs,random());
         if (radar_.phase()==RadarPhase::Battle) {
-            battle_.begin(radar_.encounter()); screen_=Screen::Battle;
-            if(!sleeping)sound(SoundCue::BattleEncounter);
+            battle_.begin(radar_.encounter());screen_=Screen::Battle;battleIntroMs_=0;
         } else if(!sleeping && before!=radar_.phase() && radar_.phase()==RadarPhase::Escaped)
             sound(SoundCue::Escape);
         else if(!sleeping && radar_.visiblePatch()>=0 && (patch!=radar_.visiblePatch()||before!=radar_.phase()))
             sound(SoundCue::RadarResponse);
     } else if (screen_ == Screen::Battle) {
+        // Entry is purely timed presentation, not an extra battle or RNG roll.
+        // No action is accepted until the encounter name/message is visible.
+        if(battleIntroActive()) {
+            const auto before=battleIntroMs_;
+            battleIntroMs_+=std::min(elapsedMs,kBattleIntroMs-battleIntroMs_);
+            if(!sleeping && before<kBattleCurtainCloseMs && battleIntroMs_>=kBattleCurtainCloseMs)
+                sound(SoundCue::BattleEncounter);
+            return;
+        }
         const auto before=battle_.phase();
         battle_.tick(elapsedMs,walk_,random());
         if(before!=BattlePhase::Lost && battle_.phase()==BattlePhase::Lost)
@@ -499,7 +507,7 @@ void WalkerGame::tick(std::uint32_t elapsedMs, bool confirmHeld) noexcept {
 }
 
 void WalkerGame::press(Button button) noexcept {
-    if(!awake_) return;
+    if(!awake_ || battleIntroActive()) return;
     displayMs_=kInputDisplayMs;
     initializeDiary(std::nullopt);
     if(screen_==Screen::Settings) {
@@ -829,10 +837,13 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         drawRadar(out,radar_,pokemonFrame()); break;
     case Screen::Battle:
         {
-            const auto frame=static_cast<std::size_t>(pokemonFrame());
+            const bool intro=battleIntroActive();
+            const auto frame=static_cast<std::size_t>(intro?(battleIntroMs_/kBattleIntroFrameMs)%2:pokemonFrame());
             std::array<SpriteView,3> wild{};
             for(std::size_t i=0;i<wild.size();++i) wild[i]=sprites_.wildSmall[i][frame];
-            drawBattle(out,battle_,largeArt(frame),captures_,smallArt(frame),wild,encounters_);
+            if(intro)drawBattleIntro(out,radar_,battle_,battleIntroMs_,static_cast<int>(frame),
+                largeArt(frame),smallArt(frame),wild,encounters_);
+            else drawBattle(out,battle_,largeArt(frame),captures_,smallArt(frame),wild,encounters_);
         }
         break;
     case Screen::Settings: {

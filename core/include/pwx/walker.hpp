@@ -112,6 +112,7 @@ public:
     const DowsingGame& dowsing() const noexcept { return dowsing_; }
     const ItemInventory& inventory() const noexcept { return inventory_; }
     const RadarGame& radar() const noexcept { return radar_; }
+    bool battleIntroActive() const noexcept { return screen_==Screen::Battle && battleIntroMs_<kBattleIntroMs; }
     const BattleGame& battle() const noexcept { return battle_; }
     const CaptureInventory& captures() const noexcept { return captures_; }
     MenuMessage menuMessage() const noexcept { return menuMessage_; }
@@ -175,6 +176,7 @@ private:
     std::uint8_t friendship_=70;
     RadarGame radar_;
     BattleGame battle_;
+    std::uint32_t battleIntroMs_=kBattleIntroMs;
     CaptureInventory captures_;
     MenuMessage menuMessage_ = MenuMessage::None;
     Screen screen_ = Screen::Home;

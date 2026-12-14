@@ -176,8 +176,12 @@ message rasters are supported as well. The local theme includes optional
 19 minigame message slots; the renderer adds their borders. Dynamic item
 and creature names come from the current session. Previous themes continue
 to load using independently drawn fallback graphics for the new slots.
-This is a visual pass, not a new battle/loot RNG or a reproduction of every
-original transitional animation.
+This is a visual pass, not a new battle/loot RNG. The Radar-to-battle entrance
+now closes the LCD in four 8-pixel steps, opens on the walking creature,
+then slides the wild creature in from the left before showing its name and
+HP. The approximately 3.25-second presentation follows the recorded
+physical walker sequence; input is ignored until the encounter is ready.
+The animation does not change encounter selection, reward logic, or save data.
 
 Coordinates and assets were cross-checked against physical reference
 photos, the reconstructed [battle](https://github.com/lumirth/pw/blob/6dc7bc09950078fa3fe0dffa4dae34e9549a99da/src/application/pw_battle.c),

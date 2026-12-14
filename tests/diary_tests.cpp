@@ -26,7 +26,7 @@ void openBattle(WalkerGame& g) {
     g.press(Button::Right);g.press(Button::Confirm);
     check(g.screen()==Screen::Radar,"radar menu");
     g.press(Button::Confirm);g.tick(500);check(g.screen()==Screen::Battle,"battle transition");
-    g.press(Button::Confirm);
+    g.tick(kBattleIntroMs);g.press(Button::Confirm);
 }
 void openTrainer(WalkerGame& g) {
     g.press(Button::Confirm);g.press(Button::Right);g.press(Button::Confirm);

@@ -133,8 +133,29 @@ int main() {
     check(game.screen()==Screen::Radar && game.walkState().watts==0,"radar opened through menu");
     Framebuffer fb; game.draw(fb);
     game.press(Button::Confirm); game.tick(500);
-    check(game.screen()==Screen::Battle,"battle automatically opens");
+    check(game.screen()==Screen::Battle && game.battleIntroActive(),"battle entrance automatically opens");
+    const auto rngBefore=integrated.index;
     game.draw(fb);
+    check(fb.at(0,0)==Shade::Ink && fb.at(95,7)==Shade::Ink && fb.at(95,56)==Shade::Ink &&
+        fb.at(0,8)==Shade::Background,"first 8-pixel curtain bars");
+    game.press(Button::Confirm);game.press(Button::Left);
+    check(game.battle().phase()==BattlePhase::Encounter && integrated.index==rngBefore,"entrance ignores gameplay input");
+    game.tick(250);game.draw(fb);
+    check(fb.at(0,15)==Shade::Ink && fb.at(0,16)==Shade::Background,"curtain advances in 8-pixel steps");
+    game.tick(500);game.draw(fb);
+    for(auto shade:fb.pixels())check(shade==Shade::Ink,"fully closed LCD");
+    game.tick(250);game.draw(fb);
+    check(fb.at(0,23)==Shade::Ink && fb.at(0,24)==Shade::Background,"opening curtain reveals battle");
+    game.tick(750);game.draw(fb);
+    check(fb.at(0,0)==Shade::Background && fb.at(0,63)==Shade::Background &&
+        fb.at(8,27)==Shade::Background,"player appears before opponent HP");
+    game.tick(750);game.draw(fb);
+    check(game.battleIntroActive() && fb.at(0,32)==Shade::Background,"wild entrance precedes name panel");
+    game.tick(749);game.press(Button::Confirm);
+    check(game.battleIntroActive() && game.battle().phase()==BattlePhase::Encounter,"last animation millisecond does not accept action");
+    game.tick(1);game.draw(fb);
+    check(!game.battleIntroActive() && fb.at(0,32)==Shade::Ink && integrated.index==rngBefore,
+        "ready encounter message appears with no extra RNG draws");
     game.press(Button::Confirm); game.press(Button::Confirm); game.tick(2250); game.draw(fb);
     game.press(Button::Confirm);
     check(game.screen()==Screen::Home && game.captures().count()==1 && game.inventory().count()==0,"capture separate from items");

@@ -1,6 +1,7 @@
 #include "pwx/radar_view.hpp"
 #include "pwx/ui_theme.hpp"
 #include <cstdio>
+#include <algorithm>
 namespace pwx {
 namespace {
 void center(Framebuffer& out,int y,std::string_view text) noexcept {
@@ -59,9 +60,40 @@ void drawRadar(Framebuffer& out,const RadarGame& game,int frame) noexcept {
         }
     }
     switch(game.phase()) {
-    case RadarPhase::Reveal: drawLcdMessagePanel(out,48,UiIcon::MessageRadarResponse);break;
+    case RadarPhase::Reveal:case RadarPhase::Battle: drawLcdMessagePanel(out,48,UiIcon::MessageRadarResponse);break;
     case RadarPhase::Escaped: drawLcdMessagePanel(out,48,UiIcon::MessageRadarEscape);break;
     default: drawLcdMessagePanel(out,48,UiIcon::MessageRadarSearch);break;
+    }
+}
+void drawBattleIntro(Framebuffer& out,const RadarGame& radar,const BattleGame& battle,
+    std::uint32_t elapsedMs,int frame,SpriteView player,SpriteView playerSmall,
+    const std::array<SpriteView,3>& wild,const SessionEncounters& entries) noexcept {
+    int bands=0;
+    if(elapsedMs<kBattleCurtainCloseMs) {
+        // Previous grass scene closes in four full-width 8-pixel bands.
+        drawRadar(out,radar,frame);
+        bands=8*(1+static_cast<int>(elapsedMs/kBattleIntroFrameMs));
+    } else {
+        out.clear();
+        hp(out,56,0,battle.playerHp());
+        if(playerSmall.valid())out.blit(playerSmall,56,8);
+        else scaleHalf(out,player,56,8);
+        const auto openedFrame=(elapsedMs-kBattleCurtainCloseMs)/kBattleIntroFrameMs;
+        if(openedFrame<3) bands=8*(3-static_cast<int>(openedFrame));
+        if(elapsedMs>=kBattleOpponentEnterMs) {
+            // Three quarter-second poses: partly off-screen, near edge, and
+            // final battle position. HP/name wait for the entrance to end.
+            constexpr std::array<int,3> positions{-16,-4,8};
+            const auto step=std::min<std::size_t>((elapsedMs-kBattleOpponentEnterMs)/kBattleIntroFrameMs,2);
+            const int x=positions[step];
+            const int group=encounterIndex(entries,battle.opponent());
+            if(group>=0 && wild[group].valid())opponentArt(out,wild[group],x,0,battle.opponent().fixedFacing);
+            else drawEncounterIcon(out,x,0,battle.opponent());
+        }
+    }
+    if(bands>0) {
+        out.fill(0,0,96,bands,Shade::Ink);
+        out.fill(0,64-bands,96,bands,Shade::Ink);
     }
 }
 void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,

@@ -3,6 +3,12 @@
 #include "pwx/encounter.hpp"
 #include "pwx/walk_state.hpp"
 namespace pwx {
+// Presentation-only entrance timing, derived from the physical LCD sequence:
+// four 250ms closing steps, six opening/player frames, three entrance frames.
+constexpr std::uint32_t kBattleIntroFrameMs=250;
+constexpr std::uint32_t kBattleCurtainCloseMs=4*kBattleIntroFrameMs;
+constexpr std::uint32_t kBattleOpponentEnterMs=10*kBattleIntroFrameMs;
+constexpr std::uint32_t kBattleIntroMs=13*kBattleIntroFrameMs;
 enum class BattlePhase { Idle, Encounter, Choose, Action, Shake, Caught, Escaped, Lost, Replace, Complete };
 enum class BattleOutcome { None, Hit, Critical, Dodged, Counter, Stare, Fled, Fainted, Defeated, Caught };
 class BattleGame {

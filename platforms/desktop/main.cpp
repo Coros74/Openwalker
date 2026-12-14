@@ -467,7 +467,10 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
             game.tick(500);
             ok = ok && game.screen()==pwx::Screen::Battle;
             game.draw(framebuffer);
-            ok = ok && render(renderer,texture,framebuffer);
+            ok = ok && render(renderer,texture,framebuffer) && game.battleIntroActive();
+            game.tick(pwx::kBattleIntroMs);
+            game.draw(framebuffer);
+            ok = ok && render(renderer,texture,framebuffer) && !game.battleIntroActive();
             ok = ok && pushKey(SDLK_RETURN) && pushKey(SDLK_RETURN);
             while (const auto button=controller.poll()) game.press(*button);
             game.tick(2250);
