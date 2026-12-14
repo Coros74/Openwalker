@@ -137,9 +137,14 @@ roots are rejected. No new manifest or new proprietary format is required.
 - Android: Settings gear → **Import OpenWalker asset pack (ZIP)**. Supported
   assets are validated in private staging storage before switching selections.
   Missing components preserve the import already installed. The demo's
-  Bulbasaur artwork, icon theme and sound effects apply immediately; the
-  remaining sprites/box icons/routes and optional menu track are saved for
-  the future graphical picker. An activated walk retains its pinned art.
+  Bulbasaur artwork, the current three route encounters (including battle,
+  existing/new catches and a joining companion), icon theme and sound effects
+  apply immediately. Manifest selection uses species ID plus optional
+  form/gender/shiny specificity independently for each frame size; missing
+  entries fall back to the session artwork. Earlier imported ZIPs work on
+  restart, without re-extraction. The full sprites/box icons/routes and
+  optional menu track are saved for the future graphical picker. An activated
+  walk retains its pinned art.
   Loose JSON and folder imports remain available.
 - PC host tools (Python 3.10+): validate/install all recognized components
   with one command, into a new local directory:

@@ -9,6 +9,9 @@ final class NativeWalker {
     static native String soundTheme(byte[] document, boolean apply);
     static native boolean canImportDemoArt();
     static native String demoArt(byte[] data, boolean apply);
+    // Three quads: species, form, gender, shiny; exact current demo session.
+    static native int[] demoEncounterKeys();
+    static native String demoEncounterArt(byte[] data, boolean apply);
     static native boolean canSetDemoNoSleep();
     static native boolean demoNoSleep(boolean enabled);
     static native boolean noSleep();

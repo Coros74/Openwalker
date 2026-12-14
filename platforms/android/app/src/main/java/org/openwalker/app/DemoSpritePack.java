@@ -65,19 +65,7 @@ final class DemoSpritePack {
 
     static void appendFrame(Reader reader,ByteArrayOutputStream output,String path,int width,int height) throws IOException {
         if(!path.endsWith(".txt"))throw new IOException("Expected canonical .txt indexed sprite: "+path);
-        String text=new String(reader.read(path,8192),StandardCharsets.US_ASCII);
-        String[] lines=text.split("\\r?\\n",-1);
-        int count=lines.length;
-        if(count>0 && lines[count-1].isEmpty())--count;
-        if(count!=height)throw new IOException("Incorrect sprite height: "+path);
-        for(int y=0;y<height;++y){
-            if(lines[y].length()!=width)throw new IOException("Incorrect sprite width: "+path);
-            for(int x=0;x<width;++x){
-                char c=lines[y].charAt(x);
-                if(c!='.' && (c<'0'||c>'3'))throw new IOException("Invalid pixel: "+path);
-                output.write(c);
-            }
-        }
+        output.write(SpeciesArt.indexedText(reader.read(path,8192),path,width,height));
     }
 
     byte[] bulbasaur() throws Exception {

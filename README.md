@@ -18,8 +18,10 @@ The Extractor defaults to a portable ZIP. On Android, choose **Settings (⚙) �
 Import OpenWalker asset pack (ZIP)** and select that file directly. The app
 detects the included sprite pack, interface icons, sound effects and optional
 menu track. Missing components leave previously imported components alone.
-The Bulbasaur demo, interface and sound updates appear immediately; the full
-sprite pack and music are retained for the future graphical host picker.
+The demo's companion and all three current route encounter species (including
+battle and caught-Pokémon inventory art), interface and sound updates appear
+immediately. Previously imported ZIPs are remapped automatically on app
+startup. The full sprite pack and music are retained for the future graphical host picker.
 Separate JSON and folder imports still work. No ROM or save is imported by
 this operation.
 

@@ -139,6 +139,74 @@ final class AssetPack {
         return demo;
     }
 
+    /**
+     * Read the installed canonical manifest and choose art for the actual
+     * current native session. Works with an earlier imported ZIP after an
+     * app update/restart: the complete pack was retained already.
+     */
+    static byte[] encounterFrames(File manifest,int[] keys) throws Exception {
+        JSONObject doc=new JSONObject(new String(AssetArchive.read(manifest,1024*1024),StandardCharsets.UTF_8));
+        number(doc,"schema",1,1);
+        // HGSS demo stores National Dex species IDs; never interpret a
+        // different content namespace with the same numeric identifiers.
+        if(!"national".equals(label(doc,"species_namespace",80)))return new byte[]{0};
+        JSONArray records=doc.getJSONArray("entries");
+        if(records.length()<1 || records.length()>8192)throw new IOException("Invalid sprite manifest entry count.");
+        List<SpeciesArt.Entry> selectors=new ArrayList<>();
+        for(int i=0;i<records.length();++i){
+            JSONObject entry=records.getJSONObject(i);
+            int species=number(entry,"species",1,65535);
+            int form=entry.has("form")?number(entry,"form",0,255):-1;
+            int gender=entry.has("gender")?number(entry,"gender",0,255):-1;
+            int shiny=-1;
+            if(entry.has("shiny")){
+                if(!(entry.get("shiny") instanceof Boolean))throw new IOException("Invalid shiny selector.");
+                shiny=entry.getBoolean("shiny")?1:0;
+            }
+            selectors.add(new SpeciesArt.Entry(species,form,gender,shiny,paths(entry,"small"),paths(entry,"large")));
+        }
+        return SpeciesArt.encounterFrames(selectors,keys,
+                (path,width,height)->readFrame(manifest.getParentFile(),path,width,height));
+    }
+
+    private static String[] paths(JSONObject entry,String kind) throws Exception {
+        if(!entry.has(kind))return null;
+        JSONArray pair=entry.getJSONArray(kind);
+        if(pair.length()!=2)throw new IOException("Expected two "+kind+" frames.");
+        String[] paths=new String[2];
+        for(int frame=0;frame<2;frame++){
+            Object value=pair.get(frame);
+            if(!(value instanceof String))throw new IOException("Invalid sprite path.");
+            paths[frame]=AssetArchive.path((String)value);
+        }
+        return paths;
+    }
+
+    private static byte[] readFrame(File root,String path,int width,int height) throws IOException {
+        File file=new File(root,AssetArchive.path(path));
+        if(!file.isFile() || file.length()>2*1024*1024)throw new IOException("Missing or oversized sprite: "+path);
+        if(path.endsWith(".txt"))return SpeciesArt.indexedText(AssetArchive.read(file,8192),path,width,height);
+        if(!path.endsWith(".png"))throw new IOException("Unsupported sprite format: "+path);
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inJustDecodeBounds=true;
+        BitmapFactory.decodeFile(file.toString(),opts);
+        if(opts.outWidth!=width || opts.outHeight!=height || !"image/png".equals(opts.outMimeType))
+            throw new IOException("Invalid sprite PNG: "+path);
+        android.graphics.Bitmap bitmap=BitmapFactory.decodeFile(file.toString());
+        if(bitmap==null)throw new IOException("Unable to decode sprite: "+path);
+        try {
+            if(bitmap.getWidth()!=width || bitmap.getHeight()!=height)throw new IOException("Invalid sprite size.");
+            int[] rgba=new int[width*height];
+            bitmap.getPixels(rgba,0,width,0,0,width,height);
+            byte[] pixels=new byte[rgba.length];
+            for(int i=0;i<rgba.length;++i){
+                int c=rgba[i],a=c>>>24,r=(c>>>16)&255,g=(c>>>8)&255,b=c&255;
+                pixels[i]=(byte)(a<128?'.':'0'+3-Math.min(3,(299*r+587*g+114*b)*4/256000));
+            }
+            return pixels;
+        }finally{bitmap.recycle();}
+    }
+
     private static boolean validLabel(String value,int limit){
         return !value.isEmpty() && value.length()<=limit &&
                 value.chars().allMatch(c->c>=32 && c<=126);

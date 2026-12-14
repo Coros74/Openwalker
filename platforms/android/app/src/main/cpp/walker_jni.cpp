@@ -49,6 +49,8 @@ struct Runtime {
     using DemoSmall=std::array<Shade,kSmallWidth*kSmallHeight>;
     std::array<DemoLarge,2> demoLarge{};
     std::array<DemoSmall,2> demoSmall{};
+    std::array<std::array<DemoSmall,2>,3> demoEncounters{};
+    std::array<DemoLarge,2> demoJoining{};
     bool canImportDemoArt() const noexcept {
         const auto view=session->view();
         return !session->transfer() && session->catalog()=="hgss" && view.trainerName=="DEMO" &&
@@ -69,6 +71,42 @@ struct Runtime {
         for(unsigned f=0;f<2;++f){fill(demoLarge[f]);art.pokemon[f]={kPokemonWidth,kPokemonHeight,demoLarge[f].data(),demoLarge[f].size()};}
         for(unsigned f=0;f<2;++f){fill(demoSmall[f]);art.small[f]={kSmallWidth,kSmallHeight,demoSmall[f].data(),demoSmall[f].size()};}
         return game->setDemoCompanionArt(art,"BULBASAUR");
+    }
+    // One bit per present pair: A, B and C small sprites, then C large
+    // sprites for the empty-walker joining event. Absent pairs retain the
+    // original session artwork. This is device-local appearance only.
+    static constexpr std::size_t demoEncounterBytes=1+6*kSmallWidth*kSmallHeight+2*kPokemonWidth*kPokemonHeight;
+    bool demoEncounterArt(std::string_view text,bool apply) noexcept {
+        if(!canImportDemoArt())return false;
+        auto art=session->view().sprites;
+        if(text.empty())return !apply || game->setDemoEncounterArt(art);
+        const auto flags=static_cast<unsigned char>(text.front());
+        if(flags&~15u)return false;
+        std::size_t expected=1;
+        for(unsigned i=0;i<3;++i)if(flags&(1u<<i))expected+=2*kSmallWidth*kSmallHeight;
+        if(flags&8u)expected+=2*kPokemonWidth*kPokemonHeight;
+        if(text.size()!=expected)return false;
+        for(std::size_t i=1;i<text.size();++i)
+            if(text[i]!='.' && (text[i]<'0'||text[i]>'3'))return false;
+        if(!apply)return true;
+        std::size_t offset=1;
+        const auto fill=[&](auto& dst){
+            for(auto& p:dst){const char c=text[offset++];p=c=='.'?Shade::Transparent:static_cast<Shade>(c-'0');}
+        };
+        for(unsigned group=0;group<3;++group){
+            if(!(flags&(1u<<group)))continue;
+            for(unsigned frame=0;frame<2;++frame){
+                auto& pixels=demoEncounters[group][frame];
+                fill(pixels);
+                art.wildSmall[group][frame]={kSmallWidth,kSmallHeight,pixels.data(),pixels.size()};
+            }
+        }
+        if(flags&8u)for(unsigned frame=0;frame<2;++frame){
+            auto& pixels=demoJoining[frame];
+            fill(pixels);
+            art.joiningLarge[frame]={kPokemonWidth,kPokemonHeight,pixels.data(),pixels.size()};
+        }
+        return game->setDemoEncounterArt(art);
     }
     void time() { if(auto now=clock.now()) game->observeTime(*now); }
     bool save() {
@@ -197,6 +235,41 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_demoArt(JNIEnv* e
     if(env->ExceptionCheck())return nullptr;
     if(!runtime->demoArt(std::string_view(data.data(),data.size()),apply))
         return env->NewStringUTF("Invalid demo sprite pixels.");
+    if(apply)runtime->game->wakeAfterLocalConfiguration();
+    return nullptr;
+}
+// The adapter asks the actual persisted session for identities; it never
+// infers species from a route seed or a numbered ROM archive filename.
+JNIEXPORT jintArray JNICALL Java_org_openwalker_app_NativeWalker_demoEncounterKeys(JNIEnv* env,jclass) {
+    if(!ready() || !runtime->canImportDemoArt())return nullptr;
+    const auto entries=runtime->session->view().encounters;
+    std::array<jint,12> keys{};
+    for(unsigned i=0;i<entries.size();++i){
+        keys[i*4]=entries[i].species;
+        keys[i*4+1]=entries[i].form;
+        keys[i*4+2]=entries[i].gender;
+        keys[i*4+3]=entries[i].shiny?1:0;
+    }
+    auto result=env->NewIntArray(static_cast<jsize>(keys.size()));
+    if(result)env->SetIntArrayRegion(result,0,static_cast<jsize>(keys.size()),keys.data());
+    return result;
+}
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_demoEncounterArt(JNIEnv* env,jclass,jbyteArray bytes,jboolean apply) {
+    if(!ready() || !runtime->canImportDemoArt())
+        return env->NewStringUTF("Encounter artwork is available only in the demo, not a transferred walk.");
+    if(!bytes){
+        if(!runtime->demoEncounterArt({},apply))return env->NewStringUTF("Unable to restore default encounter artwork.");
+        if(apply)runtime->game->wakeAfterLocalConfiguration();
+        return nullptr;
+    }
+    const auto n=env->GetArrayLength(bytes);
+    if(n<1 || static_cast<std::size_t>(n)>Runtime::demoEncounterBytes)
+        return env->NewStringUTF("Invalid encounter artwork size.");
+    std::array<char,Runtime::demoEncounterBytes> data{};
+    env->GetByteArrayRegion(bytes,0,n,reinterpret_cast<jbyte*>(data.data()));
+    if(env->ExceptionCheck())return nullptr;
+    if(!runtime->demoEncounterArt(std::string_view(data.data(),static_cast<std::size_t>(n)),apply))
+        return env->NewStringUTF("Invalid encounter sprite frames.");
     if(apply)runtime->game->wakeAfterLocalConfiguration();
     return nullptr;
 }

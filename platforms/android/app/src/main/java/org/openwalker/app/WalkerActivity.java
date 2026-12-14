@@ -171,7 +171,7 @@ public final class WalkerActivity extends Activity {
         choices.add("Restore default sound effects");
         if(NativeWalker.canImportDemoArt()){
             choices.add("Import Bulbasaur demo art (sprite-pack folder)");
-            choices.add("Restore placeholder demo art");
+            choices.add("Restore default Pokémon artwork");
         }
         if(NativeWalker.canSetDemoNoSleep())
             choices.add("Demo No Sleep: "+(NativeWalker.noSleep()?"On — tap to disable":"Off — tap to enable"));
@@ -209,8 +209,11 @@ public final class WalkerActivity extends Activity {
                 Intent folder=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                 startActivityForResult(folder,ART_REQUEST);break;
             case 5:
-                new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")).delete(); packPrefs().edit().remove("demo").apply();
-                if(NativeWalker.demoArt(null,true)==null)refreshAfterLocalConfiguration();break;
+                new AtomicFile(new File(getFilesDir(),"walker.demo-art.txt")).delete();
+                packPrefs().edit().remove("demo").remove("sprites").apply();
+                if(NativeWalker.demoArt(null,true)==null && NativeWalker.demoEncounterArt(null,true)==null)
+                    refreshAfterLocalConfiguration();
+                prunePacks();break;
             default:break;
             }
         });
@@ -261,7 +264,20 @@ public final class WalkerActivity extends Activity {
     private void applySavedPack() {
         applySavedAsset("theme",65536,NativeWalker::theme);
         applySavedAsset("sound",16384,NativeWalker::soundTheme);
-        if(NativeWalker.canImportDemoArt()) applySavedAsset("demo",7680,NativeWalker::demoArt);
+        if(NativeWalker.canImportDemoArt()){
+            applySavedAsset("demo",7680,NativeWalker::demoArt);
+            // A ZIP on the previous version already retained the complete
+            // sprite manifest. Resolve current encounter identities on startup,
+            // not from a new route roll or a stale cached species selection.
+            String manifest=packPrefs().getString("sprites",null);
+            if(manifest!=null)try{
+                byte[] frames=AssetPack.encounterFrames(new File(getFilesDir(),AssetArchive.path(manifest)),
+                        NativeWalker.demoEncounterKeys());
+                checkAsset(NativeWalker.demoEncounterArt(frames,true));
+            }catch(Exception e){
+                Toast.makeText(this,"Unable to load imported encounter artwork",Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private interface AssetApply { String run(byte[] bytes, boolean apply); }
@@ -284,6 +300,9 @@ public final class WalkerActivity extends Activity {
     private void importPack(android.net.Uri uri) {
         if(importingPack || importingDemoArt)return;
         importingPack=true;updateStatus();
+        // JNI calls stay on the main looper. Pass the immutable session's
+        // actual three encounter keys to the archive-validation worker.
+        int[] keys=NativeWalker.demoEncounterKeys();
         new Thread(()->{
             File staging=null;
             try {
@@ -296,8 +315,10 @@ public final class WalkerActivity extends Activity {
                     if(in==null)throw new java.io.IOException("Unable to read selected ZIP.");
                     pack=new AssetPack(AssetArchive.unpack(in,staging));
                 }
+                byte[] encounterArt=pack.sprites!=null && keys!=null?
+                        AssetPack.encounterFrames(pack.sprites,keys):null;
                 File ready=staging;
-                ui.post(()->finishPack(ready,pack));
+                ui.post(()->finishPack(ready,pack,keys,encounterArt));
             } catch(Exception e) {
                 if(staging!=null) discardStage(staging);
                 ui.post(()->{
@@ -310,11 +331,14 @@ public final class WalkerActivity extends Activity {
         }).start();
     }
 
-    private void finishPack(File staging,AssetPack pack) {
+    private void finishPack(File staging,AssetPack pack,int[] keys,byte[] encounterArt) {
         boolean published=false, keepStage=false;
         try {
             if(isFinishing() || isDestroyed())return;
             boolean useDemo=pack.demo!=null && NativeWalker.canImportDemoArt();
+            boolean useEncounters=encounterArt!=null &&
+                    java.util.Arrays.equals(keys,NativeWalker.demoEncounterKeys());
+            if(useEncounters)checkAsset(NativeWalker.demoEncounterArt(encounterArt,false));
             if(pack.theme!=null)checkAsset(NativeWalker.theme(pack.theme,false));
             if(pack.sound!=null)checkAsset(NativeWalker.soundTheme(pack.sound,false));
             File demoFile=new File(staging,"demo-art.txt");
@@ -335,7 +359,10 @@ public final class WalkerActivity extends Activity {
             }
             if(pack.sprites!=null){
                 next.putString("sprites",assetRelative(pack.sprites));
-                applied.add(useDemo?"sprite pack (Bulbasaur applied)":"sprite pack (saved for the Pokémon picker)");
+                if(useEncounters){
+                    int matched=Integer.bitCount(encounterArt[0]&7);
+                    applied.add("sprite pack ("+(useDemo?"Bulbasaur and ":"")+matched+"/3 route encounters applied)");
+                }else applied.add(useDemo?"sprite pack (Bulbasaur applied)":"sprite pack (saved for the Pokémon picker)");
             }
             if(useDemo) next.putString("demo",assetRelative(demoFile));
             if(pack.music!=null){
@@ -359,6 +386,7 @@ public final class WalkerActivity extends Activity {
             if(pack.theme!=null)checkAsset(NativeWalker.theme(pack.theme,true));
             if(pack.sound!=null){checkAsset(NativeWalker.soundTheme(pack.sound,true));releaseAudio();}
             if(useDemo)checkAsset(NativeWalker.demoArt(pack.demo,true));
+            if(useEncounters)checkAsset(NativeWalker.demoEncounterArt(encounterArt,true));
             refreshAfterLocalConfiguration();
             new AlertDialog.Builder(this).setTitle("Asset pack imported")
                     .setMessage(String.join("\n",applied)).setPositiveButton("OK",null).show();

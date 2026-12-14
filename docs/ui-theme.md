@@ -100,7 +100,15 @@ Older `social.exclaim` and `social.bored` overrides work when the corresponding
 new slot is missing. The always-on placeholder clock is gone; only explicitly
 imported legacy `home.clock` art is still shown while idle.
 
-### Android Bulbasaur demo artwork test
+### Android Pokémon artwork
+
+For all currently selected route encounter species as well as the companion,
+choose **Import OpenWalker asset pack (ZIP)** in the Settings gear. The
+installed manifest maps National species IDs, forms, gender and shiny
+selectors to both animation frames. This applies the appropriate small sprite
+in battles and in caught-Pokémon inventory, and the large pair for a
+possible joining companion. Already-caught Pokémon use the same mapping.
+Previous ZIP imports are applied automatically when the app starts.
 
 The Android demo uses species ID 1 (Bulbasaur), with the original placeholder
 art until you import local sprites. Open the Settings gear and choose
@@ -111,8 +119,8 @@ the national manifest, validates all four, and retains a compact local art
 copy. It does not open the ROM or alter the existing demo checkpoint.
 Successful imports refresh and wake the virtual LCD immediately, even if
 its timer expired while the folder picker was open. No app restart is
-required; normal inactivity sleep still applies. Restore placeholder demo
-art from Settings if desired. This is a targeted
+required; normal inactivity sleep still applies. Restore default Pokémon
+artwork from Settings if desired. This is a targeted
 demo import, not yet the full graphical save/route picker or a general
 sprite-pack browser. Activated host sessions continue to supply their own
 pinned companion and route art. The extracted JSON theme files are for

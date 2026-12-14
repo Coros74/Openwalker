@@ -87,6 +87,10 @@ public:
     // Device-local demo artwork only. The supplied borrowed views and name
     // must outlive this game. Genuine activated walks retain their artwork.
     bool setDemoCompanionArt(const WalkerSprites& art,std::string_view name) noexcept;
+    // Replace only the three preselected encounters' borrowed visual frames
+    // and the possible joining companion's large frames. No reroll, change
+    // to species identity, retained capture, or checkpoint data.
+    bool setDemoEncounterArt(const WalkerSprites& art) noexcept;
 
     Screen screen() const noexcept { return screen_; }
     std::string_view trainerName() const noexcept { return trainerName_; }

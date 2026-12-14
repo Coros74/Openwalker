@@ -135,6 +135,13 @@ bool WalkerGame::setDemoCompanionArt(const WalkerSprites& art,std::string_view n
     companion_.name=name;
     return true;
 }
+bool WalkerGame::setDemoEncounterArt(const WalkerSprites& art) noexcept {
+    if(!canSetDemoNoSleep() || trainerName_!="DEMO" || companion_.species!=1 || !art.valid())
+        return false;
+    sprites_.wildSmall=art.wildSmall;
+    sprites_.joiningLarge=art.joiningLarge;
+    return true;
+}
 std::optional<WalkerCheckpoint> WalkerGame::checkpoint() const noexcept {
     if (injectedRandom_) return std::nullopt; // externally owned RNG cannot be serialized
     WalkerCheckpoint out;

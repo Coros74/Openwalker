@@ -175,7 +175,13 @@ inside one enclosing folder work too.
 
 The app applies included interface icons and sound effects and keeps existing
 settings for absent components. A national sprite pack can replace the
-built-in Bulbasaur demo when the demo is active. The full sprite pack and
+built-in Bulbasaur and current route encounter artwork when the demo is
+active. It uses the exact identities of the three preselected encounter
+records in the saved walk, not file numbers or a new encounter roll.
+Battle, capture/inventory and joining-companion displays use matching
+frames; missing species or variants fall back to the session artwork.
+Previously installed ZIPs are remapped on startup without reimporting.
+The full sprite pack and
 optional menu WAV are saved for the future Pokémon picker. The menu music is
 not played on the walker itself. The separate icon, sound and demo artwork
 import options still work.

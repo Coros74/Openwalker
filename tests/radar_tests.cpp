@@ -128,7 +128,21 @@ int main() {
 
     Sequence integrated{0,0,0,0,0,0,0};
     WalkState initial; initial.watts=10;
-    WalkerGame game(demoSprites(),initial,hgss::refreshingField(),&integrated,entries);
+    auto demoEntries=entries;
+    demoEntries[2]=hgss::refreshingFieldPairs()[4]; // Pidgey, always group C
+    check(demoEntries[2].species==16,"Pidgey test encounter");
+    SessionView demo{demoSprites(),hgss::refreshingField(),demoEntries};
+    demo.companion={1,"BULBASAUR",5};
+    WalkerGame game(demo,initial,&integrated);
+    auto art=demo.sprites;
+    std::array<std::array<std::array<Shade,32*24>,2>,3> imported{};
+    for(unsigned group=0;group<3;++group)for(unsigned frame=0;frame<2;++frame){
+        auto& pixels=imported[group][frame];
+        // Deliberately artificial distinct colors; no extracted graphics.
+        pixels.fill(static_cast<Shade>(group==2?(frame==0?1:2):group+2));
+        art.wildSmall[group][frame]={32,24,pixels.data(),pixels.size()};
+    }
+    check(game.setDemoEncounterArt(art),"install only actual selected encounter artwork");
     game.press(Button::Right); game.press(Button::Confirm);
     check(game.screen()==Screen::Radar && game.walkState().watts==0,"radar opened through menu");
     Framebuffer fb; game.draw(fb);
@@ -156,11 +170,40 @@ int main() {
     game.tick(1);game.draw(fb);
     check(!game.battleIntroActive() && fb.at(0,32)==Shade::Ink && integrated.index==rngBefore,
         "ready encounter message appears with no extra RNG draws");
+    auto pidgeyShade=imported[2][game.pokemonFrame()][0];
+    for(int y=0;y<24;++y)for(int x=8;x<40;++x)
+        check(fb.at(x,y)==pidgeyShade,"Pidgey battle uses group C's imported frame");
     game.press(Button::Confirm); game.press(Button::Confirm); game.tick(2250); game.draw(fb);
     game.press(Button::Confirm);
     check(game.screen()==Screen::Home && game.captures().count()==1 && game.inventory().count()==0,"capture separate from items");
     game.press(Button::Left); game.press(Button::Left); game.press(Button::Confirm);
     game.press(Button::Right); game.draw(fb);
-    check(game.screen()==Screen::Inventory && game.inventoryPage()==1,"captured Pokemon view");
+    check(game.screen()==Screen::Inventory && game.inventoryPage()==1 &&
+          game.captures().slots()[0].species==16,"captured Pidgey view");
+    pidgeyShade=imported[2][game.pokemonFrame()][0];
+    for(int y=24;y<48;++y)for(int x=60;x<92;++x)
+        check(fb.at(x,y)==pidgeyShade,"caught Pidgey uses same imported identity frame");
+    // A previous save with a caught Pidgey can display new artwork after
+    // loading it. The original species, RNG, balance and reward slots do
+    // not change, and a bound session cannot accept local demo overrides.
+    WalkerCheckpoint retained;
+    retained.walk.addSteps(80);
+    retained.rng=42;
+    retained.captures[0]=2;
+    WalkerGame restored(demo);
+    check(restored.restore(retained),"restore prior Pidgey catch");
+    const auto before=restored.checkpoint();
+    check(restored.setDemoEncounterArt(art),"apply art to already-caught Pidgey");
+    const auto after=restored.checkpoint();
+    check(before && after && before->captures==after->captures && before->rng==after->rng &&
+          before->items==after->items && before->walk.steps==after->walk.steps &&
+          before->walk.watts==after->walk.watts,"art leaves profile and RNG unchanged");
+    restored.press(Button::Left);restored.press(Button::Left);restored.press(Button::Confirm);
+    restored.press(Button::Right);restored.draw(fb);
+    check(restored.screen()==Screen::Inventory && fb.at(60,24)==imported[2][restored.pokemonFrame()][0],
+          "prior catch immediately displays imported Pidgey frame");
+    auto locked=demo;locked.transferLocked=true;
+    WalkerGame bound(locked);
+    check(!bound.setDemoEncounterArt(art),"active linked walk preserves pinned art");
     std::cout<<"All Radar, battle and encounter tests passed\n";
 }
