@@ -394,9 +394,13 @@ save, and close the game/emulator before both transfers. Other languages,
 cartridges, flashcards and wireless are not yet enabled in this frontend.
 
 1. Select the writable local document, PC Pokémon, course and optional rules.
-2. Choose **Go for a stroll**, then a separate new backup document. OpenWalker
-   verifies the untouched backup against the source byte-for-byte, before any
-   native save mutation. Keep that backup outside the app.
+2. Choose **Go for a stroll**. OpenWalker automatically creates a dated, separate
+   app-private backup and verifies it against the source byte-for-byte, before
+   any native mutation. The **Save backups** screen exports verified copies on
+   demand; private backups are removed if the app is uninstalled. A distinct
+   before-return backup is made as well. Future native desktop hosts should
+   use a `backup` folder beside the app (subject to writable installation
+   path); native 3DS hosts should use `sdmc:/3ds/Openwalker/backup`.
 3. The host creates a private durable transaction with the exact original and
    staged images, binding, immutable session and random key. It requires a
    persistable writable local file (Android external storage/downloads provider;

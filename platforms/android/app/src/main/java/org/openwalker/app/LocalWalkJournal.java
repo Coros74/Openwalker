@@ -91,7 +91,7 @@ final class LocalWalkJournal {
     static JSONObject binding(String id,String departed)throws Exception{
         return new JSONObject().put("schema",1).put("walk_id",id).put("departure_sha256",departed);
     }
-    void begin(Uri source,Uri backup,byte[] snapshot,byte[][] prepared,JSONObject session,int seed,
+    void begin(Uri source,byte[] snapshot,byte[][] prepared,JSONObject session,int seed,
                boolean uncapped,boolean friendship,boolean noSleep)throws Exception{
         synchronized(LOCK){reload();
         if(!phase().equals("none")&&!phase().equals("complete"))throw new IOException("A local Pokémon is already out.");
@@ -102,14 +102,15 @@ final class LocalWalkJournal {
         byte[] document=session.toString().getBytes(StandardCharsets.UTF_8);
         if(!NativeSaveTransaction.validSession(document))throw new IOException("The selected walk session is invalid.");
         LocalSaveFile src=new LocalSaveFile(context.getContentResolver(),source);
-        LocalSaveFile copy=new LocalSaveFile(context.getContentResolver(),backup);
-        // The user's independent backup must be durable and verified before
-        // we even publish a pending journal, much less write the source.
-        copy.makeBackup(src,snapshot);
+        if(!Arrays.equals(snapshot,src.read()))
+            throw new IOException("Game save changed; reopen it before departing.");
+        // The independent dated backup is automatic and verified before we
+        // even publish a pending journal, much less write the source.
+        String backup=new LocalBackupStore(context.getFilesDir()).create("stroll",id,snapshot);
         File destination=new File(root,id);
         if(!destination.mkdirs())throw new IOException("Unable to create local walk storage.");
         record=new JSONObject().put("schema",1).put("id",id).put("key",key).put("phase","departing")
-                .put("source",source.toString()).put("backup",backup.toString()).put("original",before)
+                .put("source",source.toString()).put("backup_file",backup).put("original",before)
                 .put("departed",after).put("seed",seed).put("uncapped",uncapped).put("friendship",friendship);
         write("departure-before.sav",snapshot);write("departure-after.sav",plan.after);
         write("binding.bin",prepared[1]);write("session.json",document);
@@ -134,6 +135,17 @@ final class LocalWalkJournal {
         String prefix=departure?"departure":"return";
         byte[] before=verified(prefix+"-before.sav",record.getString(departure?"original":"return_before"),LocalImagePlan.SIZE);
         byte[] after=verified(prefix+"-after.sav",record.getString(departure?"departed":"return_after"),LocalImagePlan.SIZE);
+        // Existing older journals have an external backup URI. Use their
+        // verified private before-image to migrate one automatically too.
+        String backupKey=departure?"backup_file":"return_backup_file";
+        LocalBackupStore backups=new LocalBackupStore(context.getFilesDir());
+        boolean valid=false;
+        try{valid=Arrays.equals(before,backups.read(record.optString(backupKey)));}
+        catch(Exception ignored){}
+        if(!valid){
+            record.put(backupKey,backups.create(departure?"stroll":"return",id(),before));
+            persist();
+        }
         boolean attempted=record.optBoolean(prefix+"_attempted");
         record.put(prefix+"_attempted",true);persist();
         source().commit(new LocalImagePlan(before,after),attempted);
@@ -188,8 +200,9 @@ final class LocalWalkJournal {
     }
     private void stageReturnImages(byte[] before,byte[] after)throws Exception{
         new LocalImagePlan(before,after);
+        String backup=new LocalBackupStore(context.getFilesDir()).create("return",id(),before);
         write("return-before.sav",before);write("return-after.sav",after);
-        record.put("return_before",hash(before)).put("return_after",hash(after)).put("phase","returning");persist();
+        record.put("return_backup_file",backup).put("return_before",hash(before)).put("return_after",hash(after)).put("phase","returning");persist();
     }
     // Marker controls native profile selection, separate from the old demo.
     // It is only published after a verified departure receipt.

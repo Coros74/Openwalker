@@ -270,6 +270,7 @@ public final class WalkerActivity extends Activity {
         choices.add("Import OpenWalker asset pack (ZIP)");
         choices.add("Restore default assets…");
         choices.add("Walker case: "+caseStyle.label);
+        choices.add("Save backups");
         new AlertDialog.Builder(this).setTitle("OpenWalker settings")
                 .setItems(choices.toArray(new String[0]),(dialog,choice)->{
             switch(choice){
@@ -281,6 +282,8 @@ public final class WalkerActivity extends Activity {
                 chooseRestoreAssets();break;
             case 2:
                 chooseCaseStyle();break;
+            case 3:
+                startActivity(new Intent(this,BackupActivity.class));break;
             default:break;
             }
         }).show();

@@ -218,8 +218,11 @@ A newer extracted pack can provide the original English course text; older packs
 use the built-in original summaries. Review pre-walk No Sleep, uncapped XP and walking friendship options.
 A native outgoing companion blocks another departure.
 
-Browsing remains read-only. **Go for a stroll** asks for a separate original
-save backup, verifies it, then stages and verifies the native outgoing image.
+Browsing remains read-only. **Go for a stroll** automatically creates a dated
+backup in the app-private backup folder, verifies it, then stages and verifies
+the native outgoing image. A separate dated backup is made before return too.
+Use **Save backups** from settings (the hub gear or walker gear) or the pending-transfer screen
+to export a verified copy. Uninstalling the app removes these private backups.
 Only writable seekable local files are supported. Close the game/emulator before
 the transfer. A bound local walk has its own separate persistent profile. Return
 through **Connect → Return Pokémon → Local Save**; the current trainer, original

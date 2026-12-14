@@ -76,8 +76,9 @@ launch bad bad
 echo "Android launch policy passed: fresh/demo hub, active walk resume, and protected damaged profile."
 
 # Device-local image plan and actual native bound profile activation/restart.
-javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/LocalImagePlan.java" "$src/java/org/openwalker/app/NativeSaveTransaction.java" "$test/LocalImagePlanSmoke.java" "$test/NativeLocalWalkSmoke.java"
+javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/LocalImagePlan.java" "$src/java/org/openwalker/app/LocalBackupStore.java" "$src/java/org/openwalker/app/NativeSaveTransaction.java" "$test/LocalImagePlanSmoke.java" "$test/LocalBackupStoreSmoke.java" "$test/NativeLocalWalkSmoke.java"
 java -cp "$tmp" org.openwalker.app.LocalImagePlanSmoke
+java -cp "$tmp" org.openwalker.app.LocalBackupStoreSmoke
 mkdir "$tmp/local-walk-fixture"
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" depart "$tmp/newest.sav"
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" return "$tmp/newest.sav"

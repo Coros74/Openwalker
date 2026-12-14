@@ -35,7 +35,7 @@ import java.util.List;
 /** First native host UI: inspect a local HGSS save and preview a walk.
  * No departure, return, save modification or network transfer is performed. */
 public final class SaveHubActivity extends Activity {
-    private static final int OPEN_SAVE=61, BACKUP_SAVE=62, SIZE=0x80000;
+    private static final int OPEN_SAVE=61, SIZE=0x80000;
     private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
         LINE=0xff404d56, WHITE=0xfffafbfd, BOX_BLUE=0xff246fba;
     private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY, PENDING }
@@ -43,7 +43,7 @@ public final class SaveHubActivity extends Activity {
     private Page page=Page.HUB, pendingPage=Page.WELCOME;
     private SavePickerModel model;
     private PickerArt art;
-    private Uri source,chosenBackup;
+    private Uri source;
     private String snapshotHash;
     private boolean busy;
     private int box,slot=-1,course=-1,routePage,loadId;
@@ -82,7 +82,6 @@ public final class SaveHubActivity extends Activity {
         if(state==null||state.getString("source")==null){showHub();return;}
         source=Uri.parse(state.getString("source"));
         snapshotHash=state.getString("snapshot_hash");
-        if(state.getString("chosen_backup")!=null)chosenBackup=Uri.parse(state.getString("chosen_backup"));
         sendMode=state.getBoolean("send");
         box=state.getInt("box");
         slot=state.getInt("slot",-1);
@@ -135,7 +134,7 @@ public final class SaveHubActivity extends Activity {
         super.onSaveInstanceState(out);
         if(source!=null&&page!=Page.HUB){
             out.putString("source",source.toString());out.putString("snapshot_hash",snapshotHash);
-            if(chosenBackup!=null)out.putString("chosen_backup",chosenBackup.toString());out.putString("page",(page==Page.LOADING?pendingPage:page).name());
+            out.putString("page",(page==Page.LOADING?pendingPage:page).name());
             out.putBoolean("send",sendMode);out.putInt("box",box);out.putInt("slot",slot);out.putInt("course",course);out.putInt("route_page",routePage);
             out.putBoolean("uncapped",uncapped);out.putBoolean("no_sleep",noSleep);out.putBoolean("friendship",friendship);
         }
@@ -222,7 +221,7 @@ public final class SaveHubActivity extends Activity {
         body.addView(card,params);
     }
     private void showHub(){
-        model=null;source=null;snapshotHash=null;chosenBackup=null;loadId++;box=routePage=0;slot=course=-1;
+        model=null;source=null;snapshotHash=null;loadId++;box=routePage=0;slot=course=-1;
         uncapped=noSleep=friendship=false;
         begin(Page.HUB,"Save & transfer");
         TextView welcome=heading("Welcome! Choose how you want to use OpenWalker.",16);
@@ -243,15 +242,12 @@ public final class SaveHubActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==OPEN_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
-            source=data.getData();snapshotHash=null;chosenBackup=null;slot=course=-1;routePage=0;uncapped=noSleep=friendship=false;
+            source=data.getData();snapshotHash=null;slot=course=-1;routePage=0;uncapped=noSleep=friendship=false;
             try{
                 int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 getContentResolver().takePersistableUriPermission(source,flags);
             }catch(Exception ignored){} // reading can still proceed; actual departure requires durable write access
             load(source,Page.WELCOME,false);
-        }else if(request==BACKUP_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
-            chosenBackup=data.getData();
-            if(model!=null)departWithBackup(chosenBackup);
         }
     }
 
@@ -281,7 +277,7 @@ public final class SaveHubActivity extends Activity {
                     if(id!=loadId||isFinishing()||isDestroyed())return;
                     model=preview;snapshotHash=digest;
                     if(priorHash!=null&&!priorHash.equals(digest)){
-                        chosenBackup=null;slot=course=-1;
+                        slot=course=-1;
                         showWelcome();showError("Save changed",new IOException("Please select the Pokémon and route again."));return;
                     }
                     if(!restore)box=model.firstOccupiedBox();
@@ -292,7 +288,6 @@ public final class SaveHubActivity extends Activity {
                     else if(target==Page.SUMMARY&&model.route(course)!=null)showSummary();
                     else if(target==Page.ROUTES||target==Page.SUMMARY)showRoutes();
                     else showBoxes();
-                    if(chosenBackup!=null&&page==Page.SUMMARY)departWithBackup(chosenBackup);
                 });
             }catch(Exception e){
                 handler.post(()->{
@@ -581,7 +576,7 @@ public final class SaveHubActivity extends Activity {
         option("Uncapped walking experience","Allow more than one level per walk.",uncapped,v->uncapped=v);
         option("No Sleep","Keep the virtual LCD visible.",noSleep,v->noSleep=v);
         option("Walking friendship","Earn friendship from real steps.",friendship,v->friendship=v);
-        body.addView(label("Keep the game closed for the transfer. You will choose where to store a separate verified backup before the Pokémon leaves the PC Box.",14));
+        body.addView(label("Keep the game closed for the transfer. A verified backup is created automatically before the Pokémon leaves the PC Box.",14));
         Button done=button("Go for a stroll",true,this::requestBackup);
         footer.addView(done,new LinearLayout.LayoutParams(-1,dp(48)));
     }
@@ -592,6 +587,7 @@ public final class SaveHubActivity extends Activity {
             .setMessage(error.getMessage()==null?"Unable to complete the local save operation.":error.getMessage())
             .setPositiveButton("OK",null).show();
     }
+    private void openBackups(){startActivity(new Intent(this,BackupActivity.class));}
     private void requestBackup(){
         if(busy||source==null||model==null||!model.selectable(box,slot))return;
         boolean write=false;
@@ -600,17 +596,11 @@ public final class SaveHubActivity extends Activity {
         if(!write){showError("Save is read-only",new IOException("Choose a writable local save document to send your Pokémon."));return;}
         new AlertDialog.Builder(this).setTitle("Ready for a stroll?")
             .setMessage("Close the game or emulator first. OpenWalker will verify a separate untouched backup, then move the selected Pokémon to the native Pokéwalker slot.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Choose backup location",(dialog,which)->{
-                Intent file=new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                file.addCategory(Intent.CATEGORY_OPENABLE);file.setType("application/octet-stream");
-                file.putExtra(Intent.EXTRA_TITLE,"OpenWalker-before-stroll-"+System.currentTimeMillis()+".sav");
-                file.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                startActivityForResult(file,BACKUP_SAVE);
-            }).show();
+            .setNegativeButton("Cancel",null).setPositiveButton("Go for a stroll",(dialog,which)->departWithBackup()).show();
     }
-    private void departWithBackup(Uri backup){
+    private void departWithBackup(){
         if(busy||source==null||model==null||!model.selectable(box,slot)||model.route(course)==null)return;
-        chosenBackup=null;busy=true;
+        busy=true;
         WalkService.running=false;WalkService.status="Walking paused";stopService(new Intent(this,WalkService.class));
         final Uri selected=source;final String expected=snapshotHash;
         final int b=box+1,s=slot+1,c=course,seed=LocalWalkJournal.seed(),background=model.route(course).optInt("background_id");
@@ -625,7 +615,7 @@ public final class SaveHubActivity extends Activity {
                 JSONObject session=new JSONObject(new String(prepared[2],java.nio.charset.StandardCharsets.UTF_8));
                 art.embedSessionArt(session,background);
                 LocalWalkJournal j=new LocalWalkJournal(this);
-                j.begin(selected,backup,snapshot,prepared,session,seed,xp,friend,awake);
+                j.begin(selected,snapshot,prepared,session,seed,xp,friend,awake);
                 j.activateMarker();
                 runOnUiThread(()->{busy=false;if(!isFinishing()&&!isDestroyed())openWalker();});
             }catch(Exception error){
@@ -641,6 +631,7 @@ public final class SaveHubActivity extends Activity {
         begin(Page.PENDING,"Resume local transfer");
         body.addView(heading("Your Pokémon is protected",18));
         body.addView(label("A local "+(phase.equals("departing")?"departure":"return")+" was interrupted. Keep the game closed. OpenWalker will verify the saved transaction before retrying; it won’t overwrite unrelated changes. The backup remains available.",15));
+        body.addView(button("View save backups",false,this::openBackups));
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.addView(button("Resume transfer",true,this::resumePending),new LinearLayout.LayoutParams(-1,dp(48)));
         if(phase.equals("departing"))footer.addView(button("Cancel if save is untouched",false,this::cancelPendingDeparture),new LinearLayout.LayoutParams(-1,dp(44)));

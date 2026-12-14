@@ -52,20 +52,19 @@ final class LocalSaveFile {
     byte[] read()throws Exception{
         try(ParcelFileDescriptor pfd=open("r")){return read(pfd.getFileDescriptor());}
     }
-    void makeBackup(LocalSaveFile source,byte[] expected)throws Exception{
-        if(uri.equals(source.uri))throw new IOException("Backup must be a different file from the game save.");
-        try(ParcelFileDescriptor src=source.open("r");ParcelFileDescriptor dst=open("rw")){
-            FileDescriptor s=src.getFileDescriptor(),d=dst.getFileDescriptor();
-            StructStat a=stat(s),b=stat(d);
-            if(a.st_dev==b.st_dev&&a.st_ino==b.st_ino)throw new IOException("Backup aliases the game save.");
-            if(!Arrays.equals(expected,read(s)))throw new IOException("Game save changed; reopen it before departing.");
-            if(b.st_size!=0){
-                if(b.st_size==LocalImagePlan.SIZE&&Arrays.equals(expected,read(d)))return;
+    // Export to an explicitly chosen new document. Never truncate or
+    // overwrite any existing nonempty save, including the active source.
+    void exportBackup(byte[] expected)throws Exception{
+        if(expected.length!=LocalImagePlan.SIZE)throw new IOException("Invalid backup.");
+        try(ParcelFileDescriptor dst=open("rw")){
+            FileDescriptor d=dst.getFileDescriptor();StructStat st=stat(d);
+            if(st.st_size!=0){
+                if(st.st_size==LocalImagePlan.SIZE&&Arrays.equals(expected,read(d)))return;
                 throw new IOException("Choose a new empty backup document.");
             }
             write(d,expected,0,expected.length);Os.fsync(d);
         }
-        if(!Arrays.equals(expected,read()))throw new IOException("The separate backup could not be verified. No save was modified.");
+        if(!Arrays.equals(expected,read()))throw new IOException("The exported backup could not be verified.");
     }
     void commit(LocalImagePlan plan,boolean resumed)throws Exception{
         try(ParcelFileDescriptor pfd=open("rw")){
