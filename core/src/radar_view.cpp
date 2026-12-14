@@ -174,13 +174,13 @@ void drawBattle(Framebuffer& out,const BattleGame& game,SpriteView player,
     case BattlePhase::Shake:case BattlePhase::Caught:
         if(throwing){
             constexpr int heights[]{20,13,8,5,8,12};
-            const auto pose=std::min(5u,elapsed/62);
+            const auto pose=std::min<std::uint32_t>(5u,elapsed/62);
             drawUiIcon(out,UiIcon::CreatureFilled,44-int(pose)*4,heights[pose]);
         }else if(phase==BattlePhase::Shake && game.shakes()==0 && elapsed<500){
             drawUiIcon(out,UiIcon::BattleCloud,8,0);
         }else{
             constexpr int wobble[]{0,-2,0,2,0};
-            const auto pose=std::min(4u,elapsed/150);
+            const auto pose=std::min<std::uint32_t>(4u,elapsed/150);
             drawUiIcon(out,UiIcon::CreatureFilled,20+(phase==BattlePhase::Shake?wobble[pose]:0),12);
             if(phase==BattlePhase::Caught && elapsed<500){
                 const int pose=static_cast<int>(elapsed/125);
