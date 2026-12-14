@@ -38,9 +38,9 @@ public final class SaveHubActivity extends Activity {
     private static final int OPEN_SAVE=61, SIZE=0x80000;
     private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
         LINE=0xff404d56, WHITE=0xfffafbfd, BOX_BLUE=0xff246fba;
-    private enum Page { HUB, LOADING, BOXES, ROUTES, SUMMARY }
+    private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY }
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Page page=Page.HUB;
+    private Page page=Page.HUB, pendingPage=Page.WELCOME;
     private SavePickerModel model;
     private PickerArt art;
     private Uri source;
@@ -52,6 +52,7 @@ public final class SaveHubActivity extends Activity {
     private Portrait portrait;
     private Button next,music;
     private MediaPlayer player;
+    private PickerSound selectionSound;
     private final List<IconTile> animated=new ArrayList<>();
     private int frame;
     private final Runnable animate=new Runnable(){
@@ -68,6 +69,7 @@ public final class SaveHubActivity extends Activity {
         super.onCreate(state);
         if(redirectToWalker())return;
         art=new PickerArt(this);
+        selectionSound=new PickerSound(this);
         musicEnabled=getPreferences(MODE_PRIVATE).getBoolean("menu_music",true);
         if(state==null||state.getString("source")==null){showHub();return;}
         source=Uri.parse(state.getString("source"));
@@ -93,7 +95,8 @@ public final class SaveHubActivity extends Activity {
         finish();
     }
     private boolean pickerReady(){
-        return model!=null && (page==Page.BOXES || page==Page.ROUTES || page==Page.SUMMARY);
+        return model!=null && (page==Page.WELCOME || page==Page.BACKUP_NOTE || page==Page.BOXES
+                || page==Page.ROUTES || page==Page.SUMMARY);
     }
     private void syncMusic(){
         if(pickerReady())startMusic();
@@ -103,7 +106,7 @@ public final class SaveHubActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
         if(source!=null&&page!=Page.HUB){
-            out.putString("source",source.toString());out.putString("page",page.name());
+            out.putString("source",source.toString());out.putString("page",(page==Page.LOADING?pendingPage:page).name());
             out.putBoolean("send",sendMode);out.putInt("box",box);out.putInt("slot",slot);out.putInt("course",course);out.putInt("route_page",routePage);
             out.putBoolean("uncapped",uncapped);out.putBoolean("no_sleep",noSleep);out.putBoolean("friendship",friendship);
         }
@@ -133,7 +136,8 @@ public final class SaveHubActivity extends Activity {
         b.setBackgroundTintList(null);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x33ffffff),face,null));
-        b.setOnClickListener(v->click.run());return b;
+        b.setSoundEffectsEnabled(false);
+        b.setOnClickListener(v->{playSelection();click.run();});return b;
     }
     private void enabled(Button b,boolean yes){b.setEnabled(yes);b.setAlpha(yes?1f:.48f);}
     private void begin(Page target,String title){
@@ -182,7 +186,8 @@ public final class SaveHubActivity extends Activity {
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(13),dp(9),dp(13),dp(9));
         card.setBackground(panel(WHITE,LINE,5));
         TextView h=heading(title,18);card.addView(h);card.addView(label(subtitle,13));
-        if(available){card.setClickable(true);card.setFocusable(true);card.setOnClickListener(v->action.run());}
+        if(available){card.setClickable(true);card.setFocusable(true);card.setSoundEffectsEnabled(false);
+            card.setOnClickListener(v->{playSelection();action.run();});}
         else card.setAlpha(.58f);
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(8);
         body.addView(card,params);
@@ -211,12 +216,13 @@ public final class SaveHubActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request==OPEN_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             source=data.getData();slot=course=-1;routePage=0;uncapped=noSleep=friendship=false;
-            load(source,Page.BOXES,false);
+            load(source,Page.WELCOME,false);
         }
     }
 
     private void load(Uri uri,Page target,boolean restore){
         final int id=++loadId;
+        pendingPage=target;
         begin(Page.LOADING,"Reading save");
         body.addView(heading("Checking game save…",18));
         body.addView(label("Validating both native save sectors and PC Pokémon records.",14));
@@ -239,7 +245,9 @@ public final class SaveHubActivity extends Activity {
                     model=preview;
                     if(!restore)box=model.firstOccupiedBox();
                     box=Math.max(0,Math.min(SavePickerModel.BOXES-1,box));
-                    if(!model.selectable(box,slot)){slot=-1;course=-1;showBoxes();}
+                    if(target==Page.WELCOME||target==Page.LOADING)showWelcome();
+                    else if(target==Page.BACKUP_NOTE)showBackupNote();
+                    else if(!model.selectable(box,slot)){slot=-1;course=-1;showBoxes();}
                     else if(target==Page.SUMMARY&&model.route(course)!=null)showSummary();
                     else if(target==Page.ROUTES||target==Page.SUMMARY)showRoutes();
                     else showBoxes();
@@ -253,6 +261,33 @@ public final class SaveHubActivity extends Activity {
                 });
             }
         },"save-preview").start();
+    }
+
+    private void strollDialogue(Page target,String title,String introduction,String message,
+            String action,Runnable advance){
+        begin(target,title);
+        scroll.setFillViewport(true);
+        body.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout frame=new LinearLayout(this);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setPadding(dp(14),dp(10),dp(14),dp(12));
+        frame.setBackground(panel(WHITE,LINE,6));
+        frame.addView(heading(introduction,19));
+        TextView text=label(message,16);
+        text.setLineSpacing(dp(2),1f);
+        frame.addView(text);
+        body.addView(frame,new LinearLayout.LayoutParams(-1,-2));
+        footer.addView(button(action,true,advance),new LinearLayout.LayoutParams(-1,dp(48)));
+    }
+    private void showWelcome(){
+        strollDialogue(Page.WELCOME,"A stroll awaits","Welcome!",
+            "From here, you can select a Pokémon from your PC Box and send it to OpenWalker to take along on a stroll.",
+            "Continue",this::showBackupNote);
+    }
+    private void showBackupNote(){
+        strollDialogue(Page.BACKUP_NOTE,"Before your stroll","Keep your save safe!",
+            "Before a real stroll, OpenWalker will make and verify a backup of your save. You can preview the PC Box now without changing anything.",
+            "Choose Pokémon",this::showBoxes);
     }
 
     private void trainerLabel(){
@@ -301,7 +336,7 @@ public final class SaveHubActivity extends Activity {
             grid.addView(row,new LinearLayout.LayoutParams(-1,-2));
         }
         body.addView(grid,new LinearLayout.LayoutParams(-1,-2));
-        boxPrompt=label("Which Pokémon will you take?",15);
+        boxPrompt=label("",15);
         boxPrompt.setPadding(dp(8),dp(7),dp(8),dp(7));boxPrompt.setBackground(panel(WHITE,LINE,5));
         LinearLayout.LayoutParams promptSize=new LinearLayout.LayoutParams(-1,-2);promptSize.topMargin=dp(6);body.addView(boxPrompt,promptSize);
         next=button("Choose route",true,this::showRoutes);footer.addView(next,new LinearLayout.LayoutParams(-1,dp(48)));
@@ -315,7 +350,7 @@ public final class SaveHubActivity extends Activity {
         if(mon==null){
             detail.setText("Choose a Pokémon");
             detailMeta.setText("Pick a slot from the PC box.");
-            boxPrompt.setText("Which Pokémon will you take?");
+            boxPrompt.setText("Please select a Pokémon from your PC Box.");
         }else{
             String name=mon.optBoolean("egg")?"Egg":mon.optString("name","Pokémon");
             String shiny=mon.optBoolean("shiny")?" · Shiny":"";
@@ -342,7 +377,8 @@ public final class SaveHubActivity extends Activity {
             super(SaveHubActivity.this);this.index=index;this.mon=mon;this.bad=bad;icons=art.pokemon(mon);
             setContentDescription(bad?"Slot "+(index+1)+", invalid":mon==null?"Slot "+(index+1)+", empty":
                     "Slot "+(index+1)+", "+(mon.optBoolean("egg")?"Egg":mon.optString("name")+", level "+mon.optInt("level")));
-            if(mon!=null){setFocusable(true);setClickable(true);setOnClickListener(v->{slot=index;course=-1;routePage=0;updateSelection();});}
+            if(mon!=null){setFocusable(true);setClickable(true);setSoundEffectsEnabled(false);
+                setOnClickListener(v->{playSelection();slot=index;course=-1;routePage=0;updateSelection();});}
             allTiles.add(this);
         }
         @Override protected void onDraw(Canvas c){
@@ -488,7 +524,8 @@ public final class SaveHubActivity extends Activity {
     }
     private void option(String name,String hint,boolean value,java.util.function.Consumer<Boolean> set){
         CheckBox check=new CheckBox(this);check.setText(name);check.setTextSize(16);check.setTextColor(INK);check.setChecked(value);
-        check.setOnCheckedChangeListener((view,checked)->set.accept(checked));body.addView(check);
+        check.setSoundEffectsEnabled(false);
+        check.setOnCheckedChangeListener((view,checked)->{playSelection();set.accept(checked);});body.addView(check);
         TextView t=label(hint,13);t.setPadding(dp(36),0,dp(5),dp(7));body.addView(t);
     }
     private void showSummary(){
@@ -509,7 +546,9 @@ public final class SaveHubActivity extends Activity {
 
     @Override public void onBackPressed(){
         switch(page){
-        case LOADING:case BOXES:showHub();break;
+        case LOADING:case WELCOME:showHub();break;
+        case BACKUP_NOTE:showWelcome();break;
+        case BOXES:showBackupNote();break;
         case ROUTES:showBoxes();break;
         case SUMMARY:showRoutes();break;
         default:finish();break;
@@ -522,10 +561,17 @@ public final class SaveHubActivity extends Activity {
         visible=true;handler.removeCallbacks(animate);handler.post(animate);syncMusic();
     }
     @Override protected void onPause(){
-        visible=false;handler.removeCallbacks(animate);stopMusic();super.onPause();
+        visible=false;handler.removeCallbacks(animate);stopMusic();
+        if(selectionSound!=null)selectionSound.stop();
+        super.onPause();
     }
     @Override protected void onDestroy(){
-        loadId++;handler.removeCallbacksAndMessages(null);stopMusic();super.onDestroy();
+        loadId++;handler.removeCallbacksAndMessages(null);stopMusic();
+        if(selectionSound!=null){selectionSound.close();selectionSound=null;}
+        super.onDestroy();
+    }
+    private void playSelection(){
+        if(visible&&selectionSound!=null)selectionSound.select();
     }
     private void startMusic(){
         if(!visible||!pickerReady()||!musicEnabled||art.music==null||player!=null)return;

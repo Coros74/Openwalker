@@ -127,10 +127,11 @@ public final class WalkerActivity extends Activity {
         layout.addView(lcd, new LinearLayout.LayoutParams(-1, 0, 1f));
         LinearLayout keys = new LinearLayout(this);
         keys.setOrientation(LinearLayout.HORIZONTAL);
+        keys.setGravity(android.view.Gravity.CENTER_VERTICAL);
         caseStyle=WalkerCaseStyle.fromId(getSharedPreferences("walker-options",MODE_PRIVATE).getString("case_style",null));
         walkerCase=new WalkerCase(layout,keys,caseStyle);
         addCaseKey(keys,"◀","Left",0);
-        addCaseKey(keys,"●","Confirm, hold to wake",1);
+        addCaseKey(keys,"","Confirm, hold to wake",1);
         addCaseKey(keys,"▶","Right",2);
         layout.addView(keys);
         status = new TextView(this);
@@ -221,7 +222,8 @@ public final class WalkerActivity extends Activity {
     private void addCaseKey(LinearLayout row,String glyph,String description,int id) {
         Button button=key(glyph,description,id);
         walkerCase.styleKey(button,id==1);
-        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(48),1);
+        // Grow the circular confirm housing while keeping the two arrow keys centered on the stripe.
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(id==1?72:48),1);
         size.setMargins(dp(3),dp(3),dp(3),dp(3));
         row.addView(button,size);
     }

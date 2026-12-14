@@ -209,7 +209,9 @@ A missing adapter never removes or clears the walk. For development, choose
 hub gear also opens the asset/case settings for easy first-time setup.
 Choose **Local walk** or **Send to
 another device**, select a raw 512 KiB HGSS save using Android's file picker,
-and browse the 18 PC boxes. The importer validates both save sectors and
+and follow the welcome and save-safety dialogue into the 18 PC boxes.
+The safety dialogue explains the verified backup required at actual departure;
+previewing does not create or modify saves. The importer validates both save sectors and
 each record. All eligible Pokémon have their actual imported box icons
 (animated), or walker-art/species-ID fallbacks. Eggs and corrupt slots
 cannot be selected. Only routes already marked unlocked by HGSS can be
@@ -221,9 +223,10 @@ edit any save. The whole save stays on the device; no network transport is
 enabled. Return/recovery and device-specific write access will be built on
 the separate verified transaction layer. The existing walker and background
 step tracking remain unchanged while browsing a save. Custom imported menu
-music starts only after a valid save loads into the PC picker, continues during
-route and enhancement selection, and stops on return to the hub or background.
-Mute it independently within the picker. The picker has a teal striped field,
+music starts only after a valid save loads into the picker welcome screen, continues
+through box, route and enhancement selection, and stops on return to the hub or background.
+Mute it independently within the picker. Menu selections have an original, short
+synthesized chime, separate from the imported music and the walker LCD's beeps. The picker has a teal striped field,
 framed white box and detail panels, and blue controls inspired by the original
 selection screens. The green hub and route pages use independently drawn dotted borders, framed route previews, five courses per page and red selection outlines.
 No screenshot or original interface art is shipped.

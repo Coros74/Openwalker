@@ -16,6 +16,8 @@ javac -d "$tmp" "$src/java/org/openwalker/app/AssetArchive.java" "$test/AssetArc
 java -cp "$tmp" org.openwalker.app.AssetArchiveSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkerCaseStyle.java" "$test/WalkerCaseStyleSmoke.java"
 java -cp "$tmp" org.openwalker.app.WalkerCaseStyleSmoke
+javac -d "$tmp" "$src/java/org/openwalker/app/PickerChime.java" "$test/PickerChimeSmoke.java"
+java -cp "$tmp" org.openwalker.app.PickerChimeSmoke
 javac -cp "$tmp" -d "$tmp" "$src/java/org/openwalker/app/SpeciesArt.java" "$test/SpeciesArtSmoke.java" "$test/EncounterArtSmoke.java"
 java -cp "$tmp" org.openwalker.app.SpeciesArtSmoke
 g++ -std=c++17 -Icore/include -Iplatforms/common -Icontent/hgss/include "$test/verify_profile.cpp" \
@@ -35,7 +37,7 @@ python3 tests/check_native_save_preview.py java -Djava.library.path="$tmp" -cp "
 # org.json is built into Android. Use a pinned, test-only implementation to
 # exercise exactly the UI's selection model on the ordinary host JVM.
 jsonjar="$tmp/json.jar"
-curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$jsonjar"
+curl -fsSL --retry 4 --retry-delay 2 --retry-max-time 60 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$jsonjar"
 echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jsonjar" | sha256sum -c -
 javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/SavePickerModel.java" "$test/SavePickerModelSmoke.java"
 PYTHONPATH=tests:tools python3 - "$tmp" <<'PY'
