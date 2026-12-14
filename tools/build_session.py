@@ -93,6 +93,10 @@ def build(route_path,seed,trainer,companion_path=None,pack_path=None,route_sprit
 
 def build_from_record(route_path,seed,trainer,companion_record=None,pack_path=None,route_sprite=None,type1=255,type2=255):
     """Host adapter entry point; pure data, no temporary companion file."""
+    if pack_path and pathlib.Path(pack_path).suffix.lower()==".zip":
+        from sprite_pack import source_manifest
+        with source_manifest(pack_path) as manifest:
+            return build_from_record(route_path,seed,trainer,companion_record,manifest,route_sprite,type1,type2)
     r=route(load_json(route_path))
     pack=parse_pack(pack_path) if pack_path else None
     if pack and pack[0]!=r["species_namespace"]: raise ValueError("sprite and route species namespaces differ")
@@ -126,7 +130,7 @@ def main():
     companion=parser.add_mutually_exclusive_group(required=True)
     companion.add_argument("--companion",type=pathlib.Path)
     companion.add_argument("--empty",action="store_true")
-    parser.add_argument("--sprite-pack",type=pathlib.Path)
+    parser.add_argument("--sprite-pack",type=pathlib.Path,help="pack folder, manifest.json or ZIP")
     parser.add_argument("--route-sprite",type=pathlib.Path)
     args=parser.parse_args()
     try:

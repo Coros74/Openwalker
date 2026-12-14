@@ -20,7 +20,7 @@ def main():
     preview.add_argument("--box", type=int, required=True, help="PC box number (1-18)")
     preview.add_argument("--slot", type=int, required=True, help="slot number (1-30)")
     preview.add_argument("--course", type=int, required=True, help="unlocked course ID (0-26)")
-    preview.add_argument("--sprite-pack", type=Path, help="extractor pack directory or manifest.json")
+    preview.add_argument("--sprite-pack", type=Path, help="extractor pack ZIP, directory or manifest.json")
     preview.add_argument("--seed", type=int, default=None)
     preview.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()

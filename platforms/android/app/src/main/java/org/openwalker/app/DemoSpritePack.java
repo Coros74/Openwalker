@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
  * Full host-side pack import remains separate. No ROM access or copying
  * thousands of assets into app storage. */
 final class DemoSpritePack {
+    interface Reader { byte[] read(String path, int limit) throws IOException; }
     private final ContentResolver resolver;
     private final Uri tree;
     private final String rootId;
@@ -62,9 +63,9 @@ final class DemoSpritePack {
         }
     }
 
-    private void appendFrame(ByteArrayOutputStream output,String path,int width,int height) throws IOException {
+    static void appendFrame(Reader reader,ByteArrayOutputStream output,String path,int width,int height) throws IOException {
         if(!path.endsWith(".txt"))throw new IOException("Expected canonical .txt indexed sprite: "+path);
-        String text=new String(read(path,8192),StandardCharsets.US_ASCII);
+        String text=new String(reader.read(path,8192),StandardCharsets.US_ASCII);
         String[] lines=text.split("\\r?\\n",-1);
         int count=lines.length;
         if(count>0 && lines[count-1].isEmpty())--count;
@@ -95,11 +96,15 @@ final class DemoSpritePack {
             }
         }
         if(base==null)throw new IOException("No base Bulbasaur entry in manifest.json.");
+        return frames(this::read,base);
+    }
+
+    static byte[] frames(Reader reader,JSONObject base) throws Exception {
         ByteArrayOutputStream result=new ByteArrayOutputStream(7680);
         for(String kind:new String[]{"large","small"}){
             JSONArray frames=base.getJSONArray(kind);
             if(frames.length()!=2)throw new IOException("Bulbasaur requires exactly two "+kind+" frames.");
-            for(int f=0;f<2;++f)appendFrame(result,frames.getString(f),
+            for(int f=0;f<2;++f)appendFrame(reader,result,frames.getString(f),
                     kind.equals("large")?64:32,kind.equals("large")?48:24);
         }
         return result.toByteArray();

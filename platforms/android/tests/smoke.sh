@@ -11,6 +11,8 @@ g++ -O1 -std=c++17 -Wall -Wextra -Wpedantic -shared -fPIC \
     "$src/cpp/walker_jni.cpp" core/src/*.cpp content/hgss/src/*.cpp \
     platforms/common/local_profile.cpp -o "$tmp/libopenwalker.so"
 javac -d "$tmp" "$src/java/org/openwalker/app/NativeWalker.java" "$test/AndroidSmoke.java"
+javac -d "$tmp" "$src/java/org/openwalker/app/AssetArchive.java" "$test/AssetArchiveSmoke.java"
+java -cp "$tmp" org.openwalker.app.AssetArchiveSmoke
 g++ -std=c++17 -Icore/include -Iplatforms/common "$test/verify_profile.cpp" \
     -L"$tmp" -lopenwalker -Wl,-rpath,"$tmp" -o "$tmp/verify"
 mkdir "$tmp/profile"

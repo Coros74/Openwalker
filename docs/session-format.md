@@ -119,9 +119,52 @@ fall back to built-in placeholder art. A partial species pack is valid and
 unlisted species use the default placeholder. The import API and CLI are
 ready for the future platform-specific import/selection UI.
 
-Choose an installed directory or manifest using `--sprite-pack` on
-`tools/hgss_save.py preview`. The generic `tools/build_session.py` accepts
-a directory or manifest, and an explicit `--route-sprite` if applicable.
+Choose the ZIP itself, an installed directory or a manifest using
+`--sprite-pack` on `tools/hgss_save.py preview` and `tools/hgss_transfer.py send`.
+The generic `tools/build_session.py` also accepts all three, and an explicit
+`--route-sprite` if applicable.
+
+## Single-file asset bundles
+
+Use the Extractor's ZIP output directly. A normal ZIP uses the existing
+relative paths, with `manifest.json` for sprites, optional
+`route-backgrounds.json`, `walker.theme.json` for interface icons,
+`native-sound-scores.json` for sound cues, and an optional
+`music/pokewalker-menu.wav` (or a similarly named root WAV, or MP3).
+An enclosing folder is also accepted, but packages with multiple competing
+roots are rejected. No new manifest or new proprietary format is required.
+
+- Android: Settings gear → **Import OpenWalker asset pack (ZIP)**. Supported
+  assets are validated in private staging storage before switching selections.
+  Missing components preserve the import already installed. The demo's
+  Bulbasaur artwork, icon theme and sound effects apply immediately; the
+  remaining sprites/box icons/routes and optional menu track are saved for
+  the future graphical picker. An activated walk retains its pinned art.
+  Loose JSON and folder imports remain available.
+- PC host tools (Python 3.10+): validate/install all recognized components
+  with one command, into a new local directory:
+
+  ```sh
+  python3 tools/asset_pack.py validate /path/to/pack.zip
+  python3 tools/asset_pack.py import /path/to/pack.zip --out my-assets
+  ```
+
+  Sprite assets use the same paths as the manifest. The imported interface and
+  sound files have their original names; the music folder contains a validated
+  local track with its host playback settings. To use the icon/sound files in
+  the desktop walker, pass `--theme my-assets/walker.theme.json` and
+  `--sound-theme my-assets/native-sound-scores.json` when present. On 3DS, copy
+  those present JSON files beside its profile as previously documented. These
+  frontends do not yet have a graphical bundle selector.
+- The ZIP is local user-owned content, not a Pokémon save, walk transfer,
+  game ROM or firmware update. Original saves, active sessions and source
+  files are never overwritten by an import. Bounded extraction checks paths,
+  entry counts, sizes, duplicates and data integrity; only supported asset
+  types are used. Missing or unsupported archive members do not trigger
+  arbitrary file copying into profile paths. A firmware reference dump does
+  not become playable just because it is ZIP-compressed.
+
+
 
 ## Walker interface theme
 

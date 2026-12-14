@@ -2,8 +2,11 @@
 
 **Use disposable copies only.** Generated fictional save files pass the
 native round-trip tests, including capture rewards and interrupted writes.
-Real cartridge/emulator compatibility is not confirmed. Do not use a
-production save as the input or replace one with the output. Back up the
+One disposable English SoulSilver returned copy was loaded successfully in the
+game; its companion gained a level and three catches were identified as
+Pokéwalker-origin. This does not establish live cartridge/SD access, other
+regions or all reward paths. Do not use a production save as input or replace
+one with the output. Back up the
 original outside the test directory. Close the emulator when copying files.
 Use raw 512 KiB HGSS saves (not save states). Use English HGSS for captures.
 
@@ -44,7 +47,7 @@ departure; the walker result cannot change them. See [enhancement options](walk-
 python3 tools/hgss_transfer.py send host/original.sav --box 1 --slot 3 --course 0 --journal host/walk.json --out host/departed.sav --activation exchange/activation.json
 ```
 
-Add `--sprite-pack /path/to/extracted-pack` if desired. A native departure
+Add `--sprite-pack /path/to/extracted-pack.zip` (or a loose pack folder) if desired. A native departure
 copy is written to `host/departed.sav`. Verify it independently if desired;
 the original remains unchanged. The host saves the original native outgoing
 record, immutable selected encounters, session key, staged writes and

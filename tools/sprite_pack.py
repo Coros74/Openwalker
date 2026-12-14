@@ -7,29 +7,15 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 import json
 import shutil
-import stat
-import tempfile
 import zipfile
 
 from build_session import parse_pack, raster, within
 from box_art import rgba_frame
 from ui_theme import slot_specs
 from route_data import label, load_json
+from asset_archive import relative_path, unpack_archive, MAX_FILE
 
-MAX_FILES = 20000
-MAX_FILE = 2*1024*1024
 MAX_BYTES = 64*1024*1024
-
-
-def relative_path(value):
-    value=label(value,"asset path",240)
-    parts=value.split("/")
-    reserved={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),
-              *(f"LPT{i}" for i in range(1,10))}
-    if (any(c in value for c in '\\:<>|?*"') or any(p in ("",".","..") or
-            p.rstrip(" .")!=p or p.split(".")[0].upper() in reserved for p in parts)):
-        raise ValueError(f"expected safe relative asset path: {value}")
-    return PurePosixPath(value)
 
 
 @contextmanager
@@ -40,44 +26,11 @@ def source_manifest(source):
     elif source.name=="manifest.json":
         yield source
     elif source.suffix.lower()==".zip":
-        # Extract only bounded regular files into private temporary storage.
-        # Do not trust archive member paths, symlinks or declared sizes.
-        with tempfile.TemporaryDirectory(prefix="openwalker-pack-") as tmp:
-            root=Path(tmp)
-            seen=set()
-            total=0
-            with zipfile.ZipFile(source) as archive:
-                entries=archive.infolist()
-                if len(entries)>MAX_FILES:
-                    raise ValueError("pack archive has too many members")
-                for entry in entries:
-                    name=entry.filename.rstrip("/") if entry.is_dir() else entry.filename
-                    path=relative_path(name)
-                    key=str(path).casefold()
-                    if key in seen:
-                        raise ValueError("duplicate or case-conflicting archive path")
-                    seen.add(key)
-                    mode=stat.S_IFMT(entry.external_attr>>16)
-                    if mode not in (0,stat.S_IFREG,stat.S_IFDIR) or (entry.flag_bits&1):
-                        raise ValueError("archive links, special files and encryption are unsupported")
-                    target=root.joinpath(*path.parts)
-                    if entry.is_dir():
-                        target.mkdir(parents=True,exist_ok=True)
-                        continue
-                    if entry.file_size>MAX_FILE or total+entry.file_size>MAX_BYTES:
-                        raise ValueError("pack archive exceeds uncompressed size limit")
-                    target.parent.mkdir(parents=True,exist_ok=True)
-                    with archive.open(entry) as f:
-                        data=f.read(MAX_FILE+1)
-                    if len(data)!=entry.file_size or len(data)>MAX_FILE:
-                        raise ValueError("invalid archive member length")
-                    with target.open("xb") as f:
-                        f.write(data)
-                    total+=len(data)
-            candidates=list(root.glob("manifest.json"))+list(root.glob("*/manifest.json"))
-            if len(candidates)!=1:
-                raise ValueError("ZIP must include one manifest.json at its root or inside one folder")
-            yield candidates[0]
+        with unpack_archive(source) as root:
+            manifest=root/"manifest.json"
+            if not manifest.is_file():
+                raise ValueError("ZIP has no sprite pack manifest.json")
+            yield manifest
     else:
         raise ValueError("select a pack directory, manifest.json or ZIP archive")
 

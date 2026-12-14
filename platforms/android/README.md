@@ -165,3 +165,17 @@ environment values, use `gradle -p platforms/android :app:assembleRelease`.
 Never put the password values into build.gradle, gradle.properties, shell
 history, or source control. The ordinary `:app:assembleDebug` still works
 without any signing environment variables.
+
+### Import one asset pack
+
+Copy the ZIP from OpenWalker Extractor to your phone. In OpenWalker, tap
+**Settings (gear) → Import OpenWalker asset pack (ZIP)** and choose that ZIP.
+There is no need to unpack it or restart the app. Older ZIPs with the output
+inside one enclosing folder work too.
+
+The app applies included interface icons and sound effects and keeps existing
+settings for absent components. A national sprite pack can replace the
+built-in Bulbasaur demo when the demo is active. The full sprite pack and
+optional menu WAV are saved for the future Pokémon picker. The menu music is
+not played on the walker itself. The separate icon, sound and demo artwork
+import options still work.

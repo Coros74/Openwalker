@@ -43,6 +43,10 @@ def resolve_pack(path, background):
 
 def prepare(save, box, slot, course, *, seed, sprite_pack=None):
     """Do not send, remove or return a Pokémon. Produce a sandbox preview."""
+    if sprite_pack and Path(sprite_pack).suffix.lower() == ".zip":
+        from sprite_pack import source_manifest
+        with source_manifest(sprite_pack) as manifest:
+            return prepare(save, box, slot, course, seed=seed, sprite_pack=manifest)
     native = save.walker
     if native["native_companion_present"] or native["state"] == 2:
         raise ValueError("native Pokéwalker already has an outgoing companion; return it in HGSS first")

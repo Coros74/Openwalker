@@ -53,8 +53,9 @@ without these optional assets. No theme is needed for defaults.
 - 3DS: copy `walker.theme.json` to `/3ds/OpenWalker/` on the SD card (or
   the prior PokewalkerX folder if the app uses that legacy profile). Remove
   only this local theme file to restore defaults.
-- Android: use the device **Settings (⚙)** button and choose the self-contained
-  JSON file. Android validates the entire file before installing it in
+- Android: use the device **Settings (⚙)** button and choose **Import OpenWalker
+  asset pack (ZIP)** to apply the included theme along with other components,
+  or select the self-contained JSON file individually. Android validates the entire file before installing it in
   app-private storage. Restore default icons from the same button. This
   does not clear steps, Watts or the walk's Pokémon.
 

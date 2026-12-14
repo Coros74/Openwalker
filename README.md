@@ -9,8 +9,30 @@ the [OpenWalker Extractor](https://github.com/Coros74/Openwalker-Extractor/relea
 sprite pack or a [custom/placeholder pack](docs/session-format.md#sprite-pack).
 The [complete original placeholder template](https://github.com/Coros74/Openwalker/releases/tag/sprite-pack-template-v1) matches the built-in artwork and can also be generated using
 `python3 tools/generate_placeholder_pack.py --out placeholder-sprite-pack`;
-validate and import external ZIPs or folders with `tools/sprite_pack.py`. It runs offline with Python 3.10+ on Windows and Linux. It **never modifies
+validate and import external assets from a single Extractor ZIP with `tools/asset_pack.py`, or use `tools/sprite_pack.py` for only sprite art. The host tools run offline with Python 3.10+ on Windows and Linux. It **never modifies
 the source save** at this stage. See [save handler usage and safety design](docs/hgss-save-handler.md).
+
+## Single-file asset packs
+
+The Extractor defaults to a portable ZIP. On Android, choose **Settings (⚙) →
+Import OpenWalker asset pack (ZIP)** and select that file directly. The app
+detects the included sprite pack, interface icons, sound effects and optional
+menu track. Missing components leave previously imported components alone.
+The Bulbasaur demo, interface and sound updates appear immediately; the full
+sprite pack and music are retained for the future graphical host picker.
+Separate JSON and folder imports still work. No ROM or save is imported by
+this operation.
+
+For desktop host tools or preparing files for the SD card on 3DS, use:
+
+```sh
+python3 tools/asset_pack.py import /path/to/pack.zip --out my-assets
+```
+
+See [asset pack details](docs/session-format.md#single-file-asset-bundles).
+The desktop and 3DS walker frontends currently use their existing local theme
+and sound paths, and the host can select art directly from a ZIP when creating
+a session. No graphical 3DS ZIP picker is included yet.
 
 ## Walker game core
 
@@ -24,7 +46,7 @@ The 96×64 virtual LCD draws an animated 64×48 Pokémon placeholder (two frames
 - **Esc**: exit the desktop window
 - **Hold Enter, Space, A or the middle onscreen button** for half a second to wake the sleeping LCD
 
-The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses are canonical JSON route files, supplying the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings now supports volume (off/low/high) and ten contrast levels, with a virtual LCD that blanks when idle and wakes by holding Confirm for half a second. Trainer-to-trainer peer exchanges, separate friend gifts, and recent trainer history are implemented in the portable core. The current device frontends do not yet implement a link adapter, so Connect waits without claiming a real connection. The ordinary inventory skips empty slots, with a separate ten-slot friend bag. Battery-equipped platforms can display a blinking low-battery indicator. Special event distributions are deferred to host/link integration. Local walker session persistence and native 3DS pedometer sampling are implemented. The ordinary walker game core is implemented and tested; the read-only HGSS save adapter and Android frontend are available; a fixture-only transactional send/return library covers ordinary earned rewards (XP, friendship, Watts, items and route unlocks) and stock English HGSS captures with Pokédex registration. A test-only PKHeX oracle verifies all 162 generated original encounter slots. Live save writes, device-to-device communication and Wear OS remain future work. See [peer exchange contract](docs/peer-exchange.md) for adapter integration. The walker accepts a self-contained session with route rules, companion/trainer data, selected encounter records and optionally supplied sprite data.
+The demo starts with an illustrative 367-step count, increments watts at one per 20 steps, and follows the original six-item menu navigation. Trainer Card shows local time and seven days of history; step and watt caps and day/hour rollover follow the original rules. Dowsing is playable: six grass patches, two chances, a near/far hint, 3 W per use, and three item slots with replacement on the fourth find. All 27 original courses are canonical JSON route files, supplying the real item thresholds and odds. Poké Radar is playable for 10 W: search four grass patches, then attack, evade or catch a wild Pokémon. Each course includes its six original encounter records, three selected per walk, step thresholds and favored-type step bonus. The battle uses four HP, response probabilities, three catch checks, and a separate three-Pokémon capture inventory. Settings now supports volume (off/low/high) and ten contrast levels, with a virtual LCD that blanks when idle and wakes by holding Confirm for half a second. Trainer-to-trainer peer exchanges, separate friend gifts, and recent trainer history are implemented in the portable core. The current device frontends do not yet implement a link adapter, so Connect waits without claiming a real connection. The ordinary inventory skips empty slots, with a separate ten-slot friend bag. Battery-equipped platforms can display a blinking low-battery indicator. Special event distributions are deferred to host/link integration. Local walker session persistence and native 3DS pedometer sampling are implemented. The ordinary walker game core is implemented and tested; the read-only HGSS save adapter and Android frontend are available; a copy-only transactional send/return library covers ordinary earned rewards (XP, friendship, Watts, items and route unlocks) and stock English HGSS captures with Pokédex registration. A test-only PKHeX oracle verifies all 162 generated original encounter slots. A disposable English SoulSilver return copy was also checked in the game, including a companion level increase and three Pokéwalker-origin captures. Live save writes, device-to-device communication and Wear OS remain future work. See [peer exchange contract](docs/peer-exchange.md) for adapter integration. The walker accepts a self-contained session with route rules, companion/trainer data, selected encounter records and optionally supplied sprite data.
 
 ### Desktop (Windows/Linux)
 
@@ -92,7 +114,7 @@ ctest --test-dir build-core --output-on-failure
 
 ### Custom routes and sprite packs
 
-`tools/build_session.py` imports a route JSON and optional sprite-pack manifest,
+`tools/build_session.py` imports a route JSON and optional sprite-pack manifest or ZIP,
 selects three encounters, and exports a compact self-contained session. The
 walker reads it without knowing the Pokémon generation or needing the original
 catalog. Try the included fictional sample:
