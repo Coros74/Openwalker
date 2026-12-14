@@ -39,8 +39,21 @@ python3 tests/check_native_save_preview.py java -Djava.library.path="$tmp" -cp "
 # org.json is built into Android. Use a pinned, test-only implementation to
 # exercise exactly the UI's selection model on the ordinary host JVM.
 jsonjar="$tmp/json.jar"
-curl -fsSL --retry 4 --retry-delay 2 --retry-max-time 60 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$jsonjar"
-echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jsonjar" | sha256sum -c -
+# Maven Central occasionally rate-limits shared CI runners. Try its
+# alternate endpoint and Google's Central mirror, but accept only the
+# exact pinned bytes regardless of which endpoint is available.
+jsonpath=org/json/json/20240303/json-20240303.jar
+jsonsha=3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed
+for mirror in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+    rm -f "$jsonjar"
+    if curl -fsSL --retry 2 --retry-delay 2 --retry-max-time 45 --connect-timeout 10 --max-time 30 "$mirror/$jsonpath" -o "$jsonjar" &&
+        echo "$jsonsha  $jsonjar" | sha256sum -c -; then
+        break
+    fi
+    rm -f "$jsonjar"
+done
+# Fail closed if all download endpoints failed or returned different bytes.
+echo "$jsonsha  $jsonjar" | sha256sum -c -
 javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/SavePickerModel.java" "$test/SavePickerModelSmoke.java"
 javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/RouteDescriptions.java" "$test/RouteDescriptionsSmoke.java"
 java -cp "$tmp:$jsonjar" org.openwalker.app.RouteDescriptionsSmoke
