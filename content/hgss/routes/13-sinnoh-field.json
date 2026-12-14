@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "13",
   "name": "SINNOH FIELD",
+  "description": "A broad field where Pokemon familiar from the Sinnoh region roam.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 25000,
   "background_id": 1,

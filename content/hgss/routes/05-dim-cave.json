@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "5",
   "name": "DIM CAVE",
+  "description": "A shadowy cavern with little light. Keep an eye out for Pokemon along the rocks.",
   "unlock_kind": "Watts",
   "unlock_watts": 1000,
   "background_id": 6,

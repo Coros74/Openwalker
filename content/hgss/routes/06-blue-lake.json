@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "6",
   "name": "BLUE LAKE",
+  "description": "A peaceful lakeside walk with plenty of aquatic Pokemon around the water.",
   "unlock_kind": "Watts",
   "unlock_watts": 2000,
   "background_id": 7,

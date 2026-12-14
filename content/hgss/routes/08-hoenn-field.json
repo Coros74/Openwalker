@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "8",
   "name": "HOENN FIELD",
+  "description": "Wide open grassland with Pokemon familiar from the Hoenn region.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 5000,
   "background_id": 1,

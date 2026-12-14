@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "25",
   "name": "WINNER'S PATH",
+  "description": "A challenging special course with unusual Pokemon and distinctive moves.",
   "unlock_kind": "External",
   "unlock_watts": 0,
   "background_id": 5,

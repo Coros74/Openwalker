@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "7",
   "name": "TOWN OUTSKIRTS",
+  "description": "A quiet path near the edge of town, where wild Pokemon mingle with city visitors.",
   "unlock_kind": "Watts",
   "unlock_watts": 3000,
   "background_id": 4,

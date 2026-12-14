@@ -26,7 +26,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {22,"PARLYZ HEAL",500,50},
         {155,"ORAN BERRY",300,50},
         {17,"POTION",0,100},
-     }}},
+     }}, "A breezy grassland where small Pokemon are easy to find. A pleasant place for your first stroll."},
     {1, "NOISY FOREST", 0, 2, UnlockKind::Initial, {10,15,2},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {202,"WOBBUFFET",15,0,0,1,{68,243,219,194},4000,30},
@@ -46,7 +46,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {151,"PECHA BERRY",500,50},
         {86,"TINYMUSHROOM",200,50},
         {149,"CHERI BERRY",0,100},
-     }}},
+     }}, "A lively woodland with rustling grasses, leafy plants and plenty of hiding places."},
     {2, "RUGGED ROAD", 50, 5, UnlockKind::Watts, {11,1,4},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {240,"MAGBY",9,0,0,0,{123,43,52,241},5000,50},
@@ -66,7 +66,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {18,"ANTIDOTE",500,40},
         {78,"ESCAPE ROPE",100,50},
         {79,"REPEL",0,100},
-     }}},
+     }}, "A rocky trail over uneven ground, home to hardy Pokemon that prefer rough terrain."},
     {3, "BEAUTIFUL BEACH", 200, 8, UnlockKind::Watts, {12,13,16},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {54,"PSYDUCK",10,0,0,1,{346,10,39,55},4000,70},
@@ -86,7 +86,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {31,"SODA POP",800,50},
         {152,"RAWST BERRY",100,40},
         {30,"FRESH WATER",0,100},
-     }}},
+     }}, "A sunny shoreline where water-loving Pokemon gather near the sand."},
     {4, "SUBURBAN AREA", 500, 3, UnlockKind::Watts, {1,0,14},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {239,"ELEKID",11,0,0,0,{98,43,67,9},5000,15},
@@ -106,7 +106,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {58,"X DEFENSE",250,30},
         {57,"X ATTACK",100,30},
         {17,"POTION",0,100},
-     }}},
+     }}, "A path between homes and gardens, with Pokemon drawn to the bustle of the neighborhood."},
     {5, "DIM CAVE", 1000, 6, UnlockKind::Watts, {11,17,5},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {238,"SMOOCHUM",12,0,0,1,{1,122,186,419},5000,50},
@@ -126,7 +126,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {25,"HYPER POTION",1000,20},
         {38,"ETHER",500,20},
         {158,"SITRUS BERRY",0,100},
-     }}},
+     }}, "A shadowy cavern with little light. Keep an eye out for Pokemon along the rocks."},
     {6, "BLUE LAKE", 2000, 7, UnlockKind::Watts, {12,13,16},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {147,"DRATINI",10,0,0,1,{35,43,86,0},5000,30},
@@ -146,7 +146,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {88,"PEARL",500,5},
         {154,"LEPPA BERRY",100,20},
         {30,"FRESH WATER",0,100},
-     }}},
+     }}, "A peaceful lakeside walk with plenty of aquatic Pokemon around the water."},
     {7, "TOWN OUTSKIRTS", 3000, 4, UnlockKind::Watts, {1,7,0},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {63,"ABRA",15,0,0,1,{100,0,0,0},5000,40},
@@ -166,7 +166,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {60,"X ACCURACY",500,20},
         {56,"DIRE HIT",100,20},
         {4,"POKE BALL",0,100},
-     }}},
+     }}, "A quiet path near the edge of town, where wild Pokemon mingle with city visitors."},
     {8, "HOENN FIELD", 5000, 1, UnlockKind::NationalDexWatts, {10,6,2},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {300,"SKITTY",30,0,0,1,{213,274,204,185},7500,50},
@@ -186,7 +186,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {166,"NANAB BERRY",500,20},
         {165,"BLUK BERRY",250,20},
         {164,"RAZZ BERRY",0,100},
-     }}},
+     }}, "Wide open grassland with Pokemon familiar from the Hoenn region."},
     {9, "WARM BEACH", 7500, 8, UnlockKind::NationalDexWatts, {12,13,16},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {320,"WAILMER",31,0,0,1,{352,54,156,362},7000,50},
@@ -206,7 +206,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {88,"PEARL",1000,10},
         {167,"WEPEAR BERRY",100,20},
         {30,"FRESH WATER",0,100},
-     }}},
+     }}, "A tropical stretch of coast, with warm water and Pokemon from far-off seas."},
     {10, "VOLCANO PATH", 10000, 5, UnlockKind::NationalDexWatts, {11,1,5},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {218,"SLUGMA",31,0,0,1,{52,105,246,133},5000,70},
@@ -226,7 +226,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {72,"RED SHARD",500,20},
         {20,"ICE HEAL",100,50},
         {17,"POTION",0,100},
-     }}},
+     }}, "A rugged volcanic trail where fire-loving and rocky Pokemon can be found."},
     {11, "TREEHOUSE", 15000, 2, UnlockKind::NationalDexWatts, {10,15,2},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {352,"KECLEON",30,0,0,0,{364,60,425,163},5000,30},
@@ -246,7 +246,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {36,"HEAL POWDER",500,20},
         {35,"ENERGY ROOT",100,20},
         {34,"ENERGYPOWDER",0,100},
-     }}},
+     }}, "A path through the treetops and beneath the canopy, with unusual woodland visitors."},
     {12, "SCARY CAVE", 20000, 6, UnlockKind::NationalDexWatts, {17,7,5},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {105,"MAROWAK",30,0,0,1,{155,99,206,37},5000,45},
@@ -266,7 +266,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {74,"YELLOW SHARD",1500,20},
         {72,"RED SHARD",1000,20},
         {79,"REPEL",0,100},
-     }}},
+     }}, "A deep and rather spooky cavern, home to Pokemon that favor darker surroundings."},
     {13, "SINNOH FIELD", 25000, 1, UnlockKind::NationalDexWatts, {10,15,2},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {439,"MIME JR.",29,0,0,0,{113,115,60,164},7000,40},
@@ -286,7 +286,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {27,"FULL HEAL",1000,20},
         {8,"NEST BALL",500,20},
         {26,"SUPER POTION",0,100},
-     }}},
+     }}, "A broad field where Pokemon familiar from the Sinnoh region roam."},
     {14, "ICY MOUNTAIN RD.", 30000, 5, UnlockKind::NationalDexWatts, {10,15,4},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {459,"SNOVER",31,0,0,0,{452,54,420,275},10000,50},
@@ -306,7 +306,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {77,"MAX REPEL",1000,30},
         {27,"FULL HEAL",100,40},
         {58,"X DEFENSE",0,100},
-     }}},
+     }}, "A frosty mountain trail where cold-weather Pokemon venture out among the rocks."},
     {15, "BIG FOREST", 40000, 2, UnlockKind::NationalDexWatts, {10,15,2},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {357,"TROPIUS",35,0,0,1,{23,230,18,345},6000,50},
@@ -326,7 +326,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {174,"TAMATO BERRY",1000,20},
         {173,"GREPA BERRY",500,20},
         {86,"TINYMUSHROOM",0,100},
-     }}},
+     }}, "A dense, sprawling forest with a varied collection of woodland Pokemon."},
     {16, "WHITE LAKE", 50000, 7, UnlockKind::NationalDexWatts, {12,13,16},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {433,"CHINGLING",22,0,0,0,{310,105,253,387},5000,50},
@@ -346,7 +346,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {177,"RABUTA BERRY",2000,20},
         {176,"MAGOST BERRY",1000,20},
         {175,"CORNN BERRY",0,100},
-     }}},
+     }}, "A still, pale lake where aquatic and mysterious Pokemon share the shore."},
     {17, "STORMY BEACH", 65000, 8, UnlockKind::NationalDexWatts, {12,13,16},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {456,"FINNEON",26,0,0,1,{240,16,352,445},4000,30},
@@ -366,7 +366,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {15,"QUICK BALL",1500,20},
         {93,"HEART SCALE",800,40},
         {30,"FRESH WATER",0,100},
-     }}},
+     }}, "A windswept shoreline where Pokemon gather despite the unsettled weather."},
     {18, "RESORT", 80000, 3, UnlockKind::NationalDexWatts, {1,0,14},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {417,"PACHIRISU",33,0,0,1,{175,186,435,162},8000,45},
@@ -386,7 +386,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {32,"LEMONADE",500,5},
         {75,"GREEN SHARD",200,20},
         {30,"FRESH WATER",0,100},
-     }}},
+     }}, "A cheerful getaway with gentle Pokemon and a relaxed atmosphere."},
     {19, "QUIET CAVE", 100000, 6, UnlockKind::NationalDexWatts, {17,14,7},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {442,"SPIRITOMB",31,0,0,0,{95,138,466,389},10000,5},
@@ -406,7 +406,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {90,"STARDUST",1000,20},
         {88,"PEARL",500,20},
         {40,"ELIXIR",0,100},
-     }}},
+     }}, "A secluded cavern with little noise and some unusual residents."},
     {20, "BEYOND THE SEA", 0, 8, UnlockKind::External, {12,13,16},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {120,"STARYU",18,84,0,0,{55,229,105,113},5000,20},
@@ -426,7 +426,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {179,"SPELON BERRY",1500,20},
         {169,"POMEG BERRY",1000,20},
         {90,"STARDUST",0,100},
-     }}},
+     }}, "An ocean outing where the Pokemon are drawn from far beneath the waves."},
     {21, "NIGHT SKY'S EDGE", 0, 5, UnlockKind::External, {11,1,4},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {35,"CLEFAIRY",8,0,0,0,{1,227,47,236},5000,55},
@@ -446,7 +446,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {73,"BLUE SHARD",1500,20},
         {88,"PEARL",1000,10},
         {90,"STARDUST",0,100},
-     }}},
+     }}, "A mountain-side stroll under the night sky, with nocturnal visitors among the rocks."},
     {22, "YELLOW FOREST", 0, 2, UnlockKind::External, {4,13,12},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {25,"PIKACHU",15,191,0,0,{19,87,45,39},10000,2},
@@ -466,7 +466,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {150,"CHESTO BERRY",700,50},
         {149,"CHERI BERRY",600,50},
         {87,"BIG MUSHROOM",0,100},
-     }}},
+     }}, "A sunny forest dedicated entirely to Pikachu. Some encounters are especially unusual."},
     {23, "RALLY", 0, 3, UnlockKind::External, {4,14,15},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {441,"CHATOT",15,0,0,0,{64,45,119,47},1000,25},
@@ -486,7 +486,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {22,"PARLYZ HEAL",150,40},
         {18,"ANTIDOTE",100,40},
         {17,"POTION",0,100},
-     }}},
+     }}, "A bustling gathering of Pokemon from different regions, perfect for a lively stroll."},
     {24, "SIGHTSEEING", 0, 4, UnlockKind::External, {11,13,1},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {255,"TORCHIC",10,0,0,0,{10,45,116,52},10000,1},
@@ -506,7 +506,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {32,"LEMONADE",1400,35},
         {42,"LAVA COOKIE",1000,50},
         {94,"HONEY",0,100},
-     }}},
+     }}, "A sightseeing walk with a variety of travelers and familiar companions."},
     {25, "WINNER'S PATH", 0, 5, UnlockKind::External, {17,13,1},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {446,"MUNCHLAX",5,234,0,0,{118,33,111,120},8000,5},
@@ -526,7 +526,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {157,"LUM BERRY",1000,20},
         {156,"PERSIM BERRY",500,50},
         {150,"CHESTO BERRY",0,100},
-     }}},
+     }}, "A challenging special course with unusual Pokemon and distinctive moves."},
     {26, "AMITY MEADOW", 0, 1, UnlockKind::External, {1,4,10},
      {{ // Group A, B, C; one of each pair is chosen per walk.
         {239,"ELEKID",5,174,0,0,{98,43,9,0},5000,20},
@@ -546,7 +546,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{
         {32,"LEMONADE",600,60},
         {31,"SODA POP",500,70},
         {30,"FRESH WATER",0,100},
-     }}},
+     }}, "A friendly meadow full of very young Pokemon and new beginnings."},
 }};
 } // namespace
 

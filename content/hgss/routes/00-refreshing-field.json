@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "0",
   "name": "REFRESHING FIELD",
+  "description": "A breezy grassland where small Pokemon are easy to find. A pleasant place for your first stroll.",
   "unlock_kind": "Initial",
   "unlock_watts": 0,
   "background_id": 1,

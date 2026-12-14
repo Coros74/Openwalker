@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "12",
   "name": "SCARY CAVE",
+  "description": "A deep and rather spooky cavern, home to Pokemon that favor darker surroundings.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 20000,
   "background_id": 6,

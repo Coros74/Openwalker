@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "22",
   "name": "YELLOW FOREST",
+  "description": "A sunny forest dedicated entirely to Pikachu. Some encounters are especially unusual.",
   "unlock_kind": "External",
   "unlock_watts": 0,
   "background_id": 2,

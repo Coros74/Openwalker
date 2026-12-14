@@ -15,7 +15,7 @@ struct BoxedPokemon {
     std::string name;
 };
 struct InvalidSlot { BoxSlot position; std::string error; };
-struct RoutePreview { unsigned id, backgroundId; std::string name; };
+struct RoutePreview { unsigned id, backgroundId; std::string name, description; };
 struct SavePreview {
     std::string trainerName, game;
     unsigned tid=0, sid=0, gender=0, language=0, sector=0;

@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "15",
   "name": "BIG FOREST",
+  "description": "A dense, sprawling forest with a varied collection of woodland Pokemon.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 40000,
   "background_id": 2,

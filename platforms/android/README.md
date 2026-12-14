@@ -213,7 +213,9 @@ previewing does not create or modify saves. The importer validates both save sec
 each record. All eligible Pokémon have their actual imported box icons
 (animated), or walker-art/species-ID fallbacks. Eggs and corrupt slots
 cannot be selected. Only routes already marked unlocked by HGSS can be
-chosen. Review pre-walk No Sleep, uncapped XP and walking friendship options.
+chosen. All 27 courses have descriptions and share eight possible native backgrounds.
+A newer extracted pack can provide the original English course text; older packs
+use the built-in original summaries. Review pre-walk No Sleep, uncapped XP and walking friendship options.
 A native outgoing companion blocks another departure.
 
 Browsing remains read-only. **Go for a stroll** asks for a separate original

@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "20",
   "name": "BEYOND THE SEA",
+  "description": "An ocean outing where the Pokemon are drawn from far beneath the waves.",
   "unlock_kind": "External",
   "unlock_watts": 0,
   "background_id": 8,

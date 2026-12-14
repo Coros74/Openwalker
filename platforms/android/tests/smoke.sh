@@ -42,6 +42,8 @@ jsonjar="$tmp/json.jar"
 curl -fsSL --retry 4 --retry-delay 2 --retry-max-time 60 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$jsonjar"
 echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $jsonjar" | sha256sum -c -
 javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/SavePickerModel.java" "$test/SavePickerModelSmoke.java"
+javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/RouteDescriptions.java" "$test/RouteDescriptionsSmoke.java"
+java -cp "$tmp:$jsonjar" org.openwalker.app.RouteDescriptionsSmoke
 PYTHONPATH=tests:tools python3 - "$tmp" <<'PY'
 from pathlib import Path
 import sys

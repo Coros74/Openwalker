@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "19",
   "name": "QUIET CAVE",
+  "description": "A secluded cavern with little noise and some unusual residents.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 100000,
   "background_id": 6,

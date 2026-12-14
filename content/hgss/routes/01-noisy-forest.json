@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "1",
   "name": "NOISY FOREST",
+  "description": "A lively woodland with rustling grasses, leafy plants and plenty of hiding places.",
   "unlock_kind": "Initial",
   "unlock_watts": 0,
   "background_id": 2,

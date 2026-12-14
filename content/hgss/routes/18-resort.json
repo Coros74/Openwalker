@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "18",
   "name": "RESORT",
+  "description": "A cheerful getaway with gentle Pokemon and a relaxed atmosphere.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 80000,
   "background_id": 3,

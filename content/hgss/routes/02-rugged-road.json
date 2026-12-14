@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "2",
   "name": "RUGGED ROAD",
+  "description": "A rocky trail over uneven ground, home to hardy Pokemon that prefer rough terrain.",
   "unlock_kind": "Watts",
   "unlock_watts": 50,
   "background_id": 5,

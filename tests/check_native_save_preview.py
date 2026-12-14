@@ -68,7 +68,7 @@ def main(command):
             keys = ("box", "slot", "species", "name", "level", "form", "gender", "shiny", "egg")
             assert actual["pokemon"] == [{k: p[k] for k in keys} for p in expected["pokemon"]], name
             assert actual["routes"] == [
-                {"id": i, "name": r["name"].upper(), "background_id": r["background_id"]}
+                {"id": i, "name": r["name"].upper(), "background_id": r["background_id"], "description":r["description"]}
                 for i, (_, r) in route_catalog().items()
             ], name
     print("Read-only HGSS preview: native and reference agree on all synthetic saves.")

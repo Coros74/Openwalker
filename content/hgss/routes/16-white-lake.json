@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "16",
   "name": "WHITE LAKE",
+  "description": "A still, pale lake where aquatic and mysterious Pokemon share the shore.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 50000,
   "background_id": 7,

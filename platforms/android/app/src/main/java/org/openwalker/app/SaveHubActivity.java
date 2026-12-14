@@ -514,7 +514,6 @@ public final class SaveHubActivity extends Activity {
         int start=routePage*ROUTES_PER_PAGE,end=Math.min(start+ROUTES_PER_PAGE,model.unlocked.size());
         if(model.route(course)==null)course=model.unlocked.get(start).optInt("id");
         begin(Page.ROUTES,"Choose route");
-        JSONObject mon=model.mon(box,slot);
         TextView h=heading("",18);h.setGravity(Gravity.CENTER);h.setPadding(dp(8),dp(5),dp(8),dp(5));
         h.setBackground(panel(WHITE,0xffb29241,5));body.addView(h);
         LinearLayout info=new LinearLayout(this);info.setGravity(Gravity.CENTER_VERTICAL);
@@ -523,13 +522,14 @@ public final class SaveHubActivity extends Activity {
         terrain.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         terrain.setContentDescription("Selected route background");
         info.addView(terrain,new LinearLayout.LayoutParams(dp(86),dp(64)));
-        TextView statement=label(mon.optString("name")+" · Lv. "+mon.optInt("level")+"\nSelect the route for your stroll.",14);
+        TextView statement=label("",14);
         info.addView(statement,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams infoSize=new LinearLayout.LayoutParams(-1,-2);infoSize.setMargins(0,dp(5),0,dp(9));
         body.addView(info,infoSize);
         List<Button> buttons=new ArrayList<>();List<Integer> ids=new ArrayList<>();
         Runnable refresh=()->{
             JSONObject route=model.route(course);h.setText(routeName(route));
+            statement.setText(art.routeDescription(course,route.optString("description","Choose this route for your stroll.")));
             Bitmap image=art.route(route.optInt("background_id"));
             if(image!=null){
                 android.graphics.drawable.BitmapDrawable drawable=new android.graphics.drawable.BitmapDrawable(getResources(),image);

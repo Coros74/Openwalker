@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "3",
   "name": "BEAUTIFUL BEACH",
+  "description": "A sunny shoreline where water-loving Pokemon gather near the sand.",
   "unlock_kind": "Watts",
   "unlock_watts": 200,
   "background_id": 8,

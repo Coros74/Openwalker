@@ -22,6 +22,7 @@ struct Course {
     std::array<std::uint8_t,3> favoredTypes;
     EncounterPairs encounters;
     std::array<ItemRule,kCourseItems> items;
+    std::string_view description; // host picker text, never needed by the walker
 
     RouteData route() const noexcept {
         return {name, items.data(), items.size()};

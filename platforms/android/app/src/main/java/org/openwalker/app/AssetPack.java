@@ -136,12 +136,19 @@ final class AssetPack {
         label(doc,"catalog",80);
         JSONObject backgrounds=doc.getJSONObject("backgrounds");
         if(backgrounds.length()>8192)throw new IOException("Too many route backgrounds.");
+        RouteDescriptions.read(doc);
         Set<String> validated=new HashSet<>();
         for(Iterator<String> keys=backgrounds.keys();keys.hasNext();){
             String key=keys.next();
             if(!validLabel(key,80))throw new IOException("Invalid route background identifier.");
             frame(validated,label(backgrounds,key,240),"small");
         }
+    }
+
+    static java.util.Map<Integer,String> routeDescriptions(File routes)throws Exception{
+        if(routes==null)return java.util.Collections.emptyMap();
+        JSONObject doc=new JSONObject(new String(AssetArchive.read(routes,1024*1024),StandardCharsets.UTF_8));
+        return RouteDescriptions.read(doc);
     }
 
     static byte[] routeFrame(File routes,int backgroundId) throws Exception {

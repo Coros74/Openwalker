@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "21",
   "name": "NIGHT SKY'S EDGE",
+  "description": "A mountain-side stroll under the night sky, with nocturnal visitors among the rocks.",
   "unlock_kind": "External",
   "unlock_watts": 0,
   "background_id": 5,

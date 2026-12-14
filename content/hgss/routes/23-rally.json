@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "23",
   "name": "RALLY",
+  "description": "A bustling gathering of Pokemon from different regions, perfect for a lively stroll.",
   "unlock_kind": "External",
   "unlock_watts": 0,
   "background_id": 3,

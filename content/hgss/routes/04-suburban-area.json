@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "4",
   "name": "SUBURBAN AREA",
+  "description": "A path between homes and gardens, with Pokemon drawn to the bustle of the neighborhood.",
   "unlock_kind": "Watts",
   "unlock_watts": 500,
   "background_id": 3,

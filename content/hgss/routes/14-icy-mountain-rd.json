@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "14",
   "name": "ICY MOUNTAIN RD.",
+  "description": "A frosty mountain trail where cold-weather Pokemon venture out among the rocks.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 30000,
   "background_id": 5,

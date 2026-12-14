@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "11",
   "name": "TREEHOUSE",
+  "description": "A path through the treetops and beneath the canopy, with unusual woodland visitors.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 15000,
   "background_id": 2,

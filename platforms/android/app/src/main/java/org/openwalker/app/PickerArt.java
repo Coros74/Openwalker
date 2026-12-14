@@ -17,6 +17,7 @@ final class PickerArt {
     private final File manifest, routes;
     private final List<SpeciesArt.Entry> entries;
     final File music;
+    private final java.util.Map<Integer,String> descriptions;
 
     PickerArt(Context context) {
         SharedPreferences prefs=context.getSharedPreferences("asset-packs",Context.MODE_PRIVATE);
@@ -32,6 +33,9 @@ final class PickerArt {
             if(legacy.isFile())route=legacy;
         }
         routes=route;
+        java.util.Map<Integer,String> text=Collections.emptyMap();
+        try{text=AssetPack.routeDescriptions(routes);}catch(Exception ignored){}
+        descriptions=text;
         music=asset(context,prefs.getString("music",null));
     }
 
@@ -85,6 +89,11 @@ final class PickerArt {
                 indexed(AssetPack.readFrame(manifest.getParentFile(),small[1],32,24),32,24)};
         }catch(Exception ignored){}
         return null;
+    }
+
+    String routeDescription(int id,String fallback){
+        String description=descriptions.get(id);
+        return description==null?fallback:description;
     }
 
     Bitmap route(int id){

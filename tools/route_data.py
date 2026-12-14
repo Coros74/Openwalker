@@ -56,6 +56,7 @@ def route(raw):
     result={ "schema":1, "catalog":label(raw.get("catalog"),"catalog",80),
         "species_namespace":label(raw.get("species_namespace","national"),"species_namespace",80),
         "id":label(raw.get("id"),"route ID",80), "name":label(raw.get("name"),"route name") }
+    if "description" in raw: result["description"]=label(raw["description"],"route description",240)
     types=raw.get("favored_types")
     if not isinstance(types,list) or len(types)!=3: raise ValueError("favored_types needs three IDs")
     result["favored_types"]=[integer(t,"type",255) for t in types]

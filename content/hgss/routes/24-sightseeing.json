@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "24",
   "name": "SIGHTSEEING",
+  "description": "A sightseeing walk with a variety of travelers and familiar companions.",
   "unlock_kind": "External",
   "unlock_watts": 0,
   "background_id": 4,

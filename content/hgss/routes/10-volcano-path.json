@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "10",
   "name": "VOLCANO PATH",
+  "description": "A rugged volcanic trail where fire-loving and rocky Pokemon can be found.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 10000,
   "background_id": 5,

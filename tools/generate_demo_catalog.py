@@ -36,7 +36,7 @@ constexpr std::array<Course,kCourseCount> kCourses{{''']
         lines.append('     }}, {{ // Dowsing rules in priority order.')
         for it in c["items"]:
             lines.append(f'        {{{it["id"]},{json.dumps(it["name"])},{it["minimum_steps"]},{it["chance"]}}},')
-        lines.append('     }}},')
+        lines.append('     }}, '+json.dumps(c['description'])+'},')
     lines.append('''}};
 } // namespace
 

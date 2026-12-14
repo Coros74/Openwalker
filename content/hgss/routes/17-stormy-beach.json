@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "17",
   "name": "STORMY BEACH",
+  "description": "A windswept shoreline where Pokemon gather despite the unsettled weather.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 65000,
   "background_id": 8,

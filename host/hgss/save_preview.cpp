@@ -202,7 +202,7 @@ std::optional<SavePreview> previewHgss(const std::uint8_t* data,std::size_t size
     result.steps=u32(general+0xe704);result.watts=u32(general+0xe708);
     const auto unlocks=u32(general+0xe70c);
     for(const auto& route:hgss::courses()) {
-        result.routes.push_back({route.id,route.backgroundId,std::string(route.name)});
+        result.routes.push_back({route.id,route.backgroundId,std::string(route.name),std::string(route.description)});
         if(unlocks&(std::uint32_t(1)<<route.id))result.unlockedRoutes.push_back(route.id);
     }
     const auto* storage=general+storageOffset;
@@ -250,7 +250,7 @@ std::string previewHgssJson(const std::uint8_t* data,std::size_t size) {
     out+="],\"routes\":[";first=true;
     for(const auto& r:s.routes){
         first=comma(out,first);out+="{\"id\":";num(out,r.id);out+=",\"name\":";quote(out,r.name);
-        out+=",\"background_id\":";num(out,r.backgroundId);out+='}';
+        out+=",\"background_id\":";num(out,r.backgroundId);out+=",\"description\":";quote(out,r.description);out+='}';
     }
     return out+"]}";
 }

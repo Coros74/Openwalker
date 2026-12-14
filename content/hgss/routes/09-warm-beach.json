@@ -4,6 +4,7 @@
   "species_namespace": "national",
   "id": "9",
   "name": "WARM BEACH",
+  "description": "A tropical stretch of coast, with warm water and Pokemon from far-off seas.",
   "unlock_kind": "NationalDexWatts",
   "unlock_watts": 7500,
   "background_id": 8,
