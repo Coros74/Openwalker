@@ -225,7 +225,10 @@ the separate verified transaction layer. The existing walker and background
 step tracking remain unchanged while browsing a save. Custom imported menu
 music starts only after a valid save loads into the picker welcome screen, continues
 through box, route and enhancement selection, and stops on return to the hub or background.
-Mute it independently within the picker. Menu selections have an original, short
+Mute it independently within the picker. Extracted PCM WAV tracks with a valid
+RIFF sampler (smpl) forward loop use exact frame-aligned playback: the intro
+plays once, then the marked section repeats without seeking or a silent gap.
+Unmarked WAV and MP3 retain whole-file looping. Menu selections have an original, short
 synthesized chime, separate from the imported music and the walker LCD's beeps. The picker has a teal striped field,
 framed white box and detail panels, and blue controls inspired by the original
 selection screens. The green hub and route pages use independently drawn dotted borders, framed route previews, five courses per page and red selection outlines.

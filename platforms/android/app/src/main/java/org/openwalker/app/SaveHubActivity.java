@@ -52,6 +52,9 @@ public final class SaveHubActivity extends Activity {
     private Portrait portrait;
     private Button next,music;
     private MediaPlayer player;
+    private LoopedPickerMusic loopedMusic;
+    private int musicGeneration;
+    private boolean musicLoading;
     private PickerSound selectionSound;
     private final List<IconTile> animated=new ArrayList<>();
     private int frame;
@@ -574,7 +577,26 @@ public final class SaveHubActivity extends Activity {
         if(visible&&selectionSound!=null)selectionSound.select();
     }
     private void startMusic(){
-        if(!visible||!pickerReady()||!musicEnabled||art.music==null||player!=null)return;
+        if(!visible||!pickerReady()||!musicEnabled||art.music==null||player!=null||loopedMusic!=null||musicLoading)return;
+        final int generation=++musicGeneration;
+        final java.io.File file=art.music;
+        musicLoading=true;
+        // Probe marked WAVs on a worker; unmarked WAV/MP3 retain the existing
+        // MediaPlayer fallback. Do not block layout or read a large file into RAM.
+        new Thread(()->{
+            LoopedPickerMusic prepared=LoopedPickerMusic.prepare(file);
+            runOnUiThread(()->{
+                if(generation!=musicGeneration||!visible||!pickerReady()||!musicEnabled){
+                    if(prepared!=null)prepared.close();
+                    return;
+                }
+                musicLoading=false;
+                if(prepared!=null){loopedMusic=prepared;prepared.start();}
+                else startWholeFileMusic();
+            });
+        },"picker-music-prepare").start();
+    }
+    private void startWholeFileMusic(){
         try {
             MediaPlayer next=new MediaPlayer();
             player=next;
@@ -587,6 +609,8 @@ public final class SaveHubActivity extends Activity {
         }catch(Exception e){stopMusic();}
     }
     private void stopMusic(){
+        musicGeneration++;musicLoading=false;
+        if(loopedMusic!=null){LoopedPickerMusic old=loopedMusic;loopedMusic=null;old.close();}
         if(player!=null){MediaPlayer old=player;player=null;old.release();}
     }
 }

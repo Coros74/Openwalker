@@ -18,6 +18,8 @@ javac -d "$tmp" "$src/java/org/openwalker/app/WalkerCaseStyle.java" "$test/Walke
 java -cp "$tmp" org.openwalker.app.WalkerCaseStyleSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/PickerChime.java" "$test/PickerChimeSmoke.java"
 java -cp "$tmp" org.openwalker.app.PickerChimeSmoke
+javac -d "$tmp" "$src/java/org/openwalker/app/WaveLoop.java" "$test/WaveLoopSmoke.java"
+java -cp "$tmp" org.openwalker.app.WaveLoopSmoke
 javac -cp "$tmp" -d "$tmp" "$src/java/org/openwalker/app/SpeciesArt.java" "$test/SpeciesArtSmoke.java" "$test/EncounterArtSmoke.java"
 java -cp "$tmp" org.openwalker.app.SpeciesArtSmoke
 g++ -std=c++17 -Icore/include -Iplatforms/common -Icontent/hgss/include "$test/verify_profile.cpp" \
