@@ -21,6 +21,8 @@ std::optional<HandoffMessage> decodeHandoff(const std::uint8_t* bytes,std::size_
 bool handoffHostMessage(HandoffKind kind) noexcept;
 // Standard PSA SHA-256 for the host to bind its exact staged save image.
 std::optional<std::string> handoffSha256(const std::uint8_t* bytes,std::size_t size);
+// Random 128-bit opaque walk identity (32 lowercase hex characters).
+std::optional<std::string> newHandoffWalkId();
 
 // Nonblocking frame transport on an already mutually approved Walk link.
 // One outgoing/incoming message at a time; no implicit pairing or save I/O.
@@ -54,8 +56,11 @@ struct HandoffRecord {
     HandoffPhase phase=HandoffPhase::HostOffered;
     HandoffMessage offer;
     HandoffDigest secret{},cancelSecret{},receiverToken{};
+    // Optional host-only hash of immutable local transaction context. Never
+    // included in an Offer or any control message.
+    std::string hostContextHash;
 };
-constexpr std::size_t kHandoffMaxRecord=101+kHandoffMaxFrame+32;
+constexpr std::size_t kHandoffMaxRecord=165+kHandoffMaxFrame+32;
 std::optional<std::vector<std::uint8_t>> encodeHandoffRecord(const HandoffRecord& record);
 std::optional<HandoffRecord> decodeHandoffRecord(const std::uint8_t* bytes,std::size_t size);
 // Platform must atomically and durably replace the private record, confirm
@@ -77,7 +82,7 @@ public:
     // secret cannot be sent until this connection proves the prepared token.
     void resetConnection() noexcept{peerConfirmed_=false;offerSeen_=false;}
     // Host has already staged (but NOT published) its native departure.
-    bool startHost(std::string_view selectedSession);
+    bool startHost(std::string_view selectedSession,std::string_view hostContextHash={});
     std::optional<HandoffMessage> offer();
     // Receiver accepts only a valid matching offer after local consent. A
     // new instance must not be created over an existing live walker record.

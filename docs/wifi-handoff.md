@@ -147,3 +147,58 @@ probes include this portable adapter, but physical application storage and
 profile activation are not wired to UI yet. The synthetic test still uses a
 test-local native session builder and exact native commit callback; these
 must become a reusable host adapter before enabling real transfer.
+
+### Native HGSS departure adapter
+
+The optional host-only `pwx_hgss_handoff` library now exposes
+`prepareNativeDeparture` and `commitNativeDeparture`. The host provides
+the exact reviewed raw HGSS image and selected PC slot/course, its local
+source and journal/backup paths, and host-derived seconds-since-midnight
+encounter seed and enhancement choices. Preparation requires a fresh
+byte-identical source, a valid native departure and unlocked course, and
+an English HGSS trainer. It stages the image, derives the actual selected
+companion and encounter group metadata, creates a random 128-bit walk ID
+with PSA, and computes the SHA-256 of the staged native image. The portable
+session JSON contains the selected companion, route/item/encounter data,
+optional borrowed two-frame large/small LCD artwork per creature and route
+art, and transfer binding. Absent art uses neutral placeholders; invalid
+pairs fail before backup and no copyrighted art is bundled. The source
+save and native PK4 bytes never enter the session.
+
+The native journal records the private encounter seed, enhancement choices
+and exact document SHA alongside the existing saved before/after images
+and recipe; original binding and source identity can be restored from
+verified local journal data rather than asking a peer. Preparation creates
+a verified independent backup and a unique journal without writing the
+source. The native builder returns both the portable document and a
+**private local context hash** over journal path, selected local source
+path, walk ID, native image hash, session hash, slot, course, seed and
+enhancement choices. Pass that hash to `StrollHandoff::startHost`; it is
+stored in a checksummed OWJ2 host record, not in any network message.
+Unbound OWJ1 records remain readable for protocol tests; they cannot
+authorize the native remote commit.
+
+After pairing, receiver preparation and explicit host confirmation,
+`commitNativeDeparture` reloads the actual private HostCommitIntent,
+requires the exact ID and image hash, resolves the source from the local
+journal (never from a peer), and calls the native publisher. The publisher
+runs a mandatory guard on its own revalidated journal recipe, snapshots
+and independent backup before any source mutation or already-committed
+receipt replay. The guard matches the private context hash, exact document
+and native after-image hashes, native stage, trainer, companion,
+route/item data, selected encounter metadata and no-sleep option. A valid
+remote departure journal cannot be published through the generic local
+publisher without this guard. This protects against substituting a
+byte-identical save at a different path, wrong journal/recipe, wrong
+walk ID/hash, stale preview, or changed snapshot/backup. It still assumes
+trusted local host code, app-private storage and a closed game.
+
+The independent synthetic HGSS TLS/in-place integration test now uses
+this reusable adapter, real file journals and synthetic art. It rejects
+unbound or alternate-source journals and corrupt backup/image, interrupts
+the native commit before receipt, loses a completed callback result,
+reconnects, revalidates the already-committed receipt and activates exactly
+the selected native creature. The original fixture remains unchanged.
+The optional cross-platform link probe references the host-only library
+without accessing application data. The actual 3DS/Android device screens,
+asset-pack lookup and persistent gameplay activation are not yet wired.

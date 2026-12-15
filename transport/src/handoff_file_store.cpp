@@ -121,7 +121,7 @@ bool sameOffer(const HandoffMessage& a,const HandoffMessage& b){
         a.receiverToken==b.receiverToken&&a.proof==b.proof&&a.document==b.document;
 }
 bool sameRecord(const HandoffRecord& a,const HandoffRecord& b){
-    return a.phase==b.phase&&a.secret==b.secret&&a.cancelSecret==b.cancelSecret&&a.receiverToken==b.receiverToken&&sameOffer(a.offer,b.offer);
+    return a.phase==b.phase&&a.secret==b.secret&&a.cancelSecret==b.cancelSecret&&a.receiverToken==b.receiverToken&&a.hostContextHash==b.hostContextHash&&sameOffer(a.offer,b.offer);
 }
 bool cancelled(HandoffPhase p){return p==HandoffPhase::HostCancelDone||p==HandoffPhase::WalkerCancelled;}
 bool initial(PairSide side,HandoffPhase p){return side==PairSide::Sender?p==HandoffPhase::HostOffered:p==HandoffPhase::WalkerPrepared;}
@@ -129,7 +129,7 @@ bool transition(PairSide side,const std::optional<HandoffRecord>& prior,const Ha
     if(!prior)return initial(side,next.phase)&&!ids.count(next.offer.walkId);
     const auto& p=*prior;
     if(p.offer.walkId!=next.offer.walkId)return cancelled(p.phase)&&initial(side,next.phase)&&!ids.count(next.offer.walkId);
-    if(!sameOffer(p.offer,next.offer))return false;
+    if(!sameOffer(p.offer,next.offer)||p.hostContextHash!=next.hostContextHash)return false;
     if(side==PairSide::Sender){
         if(p.secret!=next.secret||p.cancelSecret!=next.cancelSecret||
            (!zero(p.receiverToken)&&p.receiverToken!=next.receiverToken))return false;

@@ -3,7 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 src="$root/build-tls-deps/mbedtls"
 bash "$root/tools/fetch_mbedtls.sh" "$src"
-common=(-DPWX_BUILD_DESKTOP=OFF -DPWX_BUILD_TESTS=OFF -DPWX_WITH_HGSS_DEMO=OFF
+common=(-DPWX_BUILD_DESKTOP=OFF -DPWX_BUILD_TESTS=OFF -DPWX_WITH_HGSS_DEMO=ON
         -DPWX_BUILD_SECURE_TRANSPORT=ON "-DPWX_MBEDTLS_SOURCE=$src"
         -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3)
 case "${1:-}" in

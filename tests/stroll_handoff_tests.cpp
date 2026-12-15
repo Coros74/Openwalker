@@ -2,6 +2,7 @@
 #include "pwx/transport/handoff_file_store.hpp"
 #include "pwx/host/save_file.hpp"
 #include "pwx/host/save_transaction.hpp"
+#include "pwx/host/native_departure.hpp"
 #include "pwx/hgss/routes.hpp"
 #include <filesystem>
 #include <chrono>
@@ -395,44 +396,114 @@ int main(int argc,char** argv){
         auto preview=hg::previewHgss(before->data(),before->size(),error);
         auto stage=hg::stageHgssDeparture(before->data(),before->size(),{18,30},0,error);
         check(preview&&stage,"native departure stage");
-        const std::string id="abcdef0123456789abcdef0123456789";
-        auto digest=handoffSha256(stage->image.data(),stage->image.size());
-        check(digest.has_value(),"actual staged image SHA-256");
+        // Host builder accepts actual selected artwork (synthetic here) and
+        // retains the native return binding/seed privately.
+        std::array<Shade,kPokemonWidth*kPokemonHeight> frameA{},frameB{};
+        std::array<Shade,kSmallWidth*kSmallHeight> smallA{},smallB{};
+        frameA.fill(Shade::Mid);frameB.fill(Shade::Light);smallA.fill(Shade::Ink);smallB.fill(Shade::Transparent);
+        hg::NativeDepartureOptions opts;opts.selected={18,30};opts.course=0;opts.encounterSeed=123;
+        opts.noSleep=true;opts.uncappedXp=true;opts.walkingFriendship=true;
+        opts.creatureArt.companion.large={SpriteView{kPokemonWidth,kPokemonHeight,frameA.data(),frameA.size()},
+            SpriteView{kPokemonWidth,kPokemonHeight,frameB.data(),frameB.size()}};
+        opts.creatureArt.encounters[0].small={SpriteView{kSmallWidth,kSmallHeight,smallA.data(),smallA.size()},
+            SpriteView{kSmallWidth,kSmallHeight,smallB.data(),smallB.size()}};
+        const auto journal=(root/"native-journal").string(),backups=(root/"backups").string();
+        auto stale=*before;stale[1]^=1;writeBytes(copy,stale);
+        check(!hg::prepareNativeDeparture(copy.string(),journal,backups,*before,opts,error)&&!fs::exists(journal),
+              "stale preview prevents native preparation");
+        writeBytes(copy,*before);
+        auto badOpts=opts;badOpts.encounterSeed=86400;
+        check(!hg::prepareNativeDeparture(copy.string(),journal,backups,*before,badOpts,error),"invalid native seed");
+        badOpts=opts;badOpts.creatureArt.companion.large[1]={};
+        check(!hg::prepareNativeDeparture(copy.string(),journal,backups,*before,badOpts,error)&&!fs::exists(journal),
+              "incomplete art pair rejected before backup");
+        const auto departure=hg::prepareNativeDeparture(copy.string(),journal,backups,*before,opts,error);
+        check(departure.has_value(),"actual native departure builder");
+        const auto& id=departure->transaction.id;const auto& hash=departure->departureHash;
+        const auto& tx=departure->transaction;const auto& session=departure->sessionDocument;
         const auto& c=stage->companion;
-        Encounter mon{static_cast<std::uint16_t>(c.display.species),c.display.name,static_cast<std::uint16_t>(c.display.level)};
-        mon.heldItem=static_cast<std::uint16_t>(c.heldItem);
-        mon.form=static_cast<std::uint8_t>(c.display.form);mon.gender=static_cast<std::uint8_t>(c.display.gender);
-        mon.shiny=c.display.shiny;for(unsigned i=0;i<4;++i)mon.moves[i]=static_cast<std::uint16_t>(c.moves[i]);
-        const auto* course=pwx::hgss::course(0);
-        check(course!=nullptr,"native selected course");
-        auto session=makeSelectedSessionJson("hgss","0",preview->trainerName,mon,static_cast<std::uint8_t>(c.friendship),
-            course->route(),pwx::hgss::selectEncounters(*course,123,c.type1,c.type2));
-        session.insert(session.rfind('}'),",\"transfer\":{\"schema\":1,\"walk_id\":\""+id+"\",\"departure_sha256\":\""+*digest+"\"}");
-        const hg::HgssTransaction tx{id,copy.string(),(root/"native-journal").string()};
-        check(hg::prepareHgssTransaction(tx,(root/"backups").string(),*before,hg::HgssDepartureRecipe{{18,30},0},error),
-            "real native journal prepare");
+        const auto digest=handoffSha256(stage->image.data(),stage->image.size());
+        check(id.size()==32&&digest==hash&&departure->binding.originalPk4==stage->binding.originalPk4,
+              "builder binds exact independently staged image and original Pokémon");
+        check(hg::readHgssSaveFile(copy.string(),error)==before,"preparation never mutates source");
+        const auto identity=hg::readHgssTransactionIdentity(journal,id,error);
+        check(identity&&identity->sourcePath==copy.string()&&identity->id==id,"trusted source path recovered from journal");
+        const auto inspected=hg::inspectHgssDepartureJournal(*identity,error);
+        check(inspected&&inspected->recipe.remote&&inspected->recipe.remote->encounterSeed==opts.encounterSeed&&
+            inspected->recipe.remote->uncappedXp&&inspected->recipe.remote->walkingFriendship&&
+            inspected->binding.originalPk4==stage->binding.originalPk4,"private return context recovered from immutable journal");
+        check(hg::publishHgssTransaction(tx,error)==hg::HgssPublication::Rejected,"remote departure cannot bypass binding guard");
         DiskJournal nativeHost(root/"host-handoff"),nativeWalker(root/"walker-handoff");
         auto gameHost=nativeHost.restart(PairSide::Sender),gameWalker=nativeWalker.restart(PairSide::Receiver);
-        check(gameHost->startHost(session),"actual HGSS staged session");
+        check(gameHost->startHost(session,departure->hostContextHash),"actual HGSS staged session");
+        auto outgoing=encodeHandoff(*gameHost->offer());
+        check(outgoing.has_value(),"real native offer encoded");
+        const std::string wire(outgoing->begin(),outgoing->end());
+        check(wire.find(copy.string())==std::string::npos&&wire.find(departure->hostContextHash)==std::string::npos,
+              "local save path and private context never enter the wire");
+        check(hg::commitNativeDeparture(*nativeHost.store,journal,id,hash,error)==hg::HgssPublication::Rejected,
+              "no native commit before host intent");
         {
             Pair pair;pair.pair();
             auto ready=gameWalker->prepareWalker(pair.transfer(*gameHost->offer(),true));
             check(ready&&gameHost->acceptPrepared(pair.transfer(*ready,false)),"actual native session transferred and prepared");
             check(hg::readHgssSaveFile(copy.string(),error)==before&&!gameWalker->activeSession(error),"real save and walker unchanged until explicit commit");
             check(gameHost->authorizeCommit(),"actual host commit intent");
+            check(hg::commitNativeDeparture(*nativeHost.store,journal,std::string(32,'a'),hash,error)==hg::HgssPublication::Rejected,
+                  "wrong walk ID cannot authorize native write");
+            check(hg::commitNativeDeparture(*nativeHost.store,journal,id,std::string(64,'a'),error)==hg::HgssPublication::Rejected,
+                  "wrong native hash cannot authorize native write");
+            // A separate local transaction with the same image and ID but
+            // no private remote operation context cannot be substituted.
+            auto falseRoot=(root/"unbound-native-journal").string();
+            hg::HgssTransaction unbound{id,copy.string(),falseRoot};
+            check(hg::prepareHgssTransaction(unbound,(root/"unbound-backup").string(),*before,
+                hg::HgssDepartureRecipe{{18,30},0},error),"unbound synthetic native journal");
+            check(hg::commitNativeDeparture(*nativeHost.store,falseRoot,id,hash,error)==hg::HgssPublication::Rejected,
+                  "unbound journal rejected even with exact image hash");
+            // Even a byte-identical save in another selected path and a
+            // remote recipe cloned from the legitimate one cannot substitute
+            // for the locally committed source/journal context.
+            const auto wrongCopy=root/"wrong-source.sav";writeBytes(wrongCopy,*before);
+            const auto wrongRoot=(root/"wrong-native-journal").string();
+            hg::HgssTransaction wrongTx{id,wrongCopy.string(),wrongRoot};
+            check(hg::prepareHgssTransaction(wrongTx,(root/"wrong-backup").string(),*before,inspected->recipe,error),
+                "synthetic alternate remote journal");
+            check(hg::commitNativeDeparture(*nativeHost.store,wrongRoot,id,hash,error)==hg::HgssPublication::Rejected&&
+                hg::readHgssSaveFile(wrongCopy.string(),error)==before,"different local source and journal context rejected");
+            const auto afterPath=fs::path(journal)/id/"after.sav";
+            auto altered=stage->image;altered[5]^=1;writeBytes(afterPath,altered);
+            check(hg::commitNativeDeparture(*nativeHost.store,journal,id,hash,error)==hg::HgssPublication::Rejected,
+                  "altered staged bytes rejected");
+            writeBytes(afterPath,stage->image);
+            auto backup=fs::directory_iterator(backups)->path()/"original.sav";
+            writeBytes(backup,stale);
+            check(hg::commitNativeDeparture(*nativeHost.store,journal,id,hash,error)==hg::HgssPublication::Rejected,
+                  "altered backup rejected");
+            writeBytes(backup,*before);
+            check(hg::readHgssSaveFile(copy.string(),error)==before,"invalid authorizations never write source");
             check(!gameHost->commit([&](const auto& walkId,const auto& departureHash){
-                check(walkId==id&&departureHash==*digest,"commit callback exact native transaction/hash");
-                return hg::publishHgssTransaction(tx,error,[](hg::HgssWriteBoundary b){return b!=hg::HgssWriteBoundary::ImageFlushed;})==hg::HgssPublication::Committed;
+                return hg::commitNativeDeparture(*nativeHost.store,journal,walkId,departureHash,error,
+                    [](hg::HgssWriteBoundary b){return b!=hg::HgssWriteBoundary::ImageFlushed;})==hg::HgssPublication::Committed;
             }),"interruption after native publication before receipt");
             check(hg::readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image)&&!gameHost->decision(),
                 "native image exact but no activation before verified receipt");
         }
         gameHost=nativeHost.restart(PairSide::Sender);gameWalker=nativeWalker.restart(PairSide::Receiver);
+        check(gameHost->record()->hostContextHash==departure->hostContextHash,"private context survives host restart");
+        check(!gameHost->commit([&](const auto& walkId,const auto& departureHash){
+            const auto result=hg::commitNativeDeparture(*nativeHost.store,journal,walkId,departureHash,error);
+            check(result==hg::HgssPublication::Committed,"native receipt completed");
+            // The native commit succeeded; simulate a lost callback result
+            // before the host durable phase was advanced.
+            return false;
+        }),"lost native commit callback result");
+        gameHost=nativeHost.restart(PairSide::Sender);
+        check(gameHost->record()->phase==HandoffPhase::HostCommitIntent&&!gameHost->decision(),"host intent survives lost receipt");
+        check(hg::publishHgssTransaction(tx,error)==hg::HgssPublication::Rejected,"unbound completed-receipt replay rejected");
         check(gameHost->commit([&](const auto& walkId,const auto& departureHash){
-            check(walkId==id&&departureHash==*digest,"retry exact transaction/hash");
-            const auto result=hg::publishHgssTransaction(tx,error);
-            return result==hg::HgssPublication::Committed||result==hg::HgssPublication::AlreadyCommitted;
-        }),"native journal resume verified");
+            return hg::commitNativeDeparture(*nativeHost.store,journal,walkId,departureHash,error)==hg::HgssPublication::AlreadyCommitted;
+        }),"exact authenticated native receipt retry verified");
         {
             Pair pair;pair.pair();
             auto ready=gameWalker->prepareWalker(pair.transfer(*gameHost->offer(),true));
@@ -441,8 +512,13 @@ int main(int argc,char** argv){
             check(ack&&gameHost->acceptAcknowledgment(pair.transfer(*ack,false)),"native departure remotely activated");
         }
         auto active=gameWalker->activeSession(error);
-        check(active&&active->view().companion.species==c.display.species&&active->transfer()->departureHash==*digest,
-              "actual native selected Pokémon in activated receiver");
+        check(active&&active->view().companion.species==c.display.species&&active->transfer()->departureHash==hash&&
+              active->view().noSleep&&active->view().sprites.pokemon[0].pixels[0]==Shade::Mid&&
+              active->view().sprites.pokemon[1].pixels[0]==Shade::Light&&active->view().sprites.wildSmall[0][0].pixels[0]==Shade::Ink,
+              "actual selected Pokémon, artwork and rule in activated receiver");
+        check(hg::commitNativeDeparture(*nativeHost.store,journal,id,hash,error)==hg::HgssPublication::Rejected,
+              "completed host no longer exposes commit authority outside the protocol");
+        check(hg::publishHgssTransaction(tx,error)==hg::HgssPublication::Rejected,"receipt retry still requires binding guard");
         check(hg::readHgssSaveFile(fixture.string(),error)==before,"independent fixture untouched");
         check(hg::readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image),"no duplicated native write");
         std::cout<<"Native HGSS copy and verified journal publication coupled to encrypted handoff; interrupted receipt recovered.\n";

@@ -168,6 +168,30 @@ void field(std::string& s,std::string_view key,std::string_view v) { quote(s,key
 template<class T> void field(std::string& s,std::string_view key,T n) {
     quote(s,key); s+=':'; s+=std::to_string(n);
 }
+bool present(SpriteView frame){return frame.pixels||frame.width||frame.height||frame.count;}
+bool spritePixels(SpriteView frame,int w,int h,std::string& out){
+    if(!frame.valid()||frame.width!=w||frame.height!=h||frame.count!=static_cast<std::size_t>(w*h))return false;
+    out.clear();out.reserve(frame.count);
+    for(std::size_t i=0;i<frame.count;++i){
+        const auto shade=static_cast<unsigned>(frame.pixels[i]);
+        if(shade>3&&frame.pixels[i]!=Shade::Transparent)return false;
+        out+=frame.pixels[i]==Shade::Transparent?'.':static_cast<char>('0'+shade);
+    }
+    return true;
+}
+bool appendCreatureArt(std::string& s,const SessionCreatureArt& art){
+    bool opened=false;
+    auto pair=[&](const std::array<SpriteView,2>& frames,const char* name,int w,int h){
+        if(!present(frames[0])&&!present(frames[1]))return true;
+        std::string a,b;
+        if(!spritePixels(frames[0],w,h,a)||!spritePixels(frames[1],w,h,b))return false;
+        s+=opened?",":",\"art\":{";
+        opened=true;quote(s,name);s+=":[";quote(s,a);s+=',';quote(s,b);s+=']';return true;
+    };
+    if(!pair(art.large,"large",kPokemonWidth,kPokemonHeight)||!pair(art.small,"small",kSmallWidth,kSmallHeight))return false;
+    if(opened)s+='}';
+    return true;
+}
 void writeEncounter(std::string& s,const Encounter& e) {
     s+='{';field(s,"species",e.species);s+=',';field(s,"name",e.name);s+=',';field(s,"level",e.level);
     s+=',';field(s,"held_item",e.heldItem);s+=',';field(s,"form",e.form);s+=',';field(s,"gender",e.gender);
@@ -356,7 +380,7 @@ std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
 }
 std::string makeSelectedSessionJson(std::string_view catalog,std::string_view routeId,
     std::string_view trainer,const Encounter& companion,std::uint8_t friendship,
-    RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
+    RouteData route,const SessionEncounters& encounters,SpriteView routeArt,const SelectedSessionArt* art) {
     std::string s="{\"schema\":1,";
     field(s,"catalog",catalog);s+=",\"trainer\":{";
     field(s,"name",trainer);s+="},\"route\":{";
@@ -367,18 +391,21 @@ std::string makeSelectedSessionJson(std::string_view catalog,std::string_view ro
         s+=',';field(s,"minimum_steps",it.minimumSteps);s+=',';field(s,"chance",it.chance);s+='}';
     }
     s+="]";
-    if(routeArt.valid() && routeArt.width==32 && routeArt.height==24) {
+    if(present(routeArt)) {
         std::string pixels;
-        for(std::size_t i=0;i<32*24;++i) {
-            const auto p=routeArt.pixels[i];
-            pixels+=p==Shade::Transparent?'.':static_cast<char>('0'+static_cast<unsigned>(p));
-        }
+        if(!spritePixels(routeArt,kRouteWidth,kRouteHeight,pixels))return {};
         s+=',';field(s,"art",std::string_view(pixels));
     }
     s+="},\"encounters\":[";
-    for(std::size_t i=0;i<3;++i) { if(i)s+=',';writeEncounter(s,encounters[i]); }
+    for(std::size_t i=0;i<3;++i) {
+        if(i)s+=',';
+        writeEncounter(s,encounters[i]);
+        if(art){s.pop_back();if(!appendCreatureArt(s,art->encounters[i]))return {};s+='}';}
+    }
     s+="],\"companion\":";
-    writeEncounter(s,companion);s.pop_back();s+=',';field(s,"friendship",friendship);s+="}}";
+    writeEncounter(s,companion);s.pop_back();
+    if(art&&!appendCreatureArt(s,art->companion))return {};
+    s+=',';field(s,"friendship",friendship);s+="}}";
     return s;
 }
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
@@ -386,6 +413,7 @@ std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeI
     // Keep existing demo document byte-identical for legacy fingerprint caches.
     Encounter companion{1,"DEMO POKEMON",5};
     auto s=makeSelectedSessionJson(catalog,routeId,"DEMO",companion,70,route,encounters,routeArt);
+    if(s.empty())return {};
     auto pos=s.rfind(",\"companion\":");
     s.resize(pos);
     s+=",\"companion\":{\"species\":1,\"name\":\"DEMO POKEMON\",\"level\":5}}";

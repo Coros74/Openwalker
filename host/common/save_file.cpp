@@ -246,6 +246,12 @@ Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRe
     put(data,static_cast<std::uint32_t>(recipe.index()));
     if(auto d=std::get_if<HgssDepartureRecipe>(&recipe)){
         put(data,d->slot.box);put(data,d->slot.slot);put(data,d->course);
+        if(d->remote){
+            const auto& r=*d->remote;
+            put(data,1);put(data,r.encounterSeed);
+            put(data,(r.noSleep?1u:0u)|(r.uncappedXp?2u:0u)|(r.walkingFriendship?4u:0u));
+            putString(data,r.sessionSha256);
+        }
     }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe))putBinding(data,r->binding);
     else{
         const auto& returned=std::get<HgssReturnRecipe>(recipe);
@@ -263,7 +269,17 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
     backup=r.str();if(!safePath(backup))return std::nullopt;
     HgssRecipe recipe;
     switch(r.number()){
-        case 0:recipe=HgssDepartureRecipe{{static_cast<unsigned>(r.number()),static_cast<unsigned>(r.number())},static_cast<unsigned>(r.number())};break;
+        case 0:{
+            HgssDepartureRecipe d{{static_cast<unsigned>(r.number()),static_cast<unsigned>(r.number())},static_cast<unsigned>(r.number()),{}};
+            if(r.pos<meta.size()){
+                if(r.number()!=1)return std::nullopt;
+                HgssRemoteDepartureContext context;context.encounterSeed=r.number();
+                const auto flags=r.number();if(flags>7)return std::nullopt;
+                context.noSleep=(flags&1)!=0;context.uncappedXp=(flags&2)!=0;context.walkingFriendship=(flags&4)!=0;
+                context.sessionSha256=r.str();d.remote=std::move(context);
+            }
+            recipe=std::move(d);break;
+        }
         case 1:recipe=HgssRecoveryRecipe{r.binding()};break;
         case 2:{
             HgssReturnRecipe x{};x.binding=r.binding();auto& w=x.rewards;
@@ -279,8 +295,16 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
     if(!r.ok||r.pos!=meta.size()||encodeMeta(t,backup,recipe)!=meta)return std::nullopt;
     return recipe;
 }
+bool validRemote(const HgssDepartureRecipe& d){
+    if(!d.remote)return true;
+    const auto& r=*d.remote;
+    return r.encounterSeed<86400&&r.sessionSha256.size()==64&&
+        std::all_of(r.sessionSha256.begin(),r.sessionSha256.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');})&&
+        r.sessionSha256.find_first_not_of('0')!=std::string::npos;
+}
 std::optional<Bytes> replay(const Bytes& before,const HgssRecipe& recipe,std::string& error){
     if(auto d=std::get_if<HgssDepartureRecipe>(&recipe)){
+        if(!validRemote(*d)){error="Invalid private remote departure context.";return std::nullopt;}
         auto staged=stageHgssDeparture(before.data(),before.size(),d->slot,d->course,error);
         if(staged)return std::move(staged->image);
     }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe)){
@@ -402,7 +426,33 @@ bool prepareHgssTransaction(const HgssTransaction& t,const std::string& backupDi
     }
     error.clear();return true;
 }
-HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& error,const HgssWriteObserver& observe){
+std::optional<HgssTransaction> readHgssTransactionIdentity(const std::string& journalRoot,const std::string& id,std::string& error){
+    HgssTransaction t{id,"placeholder",journalRoot};
+    if(!validTransaction(t)){error="Invalid local journal identity.";return std::nullopt;}
+    const auto dir=pathJoin(journalRoot,id);
+    auto meta=readBounded(pathJoin(dir,"metadata"),kMetaLimit);
+    if(!meta||readBounded(pathJoin(dir,"ready"),kMetaLimit)!=meta){error="Incomplete local journal.";return std::nullopt;}
+    Reader reader{*meta};
+    if(reader.str()!="OPENWALKER-HGSS-TRANSACTION-1"||reader.str()!=id){error="Wrong local journal identity.";return std::nullopt;}
+    t.sourcePath=reader.str();std::string backup;
+    if(!validTransaction(t)||!decodeMeta(*meta,t,backup)){error="Invalid local journal source identity.";return std::nullopt;}
+    error.clear();return t;
+}
+std::optional<HgssPreparedDeparture> inspectHgssDepartureJournal(const HgssTransaction& t,std::string& error){
+    if(!validTransaction(t)){error="Invalid departure identity.";return std::nullopt;}
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    auto meta=readBounded(pathJoin(dir,"metadata"),kMetaLimit);
+    if(!meta||readBounded(pathJoin(dir,"ready"),kMetaLimit)!=meta){error="Incomplete departure journal.";return std::nullopt;}
+    std::string backup;auto recipe=decodeMeta(*meta,t,backup);
+    const auto* d=recipe?std::get_if<HgssDepartureRecipe>(&*recipe):nullptr;
+    if(!d||!validRemote(*d)){error="Journal is not a valid departure.";return std::nullopt;}
+    auto before=readHgssSaveFile(pathJoin(dir,"before.sav"),error),after=readHgssSaveFile(pathJoin(dir,"after.sav"),error);
+    if(!before||!after||!verifiedBackup(backup,t.sourcePath,*before)){error="Missing verified departure snapshots or backup.";return std::nullopt;}
+    auto staged=stageHgssDeparture(before->data(),before->size(),d->slot,d->course,error);
+    if(!staged||staged->image!=*after){error="Departure replay differs from journal.";return std::nullopt;}
+    error.clear();return HgssPreparedDeparture{*d,staged->binding,staged->companion};
+}
+HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& error,const HgssWriteObserver& observe,const HgssPublishGuard& guard){
     auto reject=[&](const char* why){error=why;return HgssPublication::Rejected;};
     auto pending=[&](const char* why){error=why;return HgssPublication::Pending;};
     auto boundary=[&](HgssWriteBoundary b){return !observe||observe(b);};
@@ -420,6 +470,9 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     auto calculated=replay(*before,*recipe,error);
     if(!calculated||*calculated!=*after)return reject("Journal snapshots do not match the native transaction.");
     calculated.reset();
+    const auto* departure=std::get_if<HgssDepartureRecipe>(&*recipe);
+    if((departure&&departure->remote&&!guard)||(guard&&!guard(*recipe,*before,*after)))
+        return reject("Prepared native transaction does not match the authorized handoff.");
     auto plan=makeHgssWritePlan(*before,*after,error);
     if(!plan)return reject("Invalid journal publication ranges.");
     // A full readback after restart is not itself proof an earlier flush

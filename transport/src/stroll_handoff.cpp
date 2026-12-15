@@ -65,12 +65,13 @@ bool walkerPhase(HandoffPhase p){return p>=HandoffPhase::WalkerPrepared&&p<=Hand
 bool validRecord(const HandoffRecord& r){
     if(r.offer.kind!=HandoffKind::Offer||!validMessage(r.offer))return false;
     if(hostPhase(r.phase)){
+        if(!r.hostContextHash.empty()&&!token(r.hostContextHash,64))return false;
         if(!proves(r.secret,r.offer.commitment)||!proves(r.cancelSecret,r.offer.cancelCommitment))return false;
         if(r.phase==HandoffPhase::HostOffered)return !nonzero(r.receiverToken);
         if(r.phase==HandoffPhase::HostCancelled)return true;
         return nonzero(r.receiverToken);
     }
-    if(!walkerPhase(r.phase)||!nonzero(r.receiverToken))return false;
+    if(!walkerPhase(r.phase)||!nonzero(r.receiverToken)||!r.hostContextHash.empty())return false;
     if(r.phase==HandoffPhase::WalkerPrepared)return !nonzero(r.secret)&&!nonzero(r.cancelSecret);
     if(r.phase==HandoffPhase::WalkerActive)return proves(r.secret,r.offer.commitment)&&!nonzero(r.cancelSecret);
     return proves(r.cancelSecret,r.offer.cancelCommitment)&&!nonzero(r.secret);
@@ -84,6 +85,13 @@ std::optional<std::string> handoffSha256(const std::uint8_t* data,std::size_t si
     std::string result;result.reserve(64);
     for(auto byte:*digest){result+=hex[byte>>4];result+=hex[byte&15];}
     return result;
+}
+std::optional<std::string> newHandoffWalkId(){
+    auto random=randomToken();if(!random)return std::nullopt;
+    constexpr char hex[]="0123456789abcdef";
+    std::string result;result.reserve(32);
+    for(unsigned i=0;i<16;++i){auto byte=(*random)[i];result+=hex[byte>>4];result+=hex[byte&15];}
+    return token(result,32)?std::optional<std::string>(std::move(result)):std::nullopt;
 }
 bool handoffHostMessage(HandoffKind kind) noexcept{
     return kind==HandoffKind::Offer||kind==HandoffKind::Activate||kind==HandoffKind::Abort;
@@ -158,21 +166,27 @@ std::optional<HandoffMessage> HandoffChannel::tick(std::uint64_t now){
 std::optional<Bytes> encodeHandoffRecord(const HandoffRecord& r){
     if(!validRecord(r))return std::nullopt;
     auto offer=encodeHandoff(r.offer);if(!offer)return std::nullopt;
-    Bytes bytes{'O','W','J','1',static_cast<std::uint8_t>(r.phase)};
+    Bytes bytes{'O','W','J',static_cast<std::uint8_t>(r.hostContextHash.empty()?'1':'2'),static_cast<std::uint8_t>(r.phase)};
     bytes.insert(bytes.end(),r.secret.begin(),r.secret.end());bytes.insert(bytes.end(),r.cancelSecret.begin(),r.cancelSecret.end());bytes.insert(bytes.end(),r.receiverToken.begin(),r.receiverToken.end());
+    bytes.insert(bytes.end(),r.hostContextHash.begin(),r.hostContextHash.end());
     bytes.insert(bytes.end(),offer->begin(),offer->end());
     // Detect torn/corrupted private phase records (not local adversary auth).
     const auto checksum=hash(bytes.data(),bytes.size());if(!checksum)return std::nullopt;
     bytes.insert(bytes.end(),checksum->begin(),checksum->end());return bytes;
 }
 std::optional<HandoffRecord> decodeHandoffRecord(const std::uint8_t* bytes,std::size_t n){
-    constexpr std::size_t prefix=101;
-    if(!bytes||n<prefix+kHandoffHeader+kHandoffFixed+32||n>prefix+kHandoffMaxFrame+32||
-       bytes[0]!='O'||bytes[1]!='W'||bytes[2]!='J'||bytes[3]!='1')return std::nullopt;
+    if(!bytes||n<101+kHandoffHeader+kHandoffFixed+32||n>kHandoffMaxRecord||
+       bytes[0]!='O'||bytes[1]!='W'||bytes[2]!='J'||(bytes[3]!='1'&&bytes[3]!='2'))return std::nullopt;
+    const std::size_t prefix=bytes[3]=='2'?165:101;
+    if(n<prefix+kHandoffHeader+kHandoffFixed+32||n>prefix+kHandoffMaxFrame+32)return std::nullopt;
     const auto checksum=hash(bytes,n-32);
     if(!checksum||!std::equal(checksum->begin(),checksum->end(),bytes+n-32))return std::nullopt;
     HandoffRecord r;r.phase=static_cast<HandoffPhase>(bytes[4]);
     std::copy_n(bytes+5,32,r.secret.begin());std::copy_n(bytes+37,32,r.cancelSecret.begin());std::copy_n(bytes+69,32,r.receiverToken.begin());
+    if(prefix==165){
+        r.hostContextHash.assign(reinterpret_cast<const char*>(bytes+101),64);
+        if(!token(r.hostContextHash,64))return std::nullopt;
+    }
     auto offer=decodeHandoff(bytes+prefix,n-prefix-32);if(!offer)return std::nullopt;r.offer=std::move(*offer);
     if(!validRecord(r))return std::nullopt;
     return r;
@@ -189,14 +203,15 @@ bool StrollHandoff::restore(const HandoffRecord& r){
        (side_==PairSide::Sender?!hostPhase(r.phase):!walkerPhase(r.phase)))return false;
     record_=r;resetConnection();return true;
 }
-bool StrollHandoff::startHost(std::string_view document){
-    if(side_!=PairSide::Sender||record_||storageFailed_||document.size()>kMaxSessionBytes)return false;
+bool StrollHandoff::startHost(std::string_view document,std::string_view hostContextHash){
+    if(side_!=PairSide::Sender||record_||storageFailed_||document.size()>kMaxSessionBytes||
+       (!hostContextHash.empty()&&(hostContextHash.size()!=64||!token(std::string(hostContextHash),64))))return false;
     std::string error;auto session=parseWalkSession(document,error);
     if(!session||!session->transfer())return false;
     const auto secret=randomToken(),cancelSecret=randomToken(),docHash=hash(document);
     if(!secret||!cancelSecret||!docHash||*secret==*cancelSecret)return false;
     auto commitment=hash(secret->data(),secret->size()),cancelCommitment=hash(cancelSecret->data(),cancelSecret->size());if(!commitment||!cancelCommitment)return false;
-    HandoffRecord r;r.secret=*secret;r.cancelSecret=*cancelSecret;r.offer.walkId=session->transfer()->walkId;r.offer.departureHash=session->transfer()->departureHash;
+    HandoffRecord r;r.secret=*secret;r.cancelSecret=*cancelSecret;r.hostContextHash=std::string(hostContextHash);r.offer.walkId=session->transfer()->walkId;r.offer.departureHash=session->transfer()->departureHash;
     r.offer.documentHash=*docHash;r.offer.commitment=*commitment;r.offer.cancelCommitment=*cancelCommitment;r.offer.document=std::string(document);
     return put(std::move(r));
 }
