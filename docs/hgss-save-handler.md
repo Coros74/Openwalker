@@ -435,3 +435,52 @@ file publication was confirmed on a physical Android device; the new return-revi
 the native image transformations are covered by fictional differential tests,
 including all 162 stock capture variants and the independent Python/PKHeX
 oracle. The older Python copy-only CLI remains available for desktop testing.
+
+## Native SD host and portable backup/publication groundwork
+
+The native host-capable 3DS build now opens a read-only game-save manager
+from the walker (Y on the bottom-screen prototype controls; the final
+Connect-menu integration is separate). It navigates `sdmc:/` without
+assuming TWiLight Menu++'s ROM directory, displays only folders and
+case-insensitive .sav files, reads a raw 512 KiB image, validates it with
+the existing HGSS preview, and lists PC box entries and unlocked courses.
+It never writes or backs up a save simply because a user browses it.
+See [SD save preview](../platforms/3ds/SD-SAVES.md).
+
+The optional host file library `host/common/save_file.cpp` is separate
+from the core and socket adapter. It reads an exact regular raw image in
+bounded chunks, refusing incomplete or incorrectly sized files. Before a
+future actual departure or return, call `createVerifiedHgssBackup` with
+the original path and an immutable previously validated 512 KiB snapshot.
+It rereads and compares byte-for-byte, reserves a unique dated backup
+subdirectory via exclusive mkdir, writes `original.sav` using exclusive
+creation and flushes and closes it, reopens and compares every byte,
+then rereads the original again. Only after this succeeds does it flush
+a completion marker `verified.txt` including the original path and return
+the completed backup path. Existing backups and the original file are
+never overwritten. Partial directories without the marker are not
+completed backups. No rename-over-existing or hard-link is needed on
+FAT32. On native 3DS the platform's fsync routes to libctru's
+[FSFILE_Flush](https://github.com/devkitPro/libctru/blob/master/libctru/source/archive_dev.c);
+actual hardware behavior still needs testing. The intended 3DS backup
+root is `sdmc:/3ds/OpenWalker/backup`.
+
+The pure `makeHgssWritePlan` port of Android's LocalImagePlan checks that
+a staged image changes exactly one sector and only its general/storage
+chunks. It returns the two chunk bodies followed by their two 16-byte
+footers, so the previously coherent sector is preserved during an
+interruption. `compatibleHgssPartialWrite` detects unrelated changes in
+a staged restart; it is not permission to overwrite a source. Call these
+only on an image produced by the validated host stage functions. The
+platform still has to persist and verify a journal tied to the authenticated
+walk, re-read before writing, flush and read back the completed save, and
+return a durable receipt. These foundations deliberately provide **no
+file-write/commit function**. Until that transaction and physical hardware
+validation exist, no native game save is modified.
+
+The portable test exercises failures (wrong lengths, stale preview,
+duplicate timestamp, invalid backup target, unrelated partial edit) and
+an independently generated real HGSS-shaped fixture. Publication is
+simulated in memory: the old coherent sector remains selected until both
+new footers are applied, then the native departure and recovery match the
+exact staged images. The fixture is byte-for-byte untouched after backup.

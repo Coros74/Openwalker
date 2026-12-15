@@ -5,6 +5,7 @@
 #endif
 #if PWX_WITH_HGSS_DEMO
 #include "pwx/hgss/routes.hpp"
+#include "save_manager.hpp"
 #endif
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
@@ -123,7 +124,10 @@ void showWalkerControls() {
 #if PWX_WITH_WIFI_TEST
     std::printf("X: Wi-Fi connection test\n");
 #endif
-    std::printf("\nLocal walker profile only.\nNo Pokemon game saves modified.\n");
+#if PWX_WITH_HGSS_DEMO
+    std::printf("Y: Manage Game Saves (read-only)\n");
+#endif
+    std::printf("\nNo Pokemon game saves modified.\n");
 }
 
 void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake) {
@@ -251,6 +255,16 @@ int main() {
             previous=resumed;
             readSteps();
             lastSample=resumed;
+            continue;
+        }
+#endif
+#if PWX_WITH_HGSS_DEMO
+        if (hidKeysDown() & KEY_Y) {
+            if (!pwx::platform::runSaveManager()) break;
+            showWalkerControls();
+            previous=osGetTime();
+            readSteps();
+            lastSample=previous;
             continue;
         }
 #endif

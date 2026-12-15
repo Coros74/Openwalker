@@ -29,6 +29,8 @@ jobs:
             -DPWX_MBEDTLS_SOURCE="$PWD/build-tls-deps/mbedtls" -DPython3_EXECUTABLE=/usr/bin/python3
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
+      - name: Verify native backup and publication plan on synthetic HGSS save
+        run: python3 tests/check_native_save_file.py build/pwx_save_file_tests
       - name: Cross-check native read-only HGSS save preview
         run: python3 tests/check_native_save_preview.py build/pwx_hgss_preview_cli
       - name: Cross-check native HGSS staged transactions and all stock captures
@@ -110,6 +112,8 @@ jobs:
             -DPWX_MBEDTLS_SOURCE="$PWD/build-tls-deps/mbedtls" -DPython3_EXECUTABLE="$(command -v python)"
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
+      - name: Verify native backup and publication plan on synthetic HGSS save
+        run: python tests/check_native_save_file.py build/pwx_save_file_tests.exe
       - name: Package executable and DLL dependencies
         run: |
           mkdir -p dist

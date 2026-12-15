@@ -20,6 +20,7 @@ VERSION_MINOR ?= 1
 VERSION_MICRO ?= 0
 CORE := ../../core
 CONTENT := ../../content/hgss
+HOST := ../../host
 TRANSPORT := ../../transport
 DEMO ?= 1
 WIFI_TEST ?= 0
@@ -31,7 +32,7 @@ CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sect
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib
 OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/ui_theme.o $(BUILD)/sound_theme.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/diary.o $(BUILD)/peer.o $(BUILD)/session.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o $(BUILD)/wifi_network.o $(BUILD)/discovery.o $(BUILD)/lan_udp.o $(BUILD)/endpoint.o $(BUILD)/lan_tcp.o
 ifeq ($(DEMO),1)
-OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o
+OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o $(BUILD)/save_manager.o $(BUILD)/save_preview.o $(BUILD)/save_file.o $(BUILD)/save_write_plan.o
 endif
 
 ifeq ($(WIFI_TEST),1)
@@ -57,6 +58,15 @@ $(BUILD)/main.o: main.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/%.o: $(CORE)/src/%.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/save_manager.o: save_manager.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
+# The shared HGSS staging/parser uses exceptions for internal validation.
+$(BUILD)/save_preview.o: $(HOST)/hgss/save_preview.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -fexceptions -I$(HOST)/include -MMD -MP -c $< -o $@
+$(BUILD)/save_file.o: $(HOST)/common/save_file.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -fexceptions -I$(HOST)/include -MMD -MP -c $< -o $@
+$(BUILD)/save_write_plan.o: $(HOST)/common/save_write_plan.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/wifi_pilot.o: wifi_pilot.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/wifi_network.o: wifi_network.cpp | $(BUILD)
