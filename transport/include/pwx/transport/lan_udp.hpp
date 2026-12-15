@@ -27,6 +27,7 @@ public:
                    std::uint16_t discoveryPort=kDiscoveryPort);
     PollStatus poll(Datagram& datagram);
     std::uint16_t localPort() const noexcept; // useful for tests / diagnostics
+    std::string lastError() const; // native socket failure, no payload
     void close() noexcept;
 private:
     struct Impl;
@@ -42,6 +43,7 @@ public:
     bool tick(std::uint64_t nowMs);
     void stop() noexcept;
     bool active() const noexcept { return active_; }
+    std::string lastError() const { return udp_.lastError(); }
 private:
     LanUdp udp_;
     Beacon beacon_;

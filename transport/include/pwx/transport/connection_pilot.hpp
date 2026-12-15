@@ -14,6 +14,11 @@ enum class PilotState { Idle=0, ReceiveWaiting=1, Browsing=2, Connecting=3,
 // Network diagnostic only; never loads, transmits or mutates game data.
 // Platform calls only from its explicit foreground Wi-Fi test screen.
 // Addresses and netmasks are host byte order. Time is monotonic ms.
+// Select only local directed/limited broadcast destinations. The fallback
+// is for a single-interface platform such as 3DS SOC.
+std::vector<std::uint32_t> pilotBroadcastTargets(std::uint32_t ip,std::uint32_t mask,
+    std::uint32_t reported,bool nativeWifiBroadcastFallback);
+
 class ConnectionPilot {
 public:
     ConnectionPilot();
@@ -21,7 +26,8 @@ public:
     ConnectionPilot(const ConnectionPilot&)=delete;
     ConnectionPilot& operator=(const ConnectionPilot&)=delete;
     bool startReceive(std::uint32_t localIpv4,std::uint32_t netmask,
-                      std::uint32_t broadcast,std::string_view deviceAlias,std::uint64_t nowMs);
+                      std::uint32_t broadcast,std::string_view deviceAlias,std::uint64_t nowMs,
+                      bool nativeWifiBroadcastFallback=false);
     bool startBrowse(std::uint32_t localIpv4,std::uint32_t netmask,std::uint64_t nowMs);
     bool connect(Ipv4Endpoint endpoint,std::uint64_t nowMs);
     bool connect(std::string_view directEndpoint,std::uint64_t nowMs);

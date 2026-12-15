@@ -122,7 +122,7 @@ private:
     }
     void receive(std::uint64_t now) {
         if(const auto a=setup())
-            pilot_->startReceive(a->ipv4,a->netmask,a->broadcast,"OpenWalker 3DS",now);
+            pilot_->startReceive(a->ipv4,a->netmask,a->broadcast,"OpenWalker 3DS",now,true);
     }
     void browse(std::uint64_t now) {
         if(const auto a=setup())

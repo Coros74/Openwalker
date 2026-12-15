@@ -25,7 +25,7 @@ std::optional<ThreeDSWifiAddress> ThreeDSWifi::address() const noexcept {
     if(SOCU_GetIPInfo(&ip,&mask,&broadcast)!=0)return std::nullopt;
     ThreeDSWifiAddress out{ntohl(ip.s_addr),ntohl(mask.s_addr),ntohl(broadcast.s_addr)};
     if(!pwx::transport::validUnicast({out.ipv4,1}) || !out.netmask ||
-       (out.ipv4>>24)==127 || !out.broadcast)return std::nullopt;
+       (out.ipv4>>24)==127)return std::nullopt;
     return out;
 }
 void ThreeDSWifi::close() noexcept{

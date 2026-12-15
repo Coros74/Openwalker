@@ -37,6 +37,17 @@ void waitPair(ConnectionPilot& send,ConnectionPilot& receive){
 }
 }
 int main(){
+    constexpr std::uint32_t lanIp=0xc0a8012au,lanMask=0xffffff00u,lanBroadcast=0xc0a801ffu;
+    check(pilotBroadcastTargets(lanIp,lanMask,lanBroadcast,false)==std::vector<std::uint32_t>{lanBroadcast},
+          "ordinary interface uses only its valid directed broadcast");
+    check(pilotBroadcastTargets(lanIp,lanMask,0,false).empty(),"ordinary interface without broadcast stays direct only");
+    check(pilotBroadcastTargets(lanIp,lanMask,0xffffffffu,true)==std::vector<std::uint32_t>{lanBroadcast,0xffffffffu},
+          "native single-interface fallback handles limited firmware broadcast");
+    check(pilotBroadcastTargets(lanIp,lanMask,0x0a0000ffu,true)==std::vector<std::uint32_t>{lanBroadcast,0xffffffffu},
+          "native fallback never sends to an incorrect remote subnet");
+    check(pilotBroadcastTargets(lanIp,0,0,true).empty(),"invalid mask rejects broadcast");
+    check(pilotBroadcastTargets(lanIp,0xffffffffu,0,true).empty(),"host-only network rejects broadcast");
+    check(pilotBroadcastTargets(ip,mask,ip,true)==std::vector<std::uint32_t>{ip},"loopback never emits limited broadcast");
     ConnectionPilot send,receive;
     check(!send.startBrowse(0,mask,now()),"no network rejected");
     check(!receive.startReceive(ip,0,0,"Invalid",now()),"invalid mask rejected");

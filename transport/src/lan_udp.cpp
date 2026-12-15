@@ -24,6 +24,7 @@ constexpr Socket invalid=INVALID_SOCKET;
 void closeSocket(Socket s){closesocket(s);}
 bool nonblock(Socket s){u_long on=1;return ioctlsocket(s,FIONBIO,&on)==0;}
 bool wouldBlock(){return WSAGetLastError()==WSAEWOULDBLOCK;}
+int socketError(){return WSAGetLastError();}
 #else
 using Socket=int;
 using SockLen=socklen_t;
@@ -34,6 +35,7 @@ bool nonblock(Socket s){
     return flags>=0 && fcntl(s,F_SETFL,flags|O_NONBLOCK)==0;
 }
 bool wouldBlock(){return errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR;}
+int socketError(){return errno;}
 #endif
 sockaddr_in address(std::uint32_t ip,std::uint16_t port){
     sockaddr_in a{};
@@ -44,6 +46,9 @@ sockaddr_in address(std::uint32_t ip,std::uint16_t port){
 struct LanUdp::Impl {
     Socket socket=invalid;
     bool listener=false;
+    const char* failure=nullptr;
+    int error=0;
+    bool fail(const char* stage,int code) noexcept {failure=stage;error=code;return false;}
 #ifdef _WIN32
     bool ready=false;
     Impl(){WSADATA data{};ready=WSAStartup(MAKEWORD(2,2),&data)==0;}
@@ -57,6 +62,7 @@ LanUdp::~LanUdp(){close();}
 void LanUdp::close() noexcept {
     if(impl_->socket!=invalid) closeSocket(impl_->socket);
     impl_->socket=invalid;impl_->listener=false;
+    impl_->failure=nullptr;impl_->error=0;
 }
 bool LanUdp::openListener(std::uint16_t port){
     close();
@@ -76,26 +82,36 @@ bool LanUdp::openListener(std::uint16_t port){
     impl_->listener=true;
     return true;
 }
+std::string LanUdp::lastError() const {
+    if(!impl_->failure)return {};
+    return std::string(impl_->failure)+" (socket error "+std::to_string(impl_->error)+")";
+}
 bool LanUdp::openBroadcaster(){
     close();
-    if(!impl_->ready) return false;
+    if(!impl_->ready)return impl_->fail("Initialize UDP",0);
     impl_->socket=::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
-    if(impl_->socket==invalid) return false;
+    if(impl_->socket==invalid)return impl_->fail("Open UDP socket",socketError());
     const int on=1;
-    if(setsockopt(impl_->socket,SOL_SOCKET,SO_BROADCAST,reinterpret_cast<const char*>(&on),sizeof(on))!=0 ||
-       !nonblock(impl_->socket)){
-        close();return false;
+    if(setsockopt(impl_->socket,SOL_SOCKET,SO_BROADCAST,reinterpret_cast<const char*>(&on),sizeof(on))!=0){
+        const auto e=socketError();close();return impl_->fail("Set SO_BROADCAST",e);
+    }
+    if(!nonblock(impl_->socket)){
+        const auto e=socketError();close();return impl_->fail("Set UDP nonblocking",e);
     }
     return true;
 }
 bool LanUdp::broadcast(const Beacon& beacon,std::uint32_t destination,std::uint16_t discoveryPort){
-    if(impl_->socket==invalid || impl_->listener || !destination || !discoveryPort) return false;
+    impl_->failure=nullptr;impl_->error=0;
+    if(impl_->socket==invalid || impl_->listener || !destination || !discoveryPort)
+        return impl_->fail("Invalid broadcast socket or address",0);
     auto bytes=encodeBeacon(beacon);
-    if(!bytes) return false;
+    if(!bytes)return impl_->fail("Invalid beacon",0);
     const auto a=address(destination,discoveryPort);
     const auto sent=sendto(impl_->socket,reinterpret_cast<const char*>(bytes->data()),
         static_cast<int>(bytes->size()),0,reinterpret_cast<const sockaddr*>(&a),sizeof(a));
-    return sent>=0 && static_cast<std::size_t>(sent)==bytes->size();
+    if(sent<0)return impl_->fail("Send UDP broadcast",socketError());
+    if(static_cast<std::size_t>(sent)!=bytes->size())return impl_->fail("Incomplete UDP broadcast",0);
+    return true;
 }
 PollStatus LanUdp::poll(Datagram& datagram){
     datagram={};

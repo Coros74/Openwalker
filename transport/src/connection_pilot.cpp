@@ -23,6 +23,21 @@ bool expired(std::uint64_t now,std::uint64_t started,std::uint64_t limit){
     return now<started||now-started>=limit;
 }
 }
+std::vector<std::uint32_t> pilotBroadcastTargets(std::uint32_t ip,std::uint32_t mask,
+    std::uint32_t reported,bool nativeWifiBroadcastFallback){
+    if(!validNetwork(ip,mask))return {};
+    if((ip>>24)==127)return reported==ip?std::vector<std::uint32_t>{ip}:std::vector<std::uint32_t>{};
+    if(~mask<=1)return {};
+    const auto directed=ip|~mask;
+    if(nativeWifiBroadcastFallback){
+        // Do not trust a firmware broadcast value that disagrees with the
+        // address/mask. Try the computed subnet address and all-hosts local
+        // broadcast. SOC has only one Wi-Fi interface; never scan addresses.
+        if(directed==0xffffffffu)return {directed};
+        return {directed,0xffffffffu};
+    }
+    return reported==directed?std::vector<std::uint32_t>{directed}:std::vector<std::uint32_t>{};
+}
 struct ConnectionPilot::Impl {
     LanTcp stream;
     LanTcpListener listener;
@@ -107,7 +122,7 @@ void ConnectionPilot::cancel() noexcept{
     impl_->close();impl_->state=PilotState::Idle;impl_->message.clear();
 }
 bool ConnectionPilot::startReceive(std::uint32_t ip,std::uint32_t mask,std::uint32_t broadcast,
-                                   std::string_view alias,std::uint64_t now){
+                                   std::string_view alias,std::uint64_t now,bool nativeWifiBroadcastFallback){
     cancel();auto& i=*impl_;
     if(!validNetwork(ip,mask)){
         i.finish(PilotState::Error,"Connect to a local Wi-Fi network first.");return false;
@@ -127,12 +142,11 @@ bool ConnectionPilot::startReceive(std::uint32_t ip,std::uint32_t mask,std::uint
        psa_generate_random(beacon.id.data(),beacon.id.size())!=PSA_SUCCESS){
         i.finish(PilotState::Error,"Secure random generator unavailable.");return false;
     }
-    bool advertised=false;
-    // On a real Wi-Fi LAN the destination must be the selected subnet's
-    // directed broadcast. Loopback unicast is reserved for our test.
-    if((~mask>1 && broadcast==(ip|~mask)) || ((ip>>24)==127 && broadcast==ip))
-        advertised=i.advertiser.start(beacon,{broadcast});
-    i.message=advertised?"Waiting for a sender. You can also connect directly.":"Waiting for direct IP (broadcast unavailable).";
+    const auto targets=pilotBroadcastTargets(ip,mask,broadcast,nativeWifiBroadcastFallback);
+    const bool advertised=!targets.empty()&&i.advertiser.start(beacon,targets);
+    i.message=advertised?"Waiting for a sender. You can also connect directly.":
+        "Waiting for direct IP (broadcast unavailable).\n"+
+        (targets.empty()?std::string("No valid broadcast address."):i.advertiser.lastError());
     i.state=PilotState::ReceiveWaiting;return true;
 }
 bool ConnectionPilot::startBrowse(std::uint32_t ip,std::uint32_t mask,std::uint64_t now){
@@ -191,8 +205,12 @@ PilotState ConnectionPilot::tick(std::uint64_t now){
             if(i.browser.active()&&!i.browser.tick(now))
                 i.message="Discovery unavailable. Enter the receiver IP.";
         }else{
-            if(i.advertiser.active()&&!i.advertiser.tick(now))
-                i.message="Waiting for direct IP (broadcast unavailable).";
+            if(i.advertiser.active()){
+                if(i.advertiser.tick(now))
+                    i.message="Waiting for a sender. You can also connect directly.";
+                else
+                    i.message="Waiting for direct IP (broadcast unavailable).\n"+i.advertiser.lastError();
+            }
             const auto accepted=i.listener.accept(i.stream);
             if(accepted==AcceptStatus::Error)return i.finish(PilotState::Error,"Wi-Fi listener failed. Retry.");
             if(accepted==AcceptStatus::Accepted){
