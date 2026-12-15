@@ -13,7 +13,7 @@ final class NativeSaveTransaction {
         return stageReturn(source,binding,steps,watts,items,gifts,captures,uncappedXp,
             friendshipRolls,seed,natureStarts,year,month,day,null);
     }
-    // summary: Watts actually credited, original/new levels, up to three species IDs.
+    // summary: Watts actually credited, original/new levels, three species ID slots, XP actually credited.
     static native byte[] stageReturn(byte[] source,byte[] binding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
         int seed,int[] natureStarts,int year,int month,int day,int[] summary);

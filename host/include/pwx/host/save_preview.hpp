@@ -85,6 +85,7 @@ struct HgssReturn {
     std::vector<BoxSlot> captures;
     unsigned wattsAdded{}, oldLevel{}, newLevel{};
     std::vector<unsigned> capturedSpecies;
+    unsigned xpAdded{};
 };
 // Caller must authenticate the result and verify its session before staging.
 // All changes (companion, catches, items, progression) succeed together.

@@ -114,10 +114,10 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
         std::string why;auto result=stageHgssReturn(input.data(),input.size(),b,r,why);
         if(!result)throw std::runtime_error(why);
         if(summary){
-            if(env->GetArrayLength(summary)!=6)throw std::runtime_error("Invalid return summary buffer.");
-            jint data[6]={static_cast<jint>(result->wattsAdded),static_cast<jint>(result->oldLevel),static_cast<jint>(result->newLevel),0,0,0};
+            if(env->GetArrayLength(summary)!=7)throw std::runtime_error("Invalid return summary buffer.");
+            jint data[7]={static_cast<jint>(result->wattsAdded),static_cast<jint>(result->oldLevel),static_cast<jint>(result->newLevel),0,0,0,static_cast<jint>(result->xpAdded)};
             for(std::size_t i=0;i<result->capturedSpecies.size();++i)data[3+i]=static_cast<jint>(result->capturedSpecies[i]);
-            env->SetIntArrayRegion(summary,0,6,data);
+            env->SetIntArrayRegion(summary,0,7,data);
             if(env->ExceptionCheck())return nullptr;
         }
         return javaBytes(env,result->image);

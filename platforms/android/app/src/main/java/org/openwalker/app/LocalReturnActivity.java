@@ -160,8 +160,9 @@ public final class LocalReturnActivity extends Activity {
     }
     private void showReview(){
         begin("Stroll journal");
-        card("Your Pokémon",review.companionName+"  ·  Lv. "+review.oldLevel+" → "+review.newLevel
-                +" ("+review.levelsGained+" level"+(review.levelsGained==1?"":"s")+" gained)");
+        card("Your Pokémon",review.companionName+"  ·  Lv. "+review.oldLevel+(review.levelsGained>0?" → "+review.newLevel:"")
+                +"\nExperience gained: "+review.xpGained+" XP"
+                +"\nLevels gained: "+review.levelsGained);
         card("Walking results",review.steps+" steps  ·  "+review.watts+" Watts to transfer"+(review.watts!=review.walkWatts?" (save limit; "+review.walkWatts+" earned)":""));
         card("Pokémon caught ("+review.captureNames.length+")",list(review.captureNames));
         card("Items found ("+review.itemNames.length+")",list(review.itemNames));

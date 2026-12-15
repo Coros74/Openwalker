@@ -179,7 +179,7 @@ final class LocalWalkJournal {
     /** In-memory preview only. Dropping this review leaves the walk and save untouched. */
     static final class ReturnReview {
         final Uri target;
-        final int watts, walkWatts, steps, levelsGained, oldLevel, newLevel;
+        final int watts, walkWatts, steps, levelsGained, oldLevel, newLevel, xpGained;
         final int[] items, gifts, captures;
         final String companionName;
         final String[] captureNames, itemNames, giftNames;
@@ -188,7 +188,7 @@ final class LocalWalkJournal {
         private ReturnReview(Uri target,String walkId,LocalImagePlan plan,int[] summary,
                              int[] items,int[] gifts,int[] indexes,int steps,int walkWatts,JSONObject session)throws Exception{
             this.target=target;this.walkId=walkId;this.plan=plan;
-            this.watts=summary[0];this.oldLevel=summary[1];this.newLevel=summary[2];
+            this.watts=summary[0];this.oldLevel=summary[1];this.newLevel=summary[2];this.xpGained=summary[6];
             this.levelsGained=newLevel-oldLevel;this.items=items;this.gifts=gifts;
             this.steps=steps;this.walkWatts=walkWatts;
             this.captures=Arrays.copyOfRange(summary,3,3+indexes.length);
@@ -228,7 +228,7 @@ final class LocalWalkJournal {
             for(int i=0;i<steps/128;i++)if((mac(stream,ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(i).array())[0]&1)==0)rolls++;
         }
         Calendar now=Calendar.getInstance();
-        int[] items=list(result,"items",3),gifts=list(result,"friend_gifts",10),summary=new int[6];
+        int[] items=list(result,"items",3),gifts=list(result,"friend_gifts",10),summary=new int[7];
         byte[] before=saveAt(target).read();
         int walkWatts=result.getInt("watts");
         byte[] after=NativeSaveTransaction.stageReturn(before,bindingBytes(),steps,walkWatts,

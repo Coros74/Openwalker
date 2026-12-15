@@ -53,10 +53,11 @@ public final class NativeLocalWalkSmoke {
             JSONObject result=new JSONObject(NativeWalker.localReturnResult());
             check(ID.equals(result.getString("walk_id"))&&result.getInt("total_steps")==80&&result.getInt("watts")==4);
             byte[] dep=Files.readAllBytes(folder.resolve("departed.sav")),binding=Files.readAllBytes(folder.resolve("binding.bin"));
-            int[] summary=new int[6];
+            int[] summary=new int[7];
             byte[] ret=NativeSaveTransaction.stageReturn(dep,binding,result.getInt("total_steps"),result.getInt("watts"),
                 list(result,"items"),list(result,"friend_gifts"),list(result,"captures"),false,-1,1234,new int[]{0,0,0},2026,12,14,summary);
-            check(summary[0]==4&&summary[1]>=1&&summary[2]>=summary[1]&&summary[3]==0);
+            // Short walks still award partial experience even without a level-up.
+            check(summary[0]==4&&summary[1]==25&&summary[2]==25&&summary[3]==0&&summary[6]==80);
             LocalImagePlan returnPlan=new LocalImagePlan(dep,ret);check(returnPlan.target==0x40000);
             JSONObject preview=new JSONObject(SavePreviewNative.previewHgssSave(ret));
             check(!preview.getJSONObject("walker").getBoolean("native_companion_present"));
@@ -65,7 +66,11 @@ public final class NativeLocalWalkSmoke {
             catch(IllegalArgumentException expected){}
             byte[] captured=NativeSaveTransaction.stageReturn(dep.clone(),binding,4000,9,new int[]{17,17},new int[]{149},
                 new int[]{0,1,2},true,10,1234,new int[]{5,9,17},2026,12,14,summary);
-            check(summary[0]==9&&summary[2]>summary[1]&&summary[3]>0&&summary[4]>0&&summary[5]>0);
+            check(summary[0]==9&&summary[2]>summary[1]&&summary[3]>0&&summary[4]>0&&summary[5]>0&&summary[6]==4000);
+            NativeSaveTransaction.stageReturn(dep,binding,4000,0,new int[0],new int[0],new int[0],
+                false,-1,1234,new int[]{0,0,0},2026,12,14,summary);
+            // Authentic mode credits only enough experience to reach the next level.
+            check(summary[1]==25&&summary[2]==26&&summary[6]==1951);
             check(Arrays.equals(dep,Files.readAllBytes(folder.resolve("departed.sav"))));
             JSONObject capturedPreview=new JSONObject(SavePreviewNative.previewHgssSave(captured));
             check(capturedPreview.getJSONArray("pokemon").length()==5);
