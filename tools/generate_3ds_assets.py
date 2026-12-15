@@ -75,9 +75,12 @@ def main(output):
         for x in range(48):
             i=(y*48+x)*3
             rect(p,w,h,12+2*x,16+2*y,2,2,ico[i:i+3])
-    text(p,w,h,120,29,"POKE",4,LIGHT)
-    text(p,w,h,116,64,"WALKERX",3,LIGHT)
-    text(p,w,h,119,97,"WALK FIND PLAY",1,GOLD)
+    # Center the current OpenWalker wordmark in the right-hand panel.
+    for label,y,scale,color in (("OPEN",29,4,LIGHT),
+                                ("WALKER",64,3,LIGHT),
+                                ("WALK FIND PLAY",97,1,GOLD)):
+        width=(len(label)*6-1)*scale
+        text(p,w,h,181-width//2,y,label,scale,color)
     png(output/"banner.png",w,h,p)
     # Original two short notes, intentionally quiet, not game audio.
     rate=22050
