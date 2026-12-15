@@ -1,4 +1,5 @@
 #pragma once
-/* Use the 3DS OS's cryptographic RNG rather than POSIX getrandom/urandom.
- * The implementation reports failure instead of using weak entropy. */
-#define MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
+/* Supply cryptographic OS entropy to the upstream PSA DRBG on native 3DS. */
+#undef MBEDTLS_PSA_BUILTIN_GET_ENTROPY
+#define MBEDTLS_PSA_DRIVER_GET_ENTROPY
+#define MBEDTLS_PLATFORM_MS_TIME_ALT

@@ -176,7 +176,7 @@ Close the link after the single transaction. Higher-level application
 messages must still implement session binding/receipt, capacity checks and
 verified backup; TLS alone does not authorize any save mutation.
 
-The 3DS PSA RNG hook uses libctru's documented
+The 3DS PSA entropy hook seeds the upstream DRBG using libctru's documented
 [PS_GenerateRandomBytes](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/ps.h)
 and aborts on failure, with no clock or game RNG fallback. Desktop and
 Android use TF-PSA-Crypto's platform entropy. CI builds and links a
@@ -186,7 +186,7 @@ connection screen or additional service permissions are enabled yet.
 Host test (synthetic data only, no save access):
 
     bash tools/fetch_mbedtls.sh /tmp/ow-mbedtls
-    # Install Python Jinja2, needed for upstream generated code.
+    # Install Python Jinja2 and jsonschema for upstream generated code.
     cmake -S . -B build -DPWX_BUILD_DESKTOP=OFF -DPWX_BUILD_SECURE_TRANSPORT=ON -DPWX_MBEDTLS_SOURCE=/tmp/ow-mbedtls
     cmake --build build --target pwx_secure_tests
     ctest --test-dir build -R pwx_secure --output-on-failure

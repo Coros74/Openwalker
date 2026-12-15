@@ -21,7 +21,7 @@ jobs:
           python3 tools/generate_placeholder_pack.py --check-include
           python3 -m unittest discover -s tests -p "test_*.py"
       - name: Install SDL2
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev python3-jinja2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev python3-jinja2 python3-jsonschema
       - name: Configure, build, test
         run: |
           bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
@@ -100,6 +100,7 @@ jobs:
             mingw-w64-ucrt-x86_64-SDL2
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-jinja
+            mingw-w64-ucrt-x86_64-python-jsonschema
             git
             perl
       - name: Configure, build, test
@@ -165,7 +166,7 @@ jobs:
         run: bash tools/fetch_3ds_packaging.sh "$PWD/platforms/3ds/build-tools"
       - name: Cross-compile and link TLS pairing on native 3DS
         run: |
-          apt-get update && apt-get install -y cmake python3-jinja2 git
+          apt-get update && apt-get install -y cmake python3-jinja2 python3-jsonschema git
           bash tools/test_tls_cross.sh 3ds
       - name: Build and verify native 3DSX and CIA
         run: |
@@ -211,7 +212,7 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
       - name: Cross-compile and link TLS pairing for Android ABIs
         run: |
-          sudo apt-get update && sudo apt-get install -y python3-jinja2
+          sudo apt-get update && sudo apt-get install -y python3-jinja2 python3-jsonschema
           bash tools/test_tls_cross.sh android
       - name: Compile Android app and shared native core
         run: bash platforms/android/build-sdk.sh
