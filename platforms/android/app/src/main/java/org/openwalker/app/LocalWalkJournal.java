@@ -180,7 +180,7 @@ final class LocalWalkJournal {
     static final class ReturnReview {
         final Uri target;
         final int watts, walkWatts, steps, levelsGained, oldLevel, newLevel, xpGained;
-        final int[] items, gifts, captures;
+        final int[] items, gifts, captures, captureIndexes;
         final String companionName;
         final String[] captureNames, itemNames, giftNames;
         private final String walkId;
@@ -192,6 +192,7 @@ final class LocalWalkJournal {
             this.levelsGained=newLevel-oldLevel;this.items=items;this.gifts=gifts;
             this.steps=steps;this.walkWatts=walkWatts;
             this.captures=Arrays.copyOfRange(summary,3,3+indexes.length);
+            this.captureIndexes=indexes.clone();
             this.companionName=session.getJSONObject("companion").getString("name");
             JSONArray encounters=session.getJSONArray("encounters");
             this.captureNames=new String[indexes.length];

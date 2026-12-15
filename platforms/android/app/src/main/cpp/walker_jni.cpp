@@ -249,6 +249,43 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_localReturnResult
         runtime->profile.sessionFingerprint,error);
     return result?env->NewStringUTF(result->c_str()):nullptr;
 }
+JNIEXPORT jintArray JNICALL Java_org_openwalker_app_NativeWalker_journalArt(JNIEnv* env,jclass,jint kind,jint encounter,jint frame) {
+    if(!ready()||kind<0||kind>3||frame<0||frame>1||(kind==1&&(encounter<0||encounter>2)))return nullptr;
+    constexpr int w=kSmallWidth,h=kSmallHeight;
+    std::array<jint,w*h> pixels{};
+    auto art=runtime->session->view().sprites;
+    SpriteView sprite{};
+    if(kind==0){
+        sprite=art.small[frame];
+        if(!sprite.valid())sprite=art.pokemon[frame];
+    }else if(kind==1)sprite=art.wildSmall[encounter][frame];
+    const auto argb=[](Shade shade)->jint{
+        if(shade==Shade::Transparent)return 0;
+        auto c=lcdColor(shade);
+        return static_cast<jint>(0xff000000u|(static_cast<unsigned>(c.r)<<16)|
+            (static_cast<unsigned>(c.g)<<8)|c.b);
+    };
+    if(sprite.valid()&&((sprite.width==w&&sprite.height==h)||(sprite.width==2*w&&sprite.height==2*h))){
+        const int scale=sprite.width/w;
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x)
+            pixels[y*w+x]=argb(sprite.pixels[(y*scale)*sprite.width+x*scale]);
+    }else{
+        // Reuse the same imported theme art or original core fallback,
+        // without mutating the live framebuffer or ticking the simulation.
+        const auto icon=kind==2?UiIcon::ItemDetail:kind==3?UiIcon::GiftDetail:UiIcon::EncounterFallback;
+        Framebuffer a,b;
+        a.setUiTheme(runtime->theme.get());b.setUiTheme(runtime->theme.get());
+        a.clear(Shade::Background);b.clear(Shade::Light);
+        drawUiIcon(a,icon,0,0);drawUiIcon(b,icon,0,0);
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            const auto p=a.at(x,y),q=b.at(x,y);
+            if(p==q)pixels[y*w+x]=argb(p);
+        }
+    }
+    auto result=env->NewIntArray(pixels.size());
+    if(result)env->SetIntArrayRegion(result,0,pixels.size(),pixels.data());
+    return result;
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_finishLocalWalk(JNIEnv* env,jclass,jstring id) {
     if(!runtime||!runtime->session->transfer())return JNI_TRUE;
     if(!id)return JNI_FALSE;

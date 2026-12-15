@@ -32,6 +32,11 @@ public final class NativeLocalWalkSmoke {
             check(departed.getJSONObject("walker").getBoolean("native_companion_present"));
             JSONObject session=new JSONObject(new String(stage[2],StandardCharsets.UTF_8));
             check(session.getJSONObject("companion").getInt("species")==25);
+            // Pin known frame pairs, then verify exact selected art after process restart.
+            session.getJSONObject("companion").put("art",new JSONObject().put("small",new org.json.JSONArray()
+                .put("1"+".".repeat(767)).put("3"+".".repeat(767))));
+            session.getJSONArray("encounters").getJSONObject(0).put("art",new JSONObject().put("small",new org.json.JSONArray()
+                .put("2"+".".repeat(767)).put("1"+".".repeat(767))));
             String digest=hex(MessageDigest.getInstance("SHA-256").digest(stage[0]));
             session.put("transfer",new JSONObject().put("schema",1).put("walk_id",ID).put("departure_sha256",digest));
             byte[] document=session.toString().getBytes(StandardCharsets.UTF_8);
@@ -50,6 +55,15 @@ public final class NativeLocalWalkSmoke {
             check(NativeWalker.launchWalker(root.toString())&&NativeWalker.activeWalk());
             check(NativeWalker.press(1)&&NativeWalker.press(1)&&NativeWalker.press(2)&&NativeWalker.press(1)&&NativeWalker.press(1));
             check(NativeWalker.returnDestination()==1);
+            // Journal art is derived from the live immutable session and
+            // native themed icon renderer, without changing walk rewards.
+            for(int kind=0;kind<4;kind++)for(int frame=0;frame<2;frame++){
+                int[] art=NativeWalker.journalArt(kind,0,frame);
+                check(art!=null&&art.length==32*24&&Arrays.stream(art).anyMatch(p->p!=0));
+            }
+            check(NativeWalker.journalArt(0,0,0)[0]==0xffa5b094&&NativeWalker.journalArt(0,0,1)[0]==0xff273027);
+            check(NativeWalker.journalArt(1,0,0)[0]==0xff606f58&&NativeWalker.journalArt(1,0,0)[1]==0);
+            check(NativeWalker.journalArt(1,3,0)==null&&NativeWalker.journalArt(0,0,2)==null);
             JSONObject result=new JSONObject(NativeWalker.localReturnResult());
             check(ID.equals(result.getString("walk_id"))&&result.getInt("total_steps")==80&&result.getInt("watts")==4);
             byte[] dep=Files.readAllBytes(folder.resolve("departed.sav")),binding=Files.readAllBytes(folder.resolve("binding.bin"));

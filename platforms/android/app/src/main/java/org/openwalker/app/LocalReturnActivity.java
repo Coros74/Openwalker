@@ -5,6 +5,11 @@ import android.content.Intent;
 import android.content.UriPermission;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.view.View;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -93,10 +98,41 @@ public final class LocalReturnActivity extends Activity {
         root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);root.requestApplyInsets();
     }
-    private void card(String heading,String text){
+    private LinearLayout cardFrame(String heading){
         LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(dp(12),dp(7),dp(12),dp(7));
-        c.setBackground(panel(WHITE,LINE));c.addView(label(heading,17,true));c.addView(label(text,15,false));
+        c.setBackground(panel(WHITE,LINE));c.addView(label(heading,17,true));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(7);body.addView(c,lp);
+        return c;
+    }
+    private void card(String heading,String text){cardFrame(heading).addView(label(text,15,false));}
+    private void rewardRow(LinearLayout parent,String text,int kind,int index,boolean large){
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        JournalSprite sprite=new JournalSprite(kind,index);
+        row.addView(sprite,new LinearLayout.LayoutParams(dp(large?80:54),dp(large?60:42)));
+        TextView desc=label(text,15,false);desc.setPadding(dp(7),dp(3),0,dp(3));
+        row.addView(desc,new LinearLayout.LayoutParams(0,-2,1));parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private final class JournalSprite extends View {
+        private final Bitmap[] frames=new Bitmap[2];
+        private final Paint paint=new Paint();
+        JournalSprite(int kind,int index){
+            super(LocalReturnActivity.this);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            paint.setFilterBitmap(false);
+            for(int f=0;f<2;f++){
+                int[] pixels=NativeWalker.journalArt(kind,index,f);
+                if(pixels!=null&&pixels.length==32*24)frames[f]=Bitmap.createBitmap(pixels,32,24,Bitmap.Config.ARGB_8888);
+            }
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            Bitmap bitmap=frames[(int)(android.os.SystemClock.uptimeMillis()/500)%2];
+            if(bitmap==null)bitmap=frames[0];
+            if(bitmap==null)return;
+            float w=Math.min(getWidth(),getHeight()*4f/3f),h=w*3f/4f;
+            c.drawBitmap(bitmap,null,new RectF((getWidth()-w)/2,(getHeight()-h)/2,(getWidth()+w)/2,(getHeight()+h)/2),paint);
+            if(isShown())postInvalidateDelayed(500);
+        }
     }
     private void action(String text,boolean primary,Runnable click){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.topMargin=dp(4);
@@ -147,26 +183,27 @@ public final class LocalReturnActivity extends Activity {
         },"local-return-review").start();
     }
     private boolean live(int token){return token==generation&&!isFinishing()&&!isDestroyed();}
-    private static String list(String[] names){
-        if(names.length==0)return "None";
+    private void itemRows(String heading,String[] names,int kind){
+        LinearLayout c=cardFrame(heading+" ("+names.length+")");
+        if(names.length==0){c.addView(label("None",15,false));return;}
         java.util.LinkedHashMap<String,Integer> counts=new java.util.LinkedHashMap<>();
-        for(String n:names)counts.put(n,counts.getOrDefault(n,0)+1);
-        StringBuilder text=new StringBuilder();
+        for(String name:names)counts.put(name,counts.getOrDefault(name,0)+1);
         for(java.util.Map.Entry<String,Integer> e:counts.entrySet()){
-            if(text.length()>0)text.append("\n");
-            text.append(e.getKey());if(e.getValue()>1)text.append(" × ").append(e.getValue());
+            rewardRow(c,e.getKey()+(e.getValue()>1?" × "+e.getValue():""),kind,0,false);
         }
-        return text.toString();
     }
     private void showReview(){
         begin("Stroll journal");
-        card("Your Pokémon",review.companionName+"  ·  Lv. "+review.oldLevel+(review.levelsGained>0?" → "+review.newLevel:"")
+        rewardRow(cardFrame("Your Pokémon"),review.companionName+"  ·  Lv. "+review.oldLevel+(review.levelsGained>0?" → "+review.newLevel:"")
                 +"\nExperience gained: "+review.xpGained+" XP"
-                +"\nLevels gained: "+review.levelsGained);
+                +"\nLevels gained: "+review.levelsGained,0,0,true);
         card("Walking results",review.steps+" steps  ·  "+review.watts+" Watts to transfer"+(review.watts!=review.walkWatts?" (save limit; "+review.walkWatts+" earned)":""));
-        card("Pokémon caught ("+review.captureNames.length+")",list(review.captureNames));
-        card("Items found ("+review.itemNames.length+")",list(review.itemNames));
-        if(review.giftNames.length>0)card("Trainer gifts ("+review.giftNames.length+")",list(review.giftNames));
+        LinearLayout catches=cardFrame("Pokémon caught ("+review.captureNames.length+")");
+        if(review.captureNames.length==0)catches.addView(label("None",15,false));
+        for(int i=0;i<review.captureNames.length;i++)
+            rewardRow(catches,review.captureNames[i],1,review.captureIndexes[i],false);
+        itemRows("Items found",review.itemNames,2);
+        if(review.giftNames.length>0)itemRows("Trainer gifts",review.giftNames,3);
         card("Ready to transfer?",selectedName+"\nKeep the game closed. A verified backup is made before this save is updated.");
         // Keep a single sticky confirmation control on even the smallest
         // folded screen. Secondary actions scroll with the journal.
