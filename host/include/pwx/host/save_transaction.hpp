@@ -35,6 +35,7 @@ using HgssPublishGuard=std::function<bool(const HgssRecipe&,const std::vector<st
 // never a source path supplied by a network peer.
 std::optional<HgssTransaction> readHgssTransactionIdentity(const std::string& journalRoot,
     const std::string& id,std::string& error);
+bool hasHgssCommitReceipt(const HgssTransaction& transaction);
 struct HgssPreparedDeparture {
     HgssDepartureRecipe recipe;
     HgssWalkBinding binding;

@@ -34,6 +34,10 @@ public final class WalkService extends Service implements SensorEventListener {
             return START_NOT_STICKY;
         }
         if (running) return START_NOT_STICKY;
+        int wireless=WifiWalkActivity.state(this);
+        if(wireless==WifiWalkActivity.FROZEN||wireless==WifiWalkActivity.DAMAGED){
+            status="Wireless transfer pending";stopSelf();return START_NOT_STICKY;
+        }
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending()||journal.phase().equals("complete")){

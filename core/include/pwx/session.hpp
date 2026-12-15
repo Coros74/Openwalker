@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pwx {
 constexpr std::size_t kMaxSessionBytes=128*1024;
@@ -62,6 +63,12 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
 // Serialize a settled checkpoint tied to an activated session. The caller
 // must retain the profile until an authenticated host commit receipt is
 // verified. Result bytes are NOT authentication or a save-write command.
+struct WalkReturnData {
+    std::string walkId,departureHash;
+    std::uint32_t steps=0,watts=0;
+    std::vector<unsigned> items,friendGifts,captures;
+};
+std::optional<WalkReturnData> parseWalkReturnResult(std::string_view document);
 std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
     const WalkerCheckpoint& checkpoint,std::uint64_t checkpointSessionFingerprint,std::string& error);
 // Borrowed optional art for a host-selected session. Missing pairs use

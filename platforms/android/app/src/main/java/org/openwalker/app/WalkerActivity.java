@@ -36,7 +36,7 @@ import java.util.ArrayList;
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
     static final String OPEN_SETTINGS="org.openwalker.app.OPEN_SETTINGS";
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26, WIFI_RETURN_REQUEST = 27, WIFI_RESUME_REQUEST = 28;
     private static final java.util.Set<File> ACTIVE_STAGING=new java.util.HashSet<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
@@ -46,6 +46,7 @@ public final class WalkerActivity extends Activity {
     private WalkerCaseStyle caseStyle;
     private Button tracking;
     private TextView status;
+    private boolean remoteHold;
     private boolean initialized, visible, held, failed, refreshOnResume, importingPack,settingsOnly,transferBusy,activityResumed;
     private long lastFrame, lastSave, lastBattery;
     private String lastStatus = "";
@@ -110,6 +111,11 @@ public final class WalkerActivity extends Activity {
             }
             if(journal.walking())journal.activateMarker();
         }catch(Exception e){fail(e.getMessage()==null?"Local walk unavailable.":e.getMessage());return;}
+        int wireless=WifiWalkActivity.state(this);
+        if(wireless==WifiWalkActivity.FROZEN){showRemoteHold();return;}
+        if(wireless==WifiWalkActivity.PREPARED||wireless==WifiWalkActivity.RECOVERY){openSaveHub();return;}
+        if(wireless==WifiWalkActivity.DAMAGED){fail("Wireless transfer needs the Wi-Fi-enabled build and may need recovery. Original files are preserved.");return;}
+        if(!NativeWalker.refreshRemoteWalk()){fail("Wireless session could not be verified.");return;}
         String error = NativeWalker.init(getFilesDir().getAbsolutePath());
         if (error != null) {
             fail(error);
@@ -272,7 +278,10 @@ public final class WalkerActivity extends Activity {
         choices.add("Restore default assets…");
         choices.add("Walker case: "+caseStyle.label);
         choices.add("Save backups");
-        if(WifiTestActivity.available())choices.add("Wi-Fi connection test");
+        if(WifiTestActivity.available()){
+            choices.add("Wi-Fi connection test");
+            if(NativeWalker.remoteWalk())choices.add("Reconnect a sent Pokémon");
+        }
         new AlertDialog.Builder(this).setTitle("OpenWalker settings")
                 .setItems(choices.toArray(new String[0]),(dialog,choice)->{
             switch(choice){
@@ -288,6 +297,8 @@ public final class WalkerActivity extends Activity {
                 startActivity(new Intent(this,BackupActivity.class));break;
             case 4:
                 startActivity(new Intent(this,WifiTestActivity.class));break;
+            case 5:
+                startActivityForResult(WifiWalkActivity.launch(this,false,null),WIFI_RESUME_REQUEST);break;
             default:break;
             }
         }).show();
@@ -532,6 +543,24 @@ public final class WalkerActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==WIFI_RETURN_REQUEST){
+            transferBusy=false;
+            int state=WifiWalkActivity.state(this);
+            if(state==WifiWalkActivity.FROZEN){showRemoteHold();return;}
+            if(state==WifiWalkActivity.DAMAGED){fail("Could not verify your wireless return. Original files are preserved.");return;}
+            if(state==WifiWalkActivity.IDLE){
+                initialized=false;
+                if(NativeWalker.refreshRemoteWalk())openSaveHub();
+                else fail("Could not verify the completed wireless return.");
+                return;
+            }
+            if(remoteHold){showRemoteHold();return;}
+            if(NativeWalker.returnDestination()==2)NativeWalker.press(1);
+            refreshAfterLocalConfiguration();
+            if(activityResumed&&!failed){visible=true;ui.removeCallbacks(loop);ui.post(loop);}
+            return;
+        }
+        if(request==WIFI_RESUME_REQUEST)return;
         if(request==RETURN_REQUEST){
             transferBusy=false;
             try {
@@ -580,7 +609,33 @@ public final class WalkerActivity extends Activity {
         else {
             playSound();
             if(NativeWalker.returnDestination()==1)offerLocalReturn();
+            else if(NativeWalker.returnDestination()==2&&NativeWalker.remoteWalk())offerRemoteReturn();
         }
+    }
+    private void pauseForRemoteReturn(){
+        transferBusy=true;held=false;visible=false;ui.removeCallbacks(loop);
+        WalkService.running=false;WalkService.status="Walking paused for wireless return";
+        stopService(new Intent(this,WalkService.class));
+    }
+    private void showRemoteHold(){
+        pauseForRemoteReturn();transferBusy=false;initialized=false;remoteHold=true;
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20),dp(32),dp(20),dp(20));
+        TextView text=new TextView(this);
+        text.setText("Return pending. Your Pokémon is safe, but walking is paused until the game device confirms the return.");
+        panel.addView(text);
+        Button retry=new Button(this);retry.setText("Reconnect to return");
+        retry.setOnClickListener(v->{
+            if(transferBusy)return;transferBusy=true;
+            startActivityForResult(WifiWalkActivity.launch(this,true,null),WIFI_RETURN_REQUEST);
+        });
+        panel.addView(retry);setContentView(panel);
+    }
+    private void offerRemoteReturn(){
+        pauseForRemoteReturn();
+        String result=NativeWalker.localReturnResult();
+        if(result==null){transferBusy=false;fail("Unable to settle this walk's results.");return;}
+        startActivityForResult(WifiWalkActivity.launch(this,true,result),WIFI_RETURN_REQUEST);
     }
     private void offerLocalReturn(){
         try{

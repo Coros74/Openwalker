@@ -438,6 +438,14 @@ std::optional<HgssTransaction> readHgssTransactionIdentity(const std::string& jo
     if(!validTransaction(t)||!decodeMeta(*meta,t,backup)){error="Invalid local journal source identity.";return std::nullopt;}
     error.clear();return t;
 }
+bool hasHgssCommitReceipt(const HgssTransaction& t){
+    if(!validTransaction(t))return false;
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    auto meta=readBounded(pathJoin(dir,"metadata"),kMetaLimit);
+    std::string backup;
+    return meta&&decodeMeta(*meta,t,backup)&&readBounded(pathJoin(dir,"ready"),kMetaLimit)==meta
+        &&hasMarker(dir,"intent-",*meta)&&hasMarker(dir,"committed-",*meta);
+}
 std::optional<HgssPreparedDeparture> inspectHgssDepartureJournal(const HgssTransaction& t,std::string& error){
     if(!validTransaction(t)){error="Invalid departure identity.";return std::nullopt;}
     const auto dir=pathJoin(t.journalRoot,t.id);

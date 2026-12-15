@@ -43,6 +43,8 @@ std::vector<std::uint32_t> pilotBroadcastTargets(std::uint32_t ip,std::uint32_t 
     return reported==directed?std::vector<std::uint32_t>{directed}:std::vector<std::uint32_t>{};
 }
 struct ConnectionPilot::Impl {
+    explicit Impl(ReceivePurpose p):purpose(p){}
+    const ReceivePurpose purpose;
     LanTcp stream;
     LanTcpListener listener;
     ReceiveAdvertiser advertiser;
@@ -74,7 +76,7 @@ struct ConnectionPilot::Impl {
         // accepted on the normal beacon socket or used for authentication.
         query.fill(0);
         std::copy(queryMagic.begin(),queryMagic.end(),query.begin());
-        query[4]=static_cast<std::uint8_t>(ReceivePurpose::Diagnostic);
+        query[4]=static_cast<std::uint8_t>(purpose);
         if(psa_crypto_init()==PSA_SUCCESS &&
            psa_generate_random(query.data()+5,kQueryHeader-5)==PSA_SUCCESS)
             queryActive=discoveryQuery.openBroadcaster();
@@ -96,7 +98,7 @@ struct ConnectionPilot::Impl {
             if(status==PollStatus::Empty)break;
             if(status==PollStatus::Error){stopQuery();break;}
             if(status!=PollStatus::Received || d.count<kQueryHeader ||
-               d.bytes[4]!=static_cast<std::uint8_t>(ReceivePurpose::Diagnostic) ||
+               d.bytes[4]!=static_cast<std::uint8_t>(purpose) ||
                !sameNetwork(ip,mask,{d.sourceIpv4,d.sourcePort}))continue;
             if(sending){
                 if(lastQuery && d.sourcePort==kQueryPort &&
@@ -133,7 +135,7 @@ struct ConnectionPilot::Impl {
     }
     PilotState beginPairing(std::uint64_t now){
         advertiser.stop();browser.stop();stopQuery();listener.close();
-        secure=std::make_unique<SecureLink>(stream,side,ReceivePurpose::Diagnostic);
+        secure=std::make_unique<SecureLink>(stream,side,purpose);
         if(!secure->start(now))return finish(PilotState::Error,
             "Secure handshake could not start. Check Wi-Fi and retry.");
         message="Establishing encrypted connection...";return state=PilotState::Pairing;
@@ -181,7 +183,10 @@ struct ConnectionPilot::Impl {
         return state;
     }
 };
-ConnectionPilot::ConnectionPilot():impl_(std::make_unique<Impl>()){}
+ConnectionPilot::ConnectionPilot(ReceivePurpose purpose):impl_(std::make_unique<Impl>(purpose)){}
+SecureLink* ConnectionPilot::pairedLink() const noexcept{
+    return impl_->state==PilotState::Paired?impl_->secure.get():nullptr;
+}
 ConnectionPilot::~ConnectionPilot()=default;
 PilotState ConnectionPilot::state() const noexcept{return impl_->state;}
 std::string ConnectionPilot::message() const{return impl_->message;}
@@ -206,7 +211,7 @@ bool ConnectionPilot::startReceive(std::uint32_t ip,std::uint32_t mask,std::uint
     if(!i.endpoint){
         i.finish(PilotState::Error,"Cannot determine receiver IP and port.");return false;
     }
-    Beacon beacon;beacon.purpose=ReceivePurpose::Diagnostic;beacon.port=i.endpoint->port;
+    Beacon beacon;beacon.purpose=i.purpose;beacon.port=i.endpoint->port;
     beacon.deviceName=std::string(alias);
     // A fresh opaque receive ID; use the actual platform CSPRNG.
     if(psa_crypto_init()!=PSA_SUCCESS ||
@@ -225,7 +230,7 @@ bool ConnectionPilot::startBrowse(std::uint32_t ip,std::uint32_t mask,std::uint6
         i.finish(PilotState::Error,"Connect to a local Wi-Fi network first.");return false;
     }
     i.ip=ip;i.mask=mask;i.side=PairSide::Sender;i.phaseStart=now;
-    i.message=i.browser.start(ReceivePurpose::Diagnostic)?
+    i.message=i.browser.start(i.purpose)?
         "Searching for receivers. Enter IP if none appear.":"Discovery unavailable. Enter the receiver IP.";
     if(i.browser.active())i.startQuery();
     i.state=PilotState::Browsing;return true;
@@ -294,13 +299,21 @@ PilotState ConnectionPilot::tick(std::uint64_t now){
             return i.finish(PilotState::Error,"Connection failed.\n"+i.stream.connectError());
     }else if(i.secure){
         const auto secure=i.secure->tick(now);
-        if(secure==PairStatus::Error||secure==PairStatus::Closed||secure==PairStatus::TimedOut)
-            return i.finish(PilotState::Error,"Secure pairing or connection failed. Retry.");
+        if(secure==PairStatus::Error||secure==PairStatus::Closed||secure==PairStatus::TimedOut){
+            if(i.state==PilotState::Paired){
+                i.message="Secure connection lost. Reconnect to resume.";return i.state=PilotState::Error;
+            }
+            if(i.state!=PilotState::Error)return i.finish(PilotState::Error,"Secure pairing or connection failed. Retry.");
+            return i.state;
+        }
         if(secure==PairStatus::AwaitingUser){
             i.state=PilotState::Confirm;i.message="Compare ALL code groups on both devices. Approve only if identical.";
         }else if(secure==PairStatus::AwaitingPeer){
             i.state=PilotState::WaitingPeer;i.message="Waiting for confirmation on the other device...";
         }else if(secure==PairStatus::Paired){
+            if(i.purpose!=ReceivePurpose::Diagnostic){
+                i.message="Securely paired.";return i.state=PilotState::Paired;
+            }
             if(i.state!=PilotState::Testing){
                 i.state=PilotState::Testing;i.phaseStart=now;i.message="Securely paired. Exchanging test message...";
             }

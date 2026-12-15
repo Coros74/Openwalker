@@ -58,7 +58,7 @@ public final class WifiTestActivity extends Activity {
     private String[] displayed;
     private AlertDialog addressDialog;
 
-    private static final class WifiAddress {
+    static final class WifiAddress {
         final Network network;
         final int ip,mask,broadcast;
         WifiAddress(Network n,int i,int m){network=n;ip=i;mask=m;broadcast=i|~m;}
@@ -67,8 +67,8 @@ public final class WifiTestActivity extends Activity {
         }
     }
 
-    private WifiAddress wifiAddress() {
-        ConnectivityManager manager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+    static WifiAddress wifiAddress(Context context) {
+        ConnectivityManager manager=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
         if(manager==null)return null;
         try {
             Network active=manager.getActiveNetwork();
@@ -166,7 +166,7 @@ public final class WifiTestActivity extends Activity {
         show(new String[]{"3","Checking Wi-Fi…","",""});
         worker.post(()->{
             if(token!=epoch)return;
-            currentAddress=wifiAddress();
+            currentAddress=wifiAddress(this);
             if(currentAddress==null){
                 deliver(token,new String[]{"9","Join a Wi-Fi network with an IPv4 address, then try again.","",""});
                 return;
@@ -180,7 +180,7 @@ public final class WifiTestActivity extends Activity {
 
     private void poll(int token){
         if(token!=epoch||handle==0)return;
-        if(!currentAddress.same(wifiAddress())){
+        if(!currentAddress.same(wifiAddress(this))){
             closeNative();
             deliver(token,new String[]{"9","Wi-Fi changed or disconnected. Start the test again.","",""});
             return;

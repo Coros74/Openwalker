@@ -137,7 +137,7 @@ std::optional<HandoffMessage> HandoffChannel::tick(std::uint64_t now){
     if(!out_.empty()){
         if(timedOut(now,outSince_)){fail();return std::nullopt;}
         if(!link_.pendingWrite()){
-            if(sent_==out_.size()){out_.clear();sent_=0;}
+            if(sent_==out_.size()){out_.clear();sent_=0;return std::nullopt;}
             else{
                 const auto n=std::min(kStreamChunkLimit,out_.size()-sent_);
                 if(!link_.queueWrite(out_.data()+sent_,n)){fail();return std::nullopt;}

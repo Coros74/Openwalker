@@ -95,11 +95,15 @@ public final class SaveHubActivity extends Activity {
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending())return false;
+            int wifi=WifiWalkActivity.state(this);
+            if(wifi==WifiWalkActivity.FROZEN){openWalker();return true;}
+            if(wifi==WifiWalkActivity.PREPARED||wifi==WifiWalkActivity.RECOVERY||wifi==WifiWalkActivity.DAMAGED)return false;
             if(journal.walking()){journal.activateMarker();openWalker();return true;}
             if(journal.phase().equals("complete")){
                 if(!NativeWalker.finishLocalWalk(journal.id()))throw new IOException("Another linked walk is active.");
                 journal.clearMarker();
             }
+            if(!NativeWalker.refreshRemoteWalk())throw new IOException("Wireless transfer state could not be verified.");
             if(!NativeWalker.launchWalker(getFilesDir().getAbsolutePath()))return false;
             openWalker();return true;
         }catch(Exception e){
@@ -226,9 +230,14 @@ public final class SaveHubActivity extends Activity {
         TextView welcome=heading("Welcome! Choose how you want to use OpenWalker.",16);
         welcome.setPadding(dp(9),dp(8),dp(9),dp(8));welcome.setBackground(panel(WHITE,LINE,5));body.addView(welcome);
         body.addView(label("",4));
-        card("Local walk","Choose a local HeartGold or SoulSilver save and take a Pokémon on a stroll.",true,()->chooseSave(false));
+        int wifi=WifiWalkActivity.state(this);
+        boolean canLocal=wifi==WifiWalkActivity.IDLE;
+        card("Local walk",canLocal?"Choose a local HeartGold or SoulSilver save and take a Pokémon on a stroll.":
+            "Finish or recover the wireless handoff before starting a local stroll.",canLocal,()->chooseSave(false));
         card("Send to another device","Coming later with device-to-device communication.",false,null);
-        card("Receive a walking Pokémon","Coming later with device-to-device communication.",false,null);
+        if(WifiTestActivity.available())card(wifi==WifiWalkActivity.IDLE?"Receive a walking Pokémon":"Reconnect wireless departure",
+            "Receive a Pokémon over Wi-Fi while the original save stays on the game device.",
+            true,()->startActivity(WifiWalkActivity.launch(this,false,null)));
         if(WifiTestActivity.available())card("Wi-Fi connection test",
             "Test discovery, direct IP and encrypted pairing. No save needed.",
             true,()->startActivity(new Intent(this,WifiTestActivity.class)));
@@ -677,6 +686,9 @@ public final class SaveHubActivity extends Activity {
         }
     }
     private void departWithBackup(){
+        if(WifiWalkActivity.state(this)!=WifiWalkActivity.IDLE){
+            showError("Wireless transfer pending",new IOException("Finish the wireless transfer before starting a local walk."));return;
+        }
         if(busy||source==null||model==null||!model.selectable(box,slot)||model.route(course)==null)return;
         busy=true;
         WalkService.running=false;WalkService.status="Walking paused";stopService(new Intent(this,WalkService.class));

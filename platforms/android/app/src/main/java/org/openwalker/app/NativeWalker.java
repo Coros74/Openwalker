@@ -8,6 +8,8 @@ final class NativeWalker {
     static native boolean launchWalker(String filesDir);
     static native boolean activeWalk();
     static native int returnDestination();
+    static native boolean remoteWalk();
+    static native boolean refreshRemoteWalk();
     static native String localReturnResult();
     // 32x24 ARGB pixels, transparent edges: companion, encounter, item or trainer gift.
     static native int[] journalArt(int kind,int encounter,int frame);

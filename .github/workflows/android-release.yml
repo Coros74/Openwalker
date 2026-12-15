@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       wifi_test:
-        description: Include the Wi-Fi connection test (no save transfers)
+        description: Include experimental Wi-Fi stroll transfers and connection diagnostics
         type: boolean
         default: false
 

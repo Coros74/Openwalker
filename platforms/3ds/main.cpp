@@ -6,6 +6,7 @@
 #if PWX_WITH_HGSS_DEMO
 #include "pwx/hgss/routes.hpp"
 #include "save_manager.hpp"
+#include "native_local.hpp"
 #endif
 #include "asset_import.hpp"
 #include "asset_music.hpp"
@@ -17,12 +18,16 @@
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
 #include "wifi_pilot.hpp"
+#if PWX_WITH_HGSS_DEMO
+#include "native_remote_host.hpp"
+#endif
 #endif
 #include <sys/stat.h>
 #include <cerrno>
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <ctime>
 
 namespace {
 class ThreeDSStepSource final : public pwx::StepSource {
@@ -47,6 +52,7 @@ public:
             return pwx::BatteryStatus::Unknown;
         return level<=1?pwx::BatteryStatus::Low:pwx::BatteryStatus::Normal;
     }
+    void rebase(std::optional<std::uint32_t> baseline) noexcept { counter_=pwx::StepCounter(baseline); }
     std::optional<std::uint32_t> baseline() const noexcept { return counter_.baseline(); }
 private:
     pwx::StepCounter counter_;
@@ -193,12 +199,15 @@ void showWalkerControls() {
     std::printf("OpenWalker\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n");
 #if PWX_WITH_WIFI_TEST
     std::printf("X: Wi-Fi connection test\n");
+#if PWX_WITH_HGSS_DEMO
+    std::printf("R: Wireless game saves\n");
+#endif
 #endif
 #if PWX_WITH_HGSS_DEMO
-    std::printf("Y: Manage Game Saves (read-only)\n");
+    std::printf("Y: Manage Game Saves\n");
 #endif
     std::printf("SELECT: Import asset pack (ZIP)\n");
-    std::printf("\nNo Pokemon game saves modified.\n");
+    std::printf("\nLocal write tests: use a copy in .sav1-.sav9.\n");
 }
 
 void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake) {
@@ -279,15 +288,44 @@ int main() {
         }
     }
 #endif
-    auto startup=pwx::platform::openNativeWalker(base,incoming,fresh,legacyDemo,error);
+#if PWX_WITH_HGSS_DEMO
+    if(mkdir(current,0777)!=0&&errno!=EEXIST)return quitWithError("Cannot open OpenWalker data folder.");
+    pwx::platform::NativeLocal local(current);
+    if(!local.read(error))return quitWithError(error.c_str());
+#endif
+    const auto loadWalker=[&]() -> std::unique_ptr<pwx::platform::NativeStartup> {
+#if PWX_WITH_HGSS_DEMO
+        if(local.active()){
+            auto result=std::make_unique<pwx::platform::NativeStartup>();
+            result->session=local.session(error);
+            if(!result->session)return {};
+            result->store=std::make_unique<pwx::platform::ProfileStore>(local.profilePath());
+            if(result->store->load(result->profile)!=pwx::platform::LoadProfile::Loaded||
+               result->profile.sessionFingerprint!=result->session->fingerprint()){
+                error="Local checkpoint missing or mismatched; files preserved.";return {};
+            }
+            return result;
+        }
+#endif
+        return pwx::platform::openNativeWalker(base,incoming,fresh,legacyDemo,error);
+    };
+    auto startup=loadWalker();
     if(!startup)return quitWithError(error.c_str());
-    auto& profile=startup->profile;
-    auto& store=*startup->store;
-    pwx::WalkerGame game(startup->view());
-    if(!game.restore(profile.walker))return quitWithError("Invalid walker profile; files preserved.");
-    ThreeDSStepSource steps(profile.systemSteps);
+    const auto walkerView=[&](const pwx::platform::NativeStartup& initial){
+        auto view=initial.view();
+#if PWX_WITH_HGSS_DEMO
+        if(local.active())view.transferLocked=true;
+#endif
+        return view;
+    };
+    auto game=std::make_unique<pwx::WalkerGame>(walkerView(*startup));
+    if(!game->restore(startup->profile.walker))return quitWithError("Invalid walker profile; files preserved.");
+#if PWX_WITH_HGSS_DEMO
+    game->localReturnAvailable(local.active());
+#endif
+    ThreeDSStepSource steps(startup->profile.systemSteps);
     ThreeDSAudio audio;
-    game.setAudioOutput(&audio);
+    game->setAudioOutput(&audio);
     ThreeDSController controller;
     pwx::Framebuffer screen;
     pwx::platform::NativeAssetStore assets(base+".assets");
@@ -312,18 +350,43 @@ int main() {
     applyAssets();
     pwx::platform::SystemClock clock;
     const auto readSteps=[&] {
-        if(auto time=clock.now()) game.observeTime(*time);
-        if(auto count=steps.pollSteps()) game.addSteps(*count);
-        game.setBatteryStatus(steps.battery());
+        if(auto time=clock.now()) game->observeTime(*time);
+        if(auto count=steps.pollSteps()) game->addSteps(*count);
+        game->setBatteryStatus(steps.battery());
     };
     const auto save=[&] {
-        const auto saved=game.checkpoint();
+        const auto saved=game->checkpoint();
         if(!saved) return false;
-        profile.walker=*saved; profile.systemSteps=steps.baseline();
-        return store.save(profile);
+        startup->profile.walker=*saved; startup->profile.systemSteps=steps.baseline();
+        return startup->store->save(startup->profile);
     };
     readSteps(); // establish/restore the device counter before crediting any steps
     if(!save()) return quitWithError("Cannot save walker profile.");
+#if PWX_WITH_HGSS_DEMO
+    const auto reloadWalker=[&]{
+        auto next=loadWalker();
+        if(!next)return false;
+        auto nextGame=std::make_unique<pwx::WalkerGame>(walkerView(*next));
+        nextGame->localReturnAvailable(local.active());
+        if(!nextGame->restore(next->profile.walker)){error="Invalid local checkpoint.";return false;}
+        nextGame->setAudioOutput(&audio);
+        game=std::move(nextGame);
+        startup=std::move(next);
+        steps.rebase(startup->profile.systemSteps);
+        return true;
+    };
+    const auto confirm=[]{
+        while(aptMainLoop()){
+            hidScanInput();const auto key=hidKeysDown();
+            if(key&(KEY_B|KEY_START))return false;
+            if(key&KEY_A)return true;
+            gspWaitForVBlank();
+        }
+        return false;
+    };
+    if(local.busy()&&(!local.active()||local.returning()))
+        std::printf("\nTransfer pending. Close the game, then press Y to resume.\n");
+#endif
     u64 previous=osGetTime(), lastSample=previous,lastSaved=previous;
     bool ok=true;
     while (aptMainLoop()) {
@@ -335,12 +398,18 @@ int main() {
             showWalkerControls();
             if(result==pwx::platform::ImportExit::Applied){
                 applyAssets();
-                game.wakeAfterLocalConfiguration();
+                game->wakeAfterLocalConfiguration();
             }
             previous=osGetTime();readSteps();lastSample=previous;
             continue;
         }
 #if PWX_WITH_WIFI_TEST
+#if PWX_WITH_HGSS_DEMO
+        if(hidKeysDown()&KEY_R){
+            if(!pwx::platform::runNativeRemoteHostMenu(current))break;
+            showWalkerControls();previous=osGetTime();readSteps();lastSample=previous;continue;
+        }
+#endif
         if (hidKeysDown() & KEY_X) {
             if (!pwx::platform::runWifiPilot()) break;
             showWalkerControls();
@@ -354,7 +423,48 @@ int main() {
         }
 #endif
 #if PWX_WITH_HGSS_DEMO
-        if (hidKeysDown() & KEY_Y) {
+        if ((hidKeysDown() & KEY_Y) || (local.active()&&game->returnDestination()==pwx::ReturnDestination::LocalSave)) {
+            bool changed=false;
+            error.clear();
+            if(local.busy()){
+                readSteps();
+                if(!save())return quitWithError("Cannot checkpoint the current walk.");
+                if(!local.active()||local.returning()){
+                    consoleClear();
+                    std::printf("A local transfer needs to resume.\nClose the game/emulator first.\n\nA: Resume  B: Keep pending\n");
+                    if(confirm())changed=local.resume(error);
+                }else{
+                    const auto checkpoint=game->checkpoint();
+                    if(!checkpoint){
+                        std::printf("\nFinish the current activity before returning.\n");
+                        continue;
+                    }
+                    pwx::host::HgssRewards details;
+                    details.encounterSeed=startup->profile.seed;
+                    const auto now=std::time(nullptr);
+                    if(const auto* date=std::localtime(&now)){
+                        details.year=1900+date->tm_year;details.month=1+date->tm_mon;details.day=date->tm_mday;
+                    }
+                    if(!pwx::platform::runSaveSourcePicker([&](const std::string& path,
+                        const std::vector<std::uint8_t>& bytes,std::string& notice){
+                        auto summary=local.previewReturn(bytes,*checkpoint,details,notice);
+                        if(!summary)return false;
+                        consoleClear();
+                        std::printf("Return to game\nClose the game/emulator first.\n\nWatts: %u    EXP: %u\nLevels gained: %u\nCaught Pokemon: %zu\n\nA: Return  B: Keep walking\n",
+                            summary->wattsAdded,summary->xpAdded,summary->newLevel-summary->oldLevel,summary->captures.size());
+                        if(!confirm()){notice.clear();return false;}
+                        changed=local.finish(path,bytes,*checkpoint,details,notice);
+                        if(!changed&&local.returning()){error=notice;return true;}
+                        return changed;
+                    }))break;
+                }
+                if(changed&&!reloadWalker())return quitWithError(error.c_str());
+                if(!changed&&game->returnDestination()==pwx::ReturnDestination::LocalSave)game->press(pwx::Button::Confirm);
+                showWalkerControls();
+                if(changed&&!local.busy())std::printf("\nReturned to game. Backup verified.\n");
+                else if(!error.empty())std::printf("\n%s\n",error.c_str());
+                previous=osGetTime();readSteps();lastSample=previous;continue;
+            }
             const auto boxArt=[&](const pwx::Encounter& mon,pwx::platform::BoxPreviewPixels& pixels){
                 pwx::platform::NativeWalkArt art;
                 art.load(assets.current().sprites,{},0,mon,{});
@@ -368,37 +478,68 @@ int main() {
                 return true;
             };
             {
-                PickerMusic music(assets.musicPath(),audio.available()&&game.settings().volume!=0);
-                if (!pwx::platform::runSaveManager(boxArt,[&](bool playing){music.update(playing);})) break;
+                PickerMusic music(assets.musicPath(),audio.available()&&game->settings().volume!=0);
+                pwx::platform::SaveSelection selection;
+                if(startup->unregistered())selection=[&](const std::string& path,
+                    const std::vector<std::uint8_t>& bytes,unsigned box,unsigned slot,unsigned route,std::string& notice){
+                    music.update(false);
+                    readSteps();
+                    if(!save()){notice="Cannot checkpoint the walker.";return false;}
+#if PWX_WITH_WIFI_TEST
+                    consoleClear();std::printf("Take your Pokemon for a stroll.\n\nA: This 3DS (local)\nX: Another device (Wi-Fi)\nB: Back\n");
+                    while(aptMainLoop()){
+                        hidScanInput();const auto key=hidKeysDown();
+                        if(key&(KEY_B|KEY_START))return false;
+                        if(key&KEY_X)return pwx::platform::sendNativeWalk(current,assets.current(),path,bytes,box,slot,route,notice);
+                        if(key&KEY_A)break;
+                        gspWaitForVBlank();
+                    }
+                    if(!aptMainLoop())return false;
+#endif
+                    pwx::platform::NativeWalkArt art;
+                    changed=local.depart(path,bytes,{box,slot},route,pwx::platform::localSeconds(),
+                        svcGetSystemTick(),startup->profile,[&](const pwx::Encounter& mon,
+                        const pwx::SessionEncounters& encounters,unsigned background,
+                        pwx::SelectedSessionArt& out,pwx::SpriteView& routeArt){
+                            art.load(assets.current().sprites,assets.current().routes,background,mon,encounters);
+                            out=art.selected();if(art.route().valid())routeArt=art.route();
+                        },notice);
+                    if(!changed&&local.busy()){error=notice;return true;}
+                    return changed;
+                };
+                if (!pwx::platform::runSaveManager(boxArt,[&](bool playing){music.update(playing);},selection)) break;
             }
+            if(changed&&!reloadWalker())return quitWithError(error.c_str());
             showWalkerControls();
+            if(changed)std::printf("\nLocal stroll started. Y: Return to game.\n");
+            else if(!error.empty())std::printf("\n%s\n",error.c_str());
             previous=osGetTime();
             readSteps();
             lastSample=previous;
             continue;
         }
 #endif
-        const auto wattsBefore=game.walkState().watts;
+        const auto wattsBefore=game->walkState().watts;
         bool input=false;
-        while (const auto button = controller.poll()) { game.press(*button); input=true; }
+        while (const auto button = controller.poll()) { game->press(*button); input=true; }
         const auto now = osGetTime();
         const auto delta = now >= previous ? std::min<u64>(now - previous, 1000) : 0;
         previous = now;
         if(now<lastSample || now-lastSample>=1000) { readSteps(); lastSample=now; }
-        game.tick(static_cast<std::uint32_t>(delta),controller.confirmHeld());
+        game->tick(static_cast<std::uint32_t>(delta),controller.confirmHeld());
         // Save on input/settled balance changes and periodically. Any gap in
         // device sampling is credited next time from the persisted baseline.
-        if(input || (wattsBefore!=game.walkState().watts && game.screen()==pwx::Screen::Battle) ||
+        if(input || (wattsBefore!=game->walkState().watts && game->screen()==pwx::Screen::Battle) ||
            now<lastSaved || now-lastSaved>=30000) {
             if(!save()) { ok=false; break; }
             lastSaved=now;
         }
-        game.draw(screen);
-        if(startup->unregistered()&&game.awake()&&game.screen()==pwx::Screen::Home){
+        game->draw(screen);
+        if(startup->unregistered()&&game->awake()&&game->screen()==pwx::Screen::Home){
             screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NOT LINKED"))/2,12,"NOT LINKED");
             screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NO POKEMON"))/2,31,"NO POKEMON");
         }
-        present(screen,game.settings().contrast,game.awake());
+        present(screen,game->settings().contrast,game->awake());
         gfxFlushBuffers();
         gfxSwapBuffers();
         gspWaitForVBlank();

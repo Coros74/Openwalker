@@ -9,9 +9,9 @@
 
 namespace pwx::transport {
 enum class PilotState { Idle=0, ReceiveWaiting=1, Browsing=2, Connecting=3,
-    Pairing=4, Confirm=5, WaitingPeer=6, Testing=7, Success=8, Error=9 };
+    Pairing=4, Confirm=5, WaitingPeer=6, Testing=7, Success=8, Error=9, Paired=10 };
 
-// Network diagnostic only; never loads, transmits or mutates game data.
+// Foreground LAN discovery and pairing, with optional synthetic diagnostic.
 // Platform calls only from its explicit foreground Wi-Fi test screen.
 // Addresses and netmasks are host byte order. Time is monotonic ms.
 // Select only local directed/limited broadcast destinations. The fallback
@@ -21,7 +21,7 @@ std::vector<std::uint32_t> pilotBroadcastTargets(std::uint32_t ip,std::uint32_t 
 
 class ConnectionPilot {
 public:
-    ConnectionPilot();
+    explicit ConnectionPilot(ReceivePurpose purpose=ReceivePurpose::Diagnostic);
     ~ConnectionPilot();
     ConnectionPilot(const ConnectionPilot&)=delete;
     ConnectionPilot& operator=(const ConnectionPilot&)=delete;
@@ -39,6 +39,8 @@ public:
     std::optional<PairingCode> pairingCode() const;
     // Only call after the human compared every group on the other device.
     bool approve(std::uint64_t nowMs);
+    // Borrow until cancel, failure or destruction. Do not retain across tick.
+    SecureLink* pairedLink() const noexcept;
     void cancel() noexcept;
 private:
     struct Impl;

@@ -1,8 +1,11 @@
+#include "pwx/transport/departure_exchange.hpp"
+#include "pwx/transport/connection_pilot.hpp"
 #include "pwx/transport/stroll_handoff.hpp"
 #include "pwx/transport/handoff_file_store.hpp"
 #include "pwx/host/save_file.hpp"
 #include "pwx/host/save_transaction.hpp"
 #include "pwx/host/native_departure.hpp"
+#include "pwx/host/native_return.hpp"
 #include "pwx/hgss/routes.hpp"
 #include <filesystem>
 #include <chrono>
@@ -136,10 +139,68 @@ std::string sample(const char* path){
     doc.append(70000,' ');
     return doc;
 }
+void exchangeRoundtrip(const std::string& doc,bool abort){
+    Journal hostJournal,walkerJournal;
+    auto host=hostJournal.restart(PairSide::Sender);
+    auto walker=walkerJournal.restart(PairSide::Receiver);
+    check(host->startHost(doc),"stage host transfer");
+    unsigned commits=0;
+    // First connection confirms and prepares; restart both processes before commit.
+    for(int attempt=0;attempt!=2;++attempt){
+        ConnectionPilot sender(ReceivePurpose::Walk),receiver(ReceivePurpose::Walk);
+        constexpr auto ip=0x7f000001u,mask=0xff000000u;
+        check(receiver.startReceive(ip,mask,ip,"Fixture receiver",now()),"walk receiver listen");
+        check(sender.startBrowse(ip,mask,now()),"walk browse");
+        const auto endpoint=receiver.receiverEndpoint();
+        check(endpoint&&sender.connect(*endpoint,now()),"direct walk connection");
+        auto limit=now()+10000;
+        while(now()<limit){
+            sender.tick(now());receiver.tick(now());
+            if(sender.state()==PilotState::Confirm&&receiver.state()==PilotState::Confirm){
+                check(sender.pairingCode()==receiver.pairingCode(),"compare walk pairing codes");
+                check(sender.approve(now())&&receiver.approve(now()),"approve both sides of walk");
+            }
+            if(sender.pairedLink()&&receiver.pairedLink())break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(sender.pairedLink()&&receiver.pairedLink(),"walk secure connection");
+        DepartureExchange outgoing(*sender.pairedLink(),PairSide::Sender,*host);
+        DepartureExchange incoming(*receiver.pairedLink(),PairSide::Receiver,*walker);
+        limit=now()+10000;
+        bool reviewed=false,finished=false;
+        while(now()<limit){
+            sender.tick(now());receiver.tick(now());outgoing.tick(now());incoming.tick(now());
+            check(outgoing.state()!=DepartureState::Error&&incoming.state()!=DepartureState::Error,"healthy exchange");
+            if(incoming.state()==DepartureState::ReviewOffer){
+                std::string why;
+                check(attempt==0&&incoming.offeredSession(why)!=nullptr,"show new consent preview only once");
+                check(!walker->record()&&!walker->activeSession(why),"preview is not persisted or active");
+                check(incoming.acceptOffer(now()),"accept the reviewed offer");reviewed=true;
+            }
+            if(outgoing.state()==DepartureState::ReviewCommit){
+                if(attempt==0){check(reviewed&&commits==0,"review does not publish");finished=true;break;}
+                if(abort)check(outgoing.abortDeparture(now()),"explicit abort after restart");
+                else check(outgoing.commitDeparture([&](const auto&,const auto&){
+                    ++commits;return hostJournal.writes>=3&&host->record()->phase==HandoffPhase::HostCommitIntent;
+                },now()),"commit after durable intent");
+            }
+            const auto done=abort?DepartureState::Aborted:DepartureState::Complete;
+            if(outgoing.state()==done&&incoming.state()==done){finished=true;break;}
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(finished,"exchange finished");
+        host=hostJournal.restart(PairSide::Sender);walker=walkerJournal.restart(PairSide::Receiver);
+    }
+    std::string why;
+    check(commits==(abort?0u:1u),"native commit invoked only once and only on approval");
+    check((walker->activeSession(why)!=nullptr)==!abort,"only commit enables gameplay");
+}
+
 }
 int main(int argc,char** argv){
     check(argc==2||argc==3,"synthetic fixture path");
     const auto doc=sample(argv[1]);std::string error;
+    exchangeRoundtrip(doc,false);exchangeRoundtrip(doc,true);
     Journal h,w;auto host=h.restart(PairSide::Sender),walker=w.restart(PairSide::Receiver);
     check(!host->startHost("{}")&&!walker->startHost(doc),"invalid or receiver host creation rejected");
     check(host->startHost(doc),"validated host session staged, not published");
@@ -521,6 +582,47 @@ int main(int argc,char** argv){
         check(hg::publishHgssTransaction(tx,error)==hg::HgssPublication::Rejected,"receipt retry still requires binding guard");
         check(hg::readHgssSaveFile(fixture.string(),error)==before,"independent fixture untouched");
         check(hg::readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image),"no duplicated native write");
+        // The player's copy can be moved between departure and return.
+        const auto moved=copy.parent_path()/"moved.sav1";
+        fs::rename(copy,moved);
+        auto offer=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{}});
+        check(offer.has_value(),"walker signs settled results");
+        auto transferReturn=[](Pair& pair,const ReturnMessage& msg,bool outgoing){
+            ReturnChannel sending(pair.sender,PairSide::Sender),receiving(pair.receiver,PairSide::Receiver);
+            auto& tx=outgoing?sending:receiving;auto& rx=outgoing?receiving:sending;
+            check(tx.queue(msg,now()),"queue scoped return frame");
+            const auto deadline=now()+5000;
+            while(now()<deadline){
+                pair.tick();
+                auto received=rx.tick(now());if(received)return *received;
+                check(!rx.failed(),"return frame valid");
+            }
+            check(false,"return receive timeout");return ReturnMessage{};
+        };
+        Pair returning(ReceivePurpose::Return);returning.pair();
+        auto received=transferReturn(returning,*offer,true);
+        auto changed=received;++changed.results.steps;
+        check(!verifyReturnOffer(*gameHost->record(),changed),"modified rewards rejected");
+        auto returned=hg::reviewNativeReturn(*gameHost->record(),received,journal,moved.string(),stage->image,{2026,12,15},error);
+        check(returned&&hg::readHgssSaveFile(moved.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image),
+              "native return review is read-only, accepts moved save");
+        check(!hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error),
+              "no write before user approval");
+        check(!hg::commitNativeReturn(*gameHost->record(),received,journal,backups,&*returned,error,
+            [](hg::HgssWriteBoundary b){return b!=hg::HgssWriteBoundary::ImageFlushed;}),
+              "receipt withheld when return interrupted");
+        gameHost=nativeHost.restart(PairSide::Sender);gameWalker=nativeWalker.restart(PairSide::Receiver);
+        Pair retry(ReceivePurpose::Return);retry.pair();
+        received=transferReturn(retry,*offer,true);
+        auto receipt=hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error);
+        check(receipt&&verifyReturnReceipt(*gameWalker->record(),*offer,transferReturn(retry,*receipt,false)),
+              "reconnect resumes native return and delivers authenticated receipt");
+        auto different=makeReturnOffer(*gameWalker->record(),ReturnResults{501,5,{},{},{}});
+        check(different&&!hg::commitNativeReturn(*gameHost->record(),*different,journal,backups,nullptr,error),
+              "second valid but different offer cannot receive a committed receipt");
+        check(hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error).has_value()&&
+            hg::readHgssSaveFile(moved.string(),error)==std::optional<std::vector<std::uint8_t>>(returned->summary.image),
+              "duplicate offer returns same receipt, never applies rewards twice");
         std::cout<<"Native HGSS copy and verified journal publication coupled to encrypted handoff; interrupted receipt recovered.\n";
     }
     std::cout<<"Bounded TLS departure framing, durable two-phase handoff, proof separation, reboot/retry and cancellation passed.\n";

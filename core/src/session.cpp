@@ -343,6 +343,24 @@ SessionView WalkSession::view() const noexcept {
     }
     return {sprites,{routeName_,items_.data(),itemCount_},encounters_,trainer_,companion_,hasCompanion_,friendship_,speciesNamespace_,noSleep_,transfer_.has_value()};
 }
+std::optional<WalkReturnData> parseWalkReturnResult(std::string_view document) {
+    Json root;
+    unsigned schema=0;
+    std::string kind;
+    WalkReturnData r;
+    if(document.size()>2048||!Parser(document).parse(root)||root.obj.size()!=9||
+        !number(root.at("schema"),schema)||schema!=1||!label(root.at("kind"),kind)||kind!="walk_result"||
+        !hexToken(root.at("walk_id"),r.walkId,32)||!hexToken(root.at("departure_sha256"),r.departureHash,64)||
+        !number(root.at("total_steps"),r.steps,9999999)||!number(root.at("watts"),r.watts,9999))return {};
+    auto list=[&](std::string_view key,std::vector<unsigned>& dest,unsigned count,unsigned max){
+        auto a=root.at(key);if(!a||a->kind!=Json::Kind::Array||a->arr.size()>count)return false;
+        for(const auto& entry:a->arr){unsigned n=0;if(!number(&entry,n,max))return false;dest.push_back(n);}
+        return true;
+    };
+    if(!list("items",r.items,3,65535)||!list("friend_gifts",r.friendGifts,10,65535)||
+        !list("captures",r.captures,3,2))return {};
+    return r;
+}
 std::optional<std::string> makeWalkReturnResult(const WalkSession& session,
     const WalkerCheckpoint& checkpoint,std::uint64_t checkpointSessionFingerprint,std::string& error) {
     error.clear();
