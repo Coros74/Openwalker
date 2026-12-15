@@ -26,6 +26,9 @@ if(PWX_BUILD_SECURE_TRANSPORT)
     enable_language(C)
     set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    # Git source checkouts do not contain generated C files; upstream
+    # defaults generation to OFF on Windows development builds.
+    set(GEN_FILES ON CACHE BOOL "" FORCE)
     set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/transport/tls_config.h" CACHE FILEPATH "" FORCE)
     if(PWX_TLS_3DS)
         set(TF_PSA_CRYPTO_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/transport/tls_psa_3ds.h" CACHE FILEPATH "" FORCE)
