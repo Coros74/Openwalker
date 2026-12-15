@@ -487,7 +487,7 @@ Pk4 rewardCompanion(const Pk4& raw,const HgssRewards& rewards, unsigned& fromLev
     auto level=[&](unsigned exp){unsigned n=100;while(n>1&&exp<experience(curve,n))--n;return n;};
     unsigned before=u32(plain.data()+0x10),oldLevel=level(before);
     unsigned limit=experience(curve,rewards.uncappedXp?100:std::min(100u,oldLevel+1));
-    unsigned after=std::min(limit,before+rewards.steps),newLevel=level(after);
+    unsigned after=static_cast<unsigned>(std::min<std::uint64_t>(limit,std::uint64_t(before)+rewards.steps)),newLevel=level(after);
     fromLevel=oldLevel;toLevel=newLevel;xpAdded=after>=before?after-before:0;
     unsigned f=plain[0x14];bool soothe=u16(plain.data()+0xa)==218, luxury=plain[0x83]==11;
     auto eggLocation=u16(plain.data()+0x7e),extended=u16(plain.data()+0x44);
