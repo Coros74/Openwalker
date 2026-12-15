@@ -30,7 +30,8 @@ struct SocketRuntime {
 void closeSocket(Socket s){closesocket(s);}
 bool nonblock(Socket s){u_long on=1;return ioctlsocket(s,FIONBIO,&on)==0;}
 bool wouldBlock(){const auto e=WSAGetLastError();return e==WSAEWOULDBLOCK||e==WSAEINTR;}
-bool inProgress(){const auto e=WSAGetLastError();return e==WSAEWOULDBLOCK||e==WSAEINPROGRESS||e==WSAEALREADY;}
+int socketError(){return WSAGetLastError();}
+bool inProgress(){const auto e=socketError();return e==WSAEWOULDBLOCK||e==WSAEINPROGRESS||e==WSAEALREADY;}
 #else
 using Socket=int;
 using SockLen=socklen_t;
@@ -42,7 +43,14 @@ bool nonblock(Socket s){
     return flags>=0 && fcntl(s,F_SETFL,flags|O_NONBLOCK)==0;
 }
 bool wouldBlock(){return errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR;}
-bool inProgress(){return errno==EINPROGRESS||errno==EALREADY||errno==EINTR;}
+int socketError(){return errno;}
+bool inProgress(){
+#ifdef __3DS__
+    // SOC may report would-block while the native connect is pending.
+    if(errno==EAGAIN||errno==EWOULDBLOCK)return true;
+#endif
+    return errno==EINPROGRESS||errno==EALREADY||errno==EINTR;
+}
 #endif
 sockaddr_in address(Ipv4Endpoint e){
     sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(e.ipv4);a.sin_port=htons(e.port);
@@ -73,6 +81,11 @@ struct LanTcp::Impl {
     ConnectStatus status=ConnectStatus::Closed;
     std::optional<Ipv4Endpoint> remote;
     std::uint64_t started=0,timeout=0;
+    const char* failure=nullptr;
+    int nativeError=0;
+    ConnectStatus fail(const char* stage,int error,ConnectStatus result=ConnectStatus::Error) noexcept {
+        failure=stage;nativeError=error;reset(result);return status;
+    }
     void reset(ConnectStatus s) noexcept {
         if(socket!=invalid)closeSocket(socket);
         socket=invalid;status=s;remote.reset();started=timeout=0;
@@ -80,7 +93,12 @@ struct LanTcp::Impl {
 };
 LanTcp::LanTcp():impl_(std::make_unique<Impl>()){}
 LanTcp::~LanTcp(){close();}
-void LanTcp::close() noexcept{impl_->reset(ConnectStatus::Closed);}
+void LanTcp::close() noexcept{impl_->reset(ConnectStatus::Closed);impl_->failure=nullptr;impl_->nativeError=0;}
+std::string LanTcp::connectError() const {
+    const auto& i=*impl_;
+    if(!i.failure)return {};
+    return std::string(i.failure)+" (socket error "+std::to_string(i.nativeError)+")";
+}
 ConnectStatus LanTcp::status() const noexcept{return impl_->status;}
 std::optional<Ipv4Endpoint> LanTcp::peer() const noexcept{return impl_->remote;}
 
@@ -89,30 +107,36 @@ ConnectStatus LanTcp::connectTo(Ipv4Endpoint remote,std::uint64_t now,
     close();
     auto& i=*impl_;
     if(!i.runtime.ready || !validUnicast(remote) || !timeout || timeout>30000 ||
-       (localIpv4 && !validUnicast({localIpv4,1})))return i.status=ConnectStatus::Error;
+       (localIpv4 && !validUnicast({localIpv4,1})))return i.fail("Invalid connection parameters",0);
     i.socket=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
-    if(i.socket==invalid || !setup(i.socket)){i.reset(ConnectStatus::Error);return i.status;}
+    if(i.socket==invalid)return i.fail("Open TCP socket",socketError());
+    if(!setup(i.socket))return i.fail("Set nonblocking TCP",socketError());
+#ifndef __3DS__
     if(localIpv4){
         auto local=address({localIpv4,0});
         if(::bind(i.socket,reinterpret_cast<const sockaddr*>(&local),sizeof(local))!=0){
-            i.reset(ConnectStatus::Error);return i.status;
+            return i.fail("Bind local TCP address",socketError());
         }
     }
+#endif
+    // The 3DS SOC service has one Wi-Fi interface. Let it assign the
+    // outbound ephemeral source port/address, rather than explicitly bind
+    // the client socket. The enclosing pilot still validates the subnet.
     auto a=address(remote);
     i.remote=remote;i.started=now;i.timeout=timeout;
     if(::connect(i.socket,reinterpret_cast<const sockaddr*>(&a),sizeof(a))==0){
         if(connectedTo(i.socket,remote))return i.status=ConnectStatus::Connected;
-        i.reset(ConnectStatus::Error);return i.status;
+        return i.fail("Verify TCP peer",socketError());
     }
     if(inProgress())return i.status=ConnectStatus::Connecting;
-    i.reset(ConnectStatus::Error);return i.status;
+    return i.fail("Start TCP connect",socketError());
 }
 ConnectStatus LanTcp::pollConnect(std::uint64_t now){
     auto& i=*impl_;
     if(i.status!=ConnectStatus::Connecting)return i.status;
-    if(now<i.started || now-i.started>=i.timeout){i.reset(ConnectStatus::TimedOut);return i.status;}
+    if(now<i.started || now-i.started>=i.timeout)return i.fail("TCP connect timeout",0,ConnectStatus::TimedOut);
 #ifndef _WIN32
-    if(i.socket>=FD_SETSIZE){i.reset(ConnectStatus::Error);return i.status;}
+    if(i.socket>=FD_SETSIZE)return i.fail("TCP descriptor out of range",0);
 #endif
     fd_set writeSet,errorSet;
     FD_ZERO(&writeSet);FD_ZERO(&errorSet);
@@ -126,7 +150,7 @@ ConnectStatus LanTcp::pollConnect(std::uint64_t now){
     if(ready==0)return i.status;
     if(ready<0){
         if(wouldBlock())return i.status;
-        i.reset(ConnectStatus::Error);return i.status;
+        return i.fail("Poll TCP connect",socketError());
     }
 #ifdef __3DS__
     // libctru's SO_ERROR has historically returned an unsupported-option
@@ -134,16 +158,16 @@ ConnectStatus LanTcp::pollConnect(std::uint64_t now){
     auto a=address(*i.remote);
     if(::connect(i.socket,reinterpret_cast<const sockaddr*>(&a),sizeof(a))==0 || errno==EISCONN){
         if(connectedTo(i.socket,*i.remote))return i.status=ConnectStatus::Connected;
-        i.reset(ConnectStatus::Error);return i.status;
+        return i.fail("Verify TCP peer",socketError());
     }
     if(inProgress())return i.status;
-    i.reset(ConnectStatus::Error);return i.status;
+    return i.fail("Complete TCP connect",socketError());
 #else
     int error=0;SockLen size=sizeof(error);
-    if(getsockopt(i.socket,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&size)!=0 ||
-       error || size!=sizeof(error) || !connectedTo(i.socket,*i.remote)){
-        i.reset(ConnectStatus::Error);return i.status;
-    }
+    if(getsockopt(i.socket,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&size)!=0)
+        return i.fail("Read TCP connect status",socketError());
+    if(error||size!=sizeof(error))return i.fail("Complete TCP connect",error);
+    if(!connectedTo(i.socket,*i.remote))return i.fail("Verify TCP peer",socketError());
     return i.status=ConnectStatus::Connected;
 #endif
 }

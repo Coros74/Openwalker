@@ -169,7 +169,7 @@ bool ConnectionPilot::connect(Ipv4Endpoint e,std::uint64_t now){
     const auto status=i.stream.connectTo(e,now,i.ip);
     if(status==ConnectStatus::Connected)return i.beginPairing(now)!=PilotState::Error;
     if(status!=ConnectStatus::Connecting){
-        i.finish(PilotState::Error,"Could not connect to receiver. Check IP, Wi-Fi and firewall.");return false;
+        i.finish(PilotState::Error,"Could not connect to receiver.\n"+i.stream.connectError());return false;
     }
     i.message="Connecting to "+formatEndpoint(e)+" ...";i.state=PilotState::Connecting;return true;
 }
@@ -206,7 +206,7 @@ PilotState ConnectionPilot::tick(std::uint64_t now){
         const auto status=i.stream.pollConnect(now);
         if(status==ConnectStatus::Connected)return i.beginPairing(now);
         if(status!=ConnectStatus::Connecting)
-            return i.finish(PilotState::Error,"Connection failed or timed out. Check IP and Wi-Fi.");
+            return i.finish(PilotState::Error,"Connection failed.\n"+i.stream.connectError());
     }else if(i.secure){
         const auto secure=i.secure->tick(now);
         if(secure==PairStatus::Error||secure==PairStatus::Closed||secure==PairStatus::TimedOut)

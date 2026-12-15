@@ -117,6 +117,9 @@ int main(){
     }
     check(state==ConnectStatus::Error||state==ConnectStatus::TimedOut,"closed receiver refusal or timeout");
     check(!client.peer(),"failed connection drops offer");
+    check(!client.connectError().empty(),"failed connection retains diagnostic stage");
+    client.close();
+    check(client.connectError().empty(),"explicit close clears diagnostic");
     check(client.connectTo({0,1},now())==ConnectStatus::Error,"invalid target fails closed");
     check(client.connectTo(*address,now(),0,0)==ConnectStatus::Error,"invalid timeout");
     std::cout<<"Direct IP and discovered TCP endpoints, real bidirectional loopback, bounds and cleanup passed.\n";

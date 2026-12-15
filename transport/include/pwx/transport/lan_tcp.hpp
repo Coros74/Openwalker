@@ -51,6 +51,9 @@ public:
                             std::uint64_t timeoutMs=kConnectTimeoutMs);
     ConnectStatus pollConnect(std::uint64_t nowMs);
     ConnectStatus status() const noexcept;
+    // Last connection failure stage and native socket error, preserved until
+    // the next connection attempt or explicit close. No application data.
+    std::string connectError() const;
     IoResult read(std::uint8_t* buffer,std::size_t capacity);
     IoResult write(const std::uint8_t* data,std::size_t count);
     void close() noexcept;
