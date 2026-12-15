@@ -1,0 +1,184 @@
+#include "pwx/transport/lan_udp.hpp"
+#include <algorithm>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace pwx::transport {
+namespace {
+#ifdef _WIN32
+using Socket=SOCKET;
+using SockLen=int;
+constexpr Socket invalid=INVALID_SOCKET;
+void closeSocket(Socket s){closesocket(s);}
+bool nonblock(Socket s){u_long on=1;return ioctlsocket(s,FIONBIO,&on)==0;}
+bool wouldBlock(){return WSAGetLastError()==WSAEWOULDBLOCK;}
+#else
+using Socket=int;
+using SockLen=socklen_t;
+constexpr Socket invalid=-1;
+void closeSocket(Socket s){::close(s);}
+bool nonblock(Socket s){
+    const auto flags=fcntl(s,F_GETFL,0);
+    return flags>=0 && fcntl(s,F_SETFL,flags|O_NONBLOCK)==0;
+}
+bool wouldBlock(){return errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR;}
+#endif
+sockaddr_in address(std::uint32_t ip,std::uint16_t port){
+    sockaddr_in a{};
+    a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(ip);a.sin_port=htons(port);
+    return a;
+}
+}
+struct LanUdp::Impl {
+    Socket socket=invalid;
+    bool listener=false;
+#ifdef _WIN32
+    bool ready=false;
+    Impl(){WSADATA data{};ready=WSAStartup(MAKEWORD(2,2),&data)==0;}
+    ~Impl(){if(ready) WSACleanup();}
+#else
+    bool ready=true;
+#endif
+};
+LanUdp::LanUdp():impl_(std::make_unique<Impl>()){}
+LanUdp::~LanUdp(){close();}
+void LanUdp::close() noexcept {
+    if(impl_->socket!=invalid) closeSocket(impl_->socket);
+    impl_->socket=invalid;impl_->listener=false;
+}
+bool LanUdp::openListener(std::uint16_t port){
+    close();
+    if(!impl_->ready) return false;
+    impl_->socket=::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    if(impl_->socket==invalid) return false;
+#ifdef _WIN32
+    // No ambiguous delivery or port sharing with another local process.
+    const int exclusive=1;
+    if(setsockopt(impl_->socket,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,
+                  reinterpret_cast<const char*>(&exclusive),sizeof(exclusive))!=0){close();return false;}
+#endif
+    auto a=address(0,port);
+    if(!nonblock(impl_->socket) || ::bind(impl_->socket,reinterpret_cast<const sockaddr*>(&a),sizeof(a))!=0){
+        close();return false;
+    }
+    impl_->listener=true;
+    return true;
+}
+bool LanUdp::openBroadcaster(){
+    close();
+    if(!impl_->ready) return false;
+    impl_->socket=::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    if(impl_->socket==invalid) return false;
+    const int on=1;
+    if(setsockopt(impl_->socket,SOL_SOCKET,SO_BROADCAST,reinterpret_cast<const char*>(&on),sizeof(on))!=0 ||
+       !nonblock(impl_->socket)){
+        close();return false;
+    }
+    return true;
+}
+bool LanUdp::broadcast(const Beacon& beacon,std::uint32_t destination,std::uint16_t discoveryPort){
+    if(impl_->socket==invalid || impl_->listener || !destination || !discoveryPort) return false;
+    auto bytes=encodeBeacon(beacon);
+    if(!bytes) return false;
+    const auto a=address(destination,discoveryPort);
+    const auto sent=sendto(impl_->socket,reinterpret_cast<const char*>(bytes->data()),
+        static_cast<int>(bytes->size()),0,reinterpret_cast<const sockaddr*>(&a),sizeof(a));
+    return sent>=0 && static_cast<std::size_t>(sent)==bytes->size();
+}
+PollStatus LanUdp::poll(Datagram& datagram){
+    datagram={};
+    if(impl_->socket==invalid || !impl_->listener) return PollStatus::Error;
+    sockaddr_in from{};SockLen len=sizeof(from);
+    // One extra byte detects oversized datagrams on POSIX; Winsock returns
+    // WSAEMSGSIZE for truncation. Never accept a valid-looking prefix.
+    std::array<std::uint8_t,kMaxBeaconBytes+1> buffer{};
+    const auto count=recvfrom(impl_->socket,reinterpret_cast<char*>(buffer.data()),
+        static_cast<int>(buffer.size()),0,reinterpret_cast<sockaddr*>(&from),&len);
+    if(count<0){
+#ifdef _WIN32
+        if(WSAGetLastError()==WSAEMSGSIZE) return PollStatus::Ignored;
+#endif
+        return wouldBlock()?PollStatus::Empty:PollStatus::Error;
+    }
+    if(!count || static_cast<std::size_t>(count)>kMaxBeaconBytes ||
+       len!=sizeof(from) || from.sin_family!=AF_INET) return PollStatus::Ignored;
+    datagram.count=static_cast<std::size_t>(count);
+    std::copy_n(buffer.begin(),datagram.count,datagram.bytes.begin());
+    datagram.sourceIpv4=ntohl(from.sin_addr.s_addr);
+    return PollStatus::Received;
+}
+std::uint16_t LanUdp::localPort() const noexcept {
+    if(impl_->socket==invalid) return 0;
+    sockaddr_in a{};SockLen len=sizeof(a);
+    if(getsockname(impl_->socket,reinterpret_cast<sockaddr*>(&a),&len)!=0 || len!=sizeof(a)) return 0;
+    return ntohs(a.sin_port);
+}
+bool ReceiveAdvertiser::start(const Beacon& beacon,
+                              const std::vector<std::uint32_t>& destinations,
+                              std::uint16_t discoveryPort) {
+    stop();
+    if(!encodeBeacon(beacon) || !discoveryPort || destinations.empty() ||
+       destinations.size()>8 ||
+       std::any_of(destinations.begin(),destinations.end(),[](auto d){return !d;}) ||
+       !udp_.openBroadcaster()) return false;
+    beacon_=beacon;destinations_=destinations;port_=discoveryPort;active_=true;
+    return true;
+}
+bool ReceiveAdvertiser::tick(std::uint64_t now) {
+    if(!active_) return false;
+    if(lastSent_ && now>=*lastSent_ && now-*lastSent_<kBeaconIntervalMs) return lastSendOk_;
+    lastSent_=now;
+    bool sent=false;
+    for(auto address:destinations_) sent=udp_.broadcast(beacon_,address,port_)||sent;
+    lastSendOk_=sent;
+    return sent;
+}
+void ReceiveAdvertiser::stop() noexcept {
+    udp_.close();destinations_.clear();lastSent_.reset();port_=0;active_=false;lastSendOk_=false;
+}
+bool SendBrowser::start(ReceivePurpose purpose,std::uint16_t port) {
+    stop();
+    if(purpose!=ReceivePurpose::Walk && purpose!=ReceivePurpose::Return &&
+       purpose!=ReceivePurpose::TrainerExchange) return false;
+    if(!udp_.openListener(port)) return false;
+    list_.emplace(purpose);return true;
+}
+bool SendBrowser::tick(std::uint64_t now) {
+    if(!list_) return false;
+    // Bounded per-call work, even on a busy or hostile LAN.
+    for(unsigned i=0;i<64;++i) {
+        Datagram d;
+        const auto status=udp_.poll(d);
+        if(status==PollStatus::Empty) break;
+        if(status==PollStatus::Error){stop();return false;}
+        if(status==PollStatus::Received) list_->observe(d.bytes.data(),d.count,d.sourceIpv4,now);
+    }
+    return true;
+}
+std::vector<Candidate> SendBrowser::available(std::uint64_t now) {
+    return list_?list_->available(now):std::vector<Candidate>{};
+}
+std::optional<Candidate> SendBrowser::select(const ReceiveId& id,std::uint32_t ipv4,
+                                             std::uint64_t now) {
+    for(auto& c:available(now)) {
+        if(c.beacon.id==id && c.ipv4==ipv4) {
+            stop();return c;
+        }
+    }
+    return std::nullopt;
+}
+void SendBrowser::stop() noexcept { list_.reset();udp_.close(); }
+
+}

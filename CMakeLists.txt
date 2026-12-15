@@ -5,6 +5,16 @@ option(PWX_BUILD_DESKTOP "Build the SDL2 desktop prototype" ON)
 option(PWX_BUILD_TESTS "Build the portable core tests" ON)
 option(PWX_WITH_HGSS_DEMO "Include the optional built-in HGSS demo catalog" ON)
 
+# Optional transport adapter; gameplay and save handlers never depend on sockets.
+if(PWX_BUILD_DESKTOP OR PWX_BUILD_TESTS OR ANDROID)
+    add_library(pwx_lan_discovery transport/src/discovery.cpp transport/src/lan_udp.cpp)
+    target_include_directories(pwx_lan_discovery PUBLIC transport/include)
+    target_compile_features(pwx_lan_discovery PUBLIC cxx_std_17)
+    if(WIN32)
+        target_link_libraries(pwx_lan_discovery PUBLIC ws2_32)
+    endif()
+endif()
+
 add_library(pwx_core
     core/src/framebuffer.cpp
     core/src/ui_theme.cpp
@@ -73,6 +83,10 @@ endif()
 
 if(PWX_BUILD_TESTS)
     enable_testing()
+    find_package(Threads REQUIRED)
+    add_executable(pwx_discovery_tests tests/discovery_tests.cpp)
+    target_link_libraries(pwx_discovery_tests PRIVATE pwx_lan_discovery Threads::Threads)
+    add_test(NAME pwx_discovery COMMAND pwx_discovery_tests)
     add_executable(pwx_hgss_preview_cli tests/native_save_preview_cli.cpp)
     target_link_libraries(pwx_hgss_preview_cli PRIVATE pwx_hgss_preview)
     add_executable(pwx_hgss_transaction_cli tests/native_save_transaction_cli.cpp)
