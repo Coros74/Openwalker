@@ -33,7 +33,7 @@ CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sect
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib -L$(PORTLIBS)/lib
 OBJECTS := $(BUILD)/main.o $(BUILD)/native_startup.o $(BUILD)/asset_music.o $(BUILD)/asset_pack.o $(BUILD)/asset_art.o $(BUILD)/asset_import.o $(BUILD)/framebuffer.o $(BUILD)/ui_theme.o $(BUILD)/sound_theme.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/diary.o $(BUILD)/peer.o $(BUILD)/session.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o $(BUILD)/wifi_network.o $(BUILD)/discovery.o $(BUILD)/lan_udp.o $(BUILD)/endpoint.o $(BUILD)/lan_tcp.o
 ifeq ($(DEMO),1)
-OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o $(BUILD)/save_manager.o $(BUILD)/save_preview.o $(BUILD)/save_file.o $(BUILD)/save_write_plan.o
+OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o $(BUILD)/save_manager.o $(BUILD)/native_local.o $(BUILD)/save_preview.o $(BUILD)/save_file.o $(BUILD)/save_write_plan.o
 endif
 
 ifeq ($(WIFI_TEST),1)
@@ -57,8 +57,10 @@ $(CONFIG_STAMP): FORCE | $(BUILD)
 	@rm -f "$@.tmp"
 $(BUILD)/native_startup.o: native_startup.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/native_local.o: native_local.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/main.o: main.cpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/%.o: $(CORE)/src/%.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/asset_%.o: asset_%.cpp | $(BUILD)

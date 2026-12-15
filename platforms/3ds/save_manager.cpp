@@ -70,7 +70,7 @@ void appendWrapped(std::string& frame,std::string_view text,std::size_t lines) {
 constexpr int gridX=10, gridY=39, cellW=39, cellH=29, tileW=36, tileH=27;
 class SaveManager {
 public:
-    explicit SaveManager(const BoxPreviewArt& art):art_(art){}
+    explicit SaveManager(const BoxPreviewArt& art,const SaveSelection& selected,SaveSource source={}):art_(art),selected_(selected),sourceCallback_(std::move(source)){}
     ~SaveManager(){setBoxDisplay(false);}
     bool run(const std::function<void(bool)>& music){
         refresh();
@@ -81,6 +81,7 @@ public:
             if(keys&KEY_B){if(!back())return true;}
             else if((keys&KEY_TOUCH)&&graphicalPage())handleTouch();
             else input(keys);
+            if(done_)return true;
             if(music)music(page_==Page::Box||page_==Page::Course||page_==Page::Review);
             setBoxDisplay(graphicalPage());
             if(page_==Page::Box)renderBox();
@@ -96,6 +97,11 @@ private:
     std::vector<Entry> entries_;
     std::array<const host::BoxedPokemon*,30> slots_{};
     const BoxPreviewArt& art_;
+    const SaveSelection& selected_;
+    SaveSource sourceCallback_;
+    std::vector<std::uint8_t> reviewed_;
+    std::string source_;
+    bool done_=false;
     std::array<BoxPreviewPixels,30> boxArt_{};
     std::array<bool,30> hasArt_{};
     std::vector<std::size_t> courses_;
@@ -142,11 +148,11 @@ private:
     }
     void openSave(const std::string& name,const std::string& path) {
         std::string error;
-        const auto bytes=host::readHgssSaveFile(path,error);
+        auto bytes=host::readHgssSaveFile(path,error);
         if(!bytes){notice_=error.empty()?"Could not read the save.":error;return;}
         preview_=host::previewHgss(bytes->data(),bytes->size(),error);
         if(!preview_){notice_=error.empty()?"Not a supported HGSS save.":error;return;}
-        filename_=name;notice_.clear();
+        filename_=name;source_=path;reviewed_=std::move(*bytes);notice_.clear();
         courses_.clear();
         for(std::size_t n=0;n<preview_->routes.size();++n){
             const auto id=preview_->routes[n].id;
@@ -204,7 +210,10 @@ private:
                 else openSave(selected.name,*path);
                 break;
             }
-            case Page::Summary:if(keys&KEY_A)page_=Page::Box;break;
+            case Page::Summary:if(keys&KEY_A){
+                if(sourceCallback_){done_=sourceCallback_(source_,reviewed_,notice_);lastFrame_.clear();}
+                else page_=Page::Box;
+            }break;
             case Page::Box:{
                 if(keys&KEY_L){box_=box_>1?box_-1:pcBoxes;refreshBox();}
                 else if(keys&KEY_R){box_=box_<pcBoxes?box_+1:1;refreshBox();}
@@ -225,7 +234,12 @@ private:
                 moveChoice(course_,courses_.size(),keys);
                 if((keys&KEY_A)&&course_<courses_.size())page_=Page::Review;
                 break;
-            case Page::Review:break;
+            case Page::Review:
+                if((keys&KEY_A)&&selected_&&!preview_->nativeCompanionPresent&&preview_->nativeState<=1){
+                    setBoxDisplay(false);
+                    done_=selected_(source_,reviewed_,pokemon_->position.box,pokemon_->position.slot,preview_->routes[courses_[course_]].id,notice_);
+                }
+                break;
         }
     }
     bool boxDisplay_=false;
@@ -246,7 +260,7 @@ private:
         if(page_!=Page::Box){
             if(y>=192&&y<235){
                 if(x>=10&&x<110)back();
-                else if(page_==Page::Course&&x>=210&&x<310)input(KEY_A);
+                else if(x>=210&&x<310)input(KEY_A);
             }else if(page_==Page::Course){
                 if(y<35&&x<53)input(KEY_DUP);
                 else if(y<35&&x>=267)input(KEY_DDOWN);
@@ -347,6 +361,14 @@ private:
             button(210,192,100,43,"PREVIEW");
         }else{
             board.rect(10,38,300,144,paper);
+            if(selected_&&!preview_->nativeCompanionPresent&&preview_->nativeState<=1){
+                board.text(17,56,"CLOSE YOUR GAME FIRST.",2,ink);
+                board.text(17,78,"USE A DISPOSABLE SAVE COPY.",2,ink);
+                board.text(17,100,"A VERIFIED BACKUP IS MADE",2,ink);
+                board.text(17,118,"BEFORE THE SAVE CHANGES.",2,ink);
+                if(!notice_.empty())board.text(17,149,display(notice_,44),1,{165,57,45});
+                button(210,192,100,43,"START");
+            }else{
             board.text(17,57,"YOUR SAVE WILL NOT CHANGE.",2,ink);
             board.text(17,86,"THIS IS A PREVIEW OF THE",2,ink);
             board.text(17,104,"SELECTED POKEMON AND ROUTE.",2,ink);
@@ -355,6 +377,7 @@ private:
                 board.text(17,138,"OR UNKNOWN.",2,{165,57,45});
             }
             board.text(17,162,"PREVIEW ONLY. NO TRANSFER.",2,green);
+            }
         }
         button(10,192,100,43,"BACK");
     }
@@ -375,7 +398,7 @@ private:
         board.rect(0,0,400,44,navy);
         board.rect(0,42,400,3,gold);
         board.text(20,14,"OPENWALKER",3,white);
-        board.text(280,19,"READ ONLY",2,gold);
+        board.text(280,19,selected_||sourceCallback_?"SAVE TEST":"READ ONLY",2,gold);
         if(page_==Page::Box){
             constexpr Color pcField{100,155,144},pcLine{122,171,161};
             board.rect(0,48,400,192,pcField);
@@ -394,7 +417,7 @@ private:
             const auto* p=slots_[slot_];
             board.text(212,101,p?(p->egg?"EGG":"LEVEL "+std::to_string(p->level)):"EMPTY SLOT",2,ink);
             board.text(212,126,p?"SPECIES "+std::to_string(p->species):"NO POKEMON",2,ink);
-            board.text(212,151,p&&p->shiny?"SHINY":"READ ONLY",2,ink);
+            board.text(212,151,p&&p->shiny?"SHINY":selected_?"SELECT":"READ ONLY",2,ink);
             board.rect(13,193,374,33,gold);
             board.rect(16,196,368,27,paper);
             board.text(22,205,notice_.empty()?"WHICH POKEMON WILL YOU TAKE?":display(notice_,43),2,ink);
@@ -434,7 +457,7 @@ private:
         }
     }
     void render(){
-        std::string frame="\x1b[33mManage Game Saves / Read-only\x1b[0m\n\n";
+        std::string frame=selected_||sourceCallback_?"\x1b[33mManage Game Saves / Test\x1b[0m\n\n":"\x1b[33mManage Game Saves / Read-only\x1b[0m\n\n";
         if(page_==Page::Browser){
             frame+=display(folder_,38,true)+"\n\n";
             for(auto n=topRow(entry_);n<std::min(entries_.size(),topRow(entry_)+visibleRows);++n){
@@ -456,7 +479,7 @@ private:
                 frame+="Native walker slot in use/unknown.\n";
             if(!preview_->invalidSlots.empty())
                 frame+="Invalid PC slots omitted: "+std::to_string(preview_->invalidSlots.size())+"\n";
-            frame+="\nA: Browse PC boxes   B: Files\n";
+            frame+=sourceCallback_?"\nA: Choose this save   B: Files\n":"\nA: Browse PC boxes   B: Files\n";
         }
         if(!notice_.empty()){frame+='\n';appendWrapped(frame,notice_,3);}
         frame+="\nSTART: Exit app\n";
@@ -464,5 +487,6 @@ private:
     }
 };
 }
-bool runSaveManager(const BoxPreviewArt& art,const std::function<void(bool)>& music){return SaveManager{art}.run(music);}
+bool runSaveSourcePicker(const SaveSource& source){return SaveManager{{},{},source}.run({});}
+bool runSaveManager(const BoxPreviewArt& art,const std::function<void(bool)>& music,const SaveSelection& selected){return SaveManager{art,selected}.run(music);}
 }

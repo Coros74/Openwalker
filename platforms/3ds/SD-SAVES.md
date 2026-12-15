@@ -1,8 +1,12 @@
-# Preview a TWiLight Menu++ save on 3DS
+# Test a local stroll on 3DS
 
 OpenWalker starts on the walker as usual. Press **Y** from the walker to
-open **Manage Game Saves**. This preview does not modify a game save,
-create a backup, or initiate a transfer.
+open **Manage Game Saves**. Browsing a save never writes to it.
+
+**Test copies only.** Fully close TWiLight Menu++/the game first. Copy an English
+HGSS raw save to an unused numbered slot, for example `HeartGold.sav1`.
+Do not overwrite a numbered slot already in use. This build only allows
+writing to `.sav1`–`.sav9`; an ordinary `.sav` remains suitable for preview.
 
 1. Browse the SD card to the save. TWiLight Menu++ often puts saves in a
    `saves` subfolder alongside the ROM files, but the browser does not
@@ -21,23 +25,23 @@ create a backup, or initiate a transfer.
 4. Use **A** or the on-screen confirmation control to choose a Pokémon,
    then select an unlocked course with the directional buttons or touchscreen. If the native
    walker slot appears occupied or unknown, the preview warns about it.
-   There is no departure button in this build. **B** returns one level at
+   On an empty walker, confirm **Start** after reading the close-game warning.
+   The save changes only after verified backup and checkpoint preparation. **B** returns one level at
    a time; at the SD root it returns to the walker.
 
-Use a disposable copy when testing. Cartridge and flashcart-specific access
-and save writes are outside this preview. The ordinary native build includes
-the preview; the walker-only `DEMO=0` build omits it. The optional Wi-Fi test
-still uses **X** from the walker, not from inside Manage Game Saves.
+5. Walk with the Pokémon and gain some steps, Watts or rewards. Choose
+   **Connect → Return → Local Save**, or press **Y**. Select the same
+   disposable save, review the rewards, then confirm. **B** cancels before
+   writeback. Reopen that numbered save from TWiLight Menu++ to inspect it.
+6. If power or storage interrupts a transfer, do not open that game save
+   until OpenWalker has resumed. Keep the copy and backups intact; use **Y**
+   after closing the game to explicitly resume the pending operation.
 
-The host library also contains a verified backup helper for the future
-departure/return transaction. It exclusively reserves a dated subfolder
-within `sdmc:/3ds/OpenWalker/backup`, flushes and reopens the complete
-512 KiB backup, checks exact bytes and writes a completion marker only
-on success, including the source path to identify the backup. This helper is **not** called by the read-only preview. The
-pure inactive-sector write-plan helper orders chunk bodies before
-footers; it does not write a file, authorize a retry, or replace a durable
-transaction journal. Real transfer and safe writeback remain separate
-work and require device testing.
+The verified original is archived under this installation's `backup` folder.
+The local transfer journal preserves the save identity and snapshots, and
+checks for a prior successful commit before retrying. Cartridge/flashcart
+access is not included. The walker-only `DEMO=0` build omits local save access.
+**X** is still the optional network diagnostic, not a Pokémon transfer.
 
 ## Walker startup
 
@@ -47,5 +51,4 @@ app never creates a demo Pokémon or grants unlinked route rewards. Old
 prototype demo files and genuine imported sessions are left intact; an old
 demo no longer appears as the active walker, including the oldest session
 format that omitted route artwork. Old demo settings migrate to idle without
-carrying over test rewards. Y opens the read-only save
-picker; X opens the optional synthetic Wi-Fi test; SELECT imports assets.
+carrying over test rewards. Y opens the save picker or resumes a local transfer; X opens the optional synthetic Wi-Fi test; SELECT imports assets.

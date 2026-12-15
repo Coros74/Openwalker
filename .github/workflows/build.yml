@@ -39,6 +39,7 @@ jobs:
       - name: Verify native backup and publication plan on synthetic HGSS save
         run: |
           python3 tests/check_native_save_file.py build/pwx_save_file_tests
+          python3 tests/check_native_local.py build/pwx_native_local_tests
           python3 tests/check_native_handoff.py build/pwx_handoff_tests
       - name: Cross-check native read-only HGSS save preview
         run: python3 tests/check_native_save_preview.py build/pwx_hgss_preview_cli
