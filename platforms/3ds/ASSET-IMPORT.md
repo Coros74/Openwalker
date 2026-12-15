@@ -15,8 +15,9 @@ It accepts a full Extractor ZIP or individual categories, at ZIP root
 or within one wrapping folder. An icon-only import leaves installed
 sounds and all other categories untouched.
 
-Pokémon and route art shows immediately in the stock demo; artwork for an
-activated session remains as selected by the sending host. The graphical PC box preview uses imported small walker sprites (or
+An unregistered walker has no Pokémon or route yet. Imported art is
+available to the save picker and for future native walk departures; artwork
+for an activated session remains as selected by the sending host. The graphical PC box preview uses imported small walker sprites (or
 scaled large sprites when small ones are unavailable). Dedicated box icon
 art, route descriptions and picker music are not installed on 3DS yet.
 

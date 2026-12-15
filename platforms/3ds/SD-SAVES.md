@@ -36,3 +36,12 @@ pure inactive-sector write-plan helper orders chunk bodies before
 footers; it does not write a file, authorize a retry, or replace a durable
 transaction journal. Real transfer and safe writeback remain separate
 work and require device testing.
+
+## Walker startup
+
+The normal native app opens an unregistered empty walker on a fresh install.
+Steps and settings persist independently of any linked stroll. Opening the
+app never creates a demo Pokémon or grants unlinked route rewards. Old
+prototype demo files and genuine imported sessions are left intact; an old
+demo no longer appears as the active walker. Y opens the read-only save
+picker; X opens the optional synthetic Wi-Fi test; SELECT imports assets.

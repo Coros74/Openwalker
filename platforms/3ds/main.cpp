@@ -11,6 +11,7 @@
 #include "asset_art.hpp"
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
+#include "native_startup.hpp"
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
@@ -122,7 +123,7 @@ private:
 
 void showWalkerControls() {
     consoleClear();
-    std::printf("OpenWalker - prototype\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n");
+    std::printf("OpenWalker\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n");
 #if PWX_WITH_WIFI_TEST
     std::printf("X: Wi-Fi connection test\n");
 #endif
@@ -181,41 +182,42 @@ int main() {
     constexpr const char* legacy="sdmc:/3ds/PokewalkerX";
     const auto currentBase=std::string(current)+"/walker";
     const auto legacyBase=std::string(legacy)+"/walker";
-    auto base=pwx::platform::selectProfileBase(currentBase,legacyBase);
+    auto base=pwx::platform::nativeProfileDataPresent(currentBase)?currentBase:
+        pwx::platform::nativeProfileDataPresent(legacyBase)?legacyBase:currentBase;
     // Also retain an unconsumed incoming session from the prior directory
     // when no walk has started and no new incoming file was supplied.
-    if(base==currentBase && !pwx::platform::profileDataPresent(currentBase) &&
+    if(base==currentBase && !pwx::platform::nativeProfileDataPresent(currentBase) &&
        !pwx::platform::profileFilePresent(std::string(current)+"/incoming-session.json") &&
        pwx::platform::profileFilePresent(std::string(legacy)+"/incoming-session.json")) base=legacyBase;
     const auto* folder=base==legacyBase?legacy:current;
     if(mkdir(folder,0777)!=0 && errno!=EEXIST)
         return quitWithError("Cannot create local walker folder.");
     const auto incoming=std::string(folder)+"/incoming-session.json";
-    const char* profileBase=base.c_str();
-    pwx::platform::ProfileStore store(profileBase);
-    pwx::platform::LocalProfile profile;
-    profile.seed=pwx::platform::localSeconds();
-    profile.walker.rng=static_cast<std::uint32_t>(svcGetSystemTick());
-    const auto loaded=store.load(profile);
-    if(loaded==pwx::platform::LoadProfile::Invalid)
-        return quitWithError("Walker profile damaged; files preserved.");
-    std::string demo;
+    pwx::platform::LocalProfile fresh;
+    fresh.seed=pwx::platform::localSeconds();
+    fresh.walker.rng=static_cast<std::uint32_t>(svcGetSystemTick());
+    std::string legacyDemo,error;
 #if PWX_WITH_HGSS_DEMO
-    if(!profile.sessionFingerprint) {
-        const auto* course=pwx::hgss::course(profile.courseId);
-        if(!course) return quitWithError("Invalid legacy demo course.");
-        demo=pwx::makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
-            pwx::hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2),
-            pwx::placeholderBackground(course->backgroundId));
+    // Only for checking a legacy pre-fingerprint cache. Never start one.
+    {
+        pwx::platform::LocalProfile old=fresh;
+        pwx::platform::ProfileStore previous(base);
+        if(previous.load(old)==pwx::platform::LoadProfile::Loaded && !old.sessionFingerprint &&
+           pwx::platform::profileFilePresent(base+".session.json")){
+            const auto* course=pwx::hgss::course(old.courseId);
+            if(!course)return quitWithError("Invalid legacy walker course.");
+            legacyDemo=pwx::makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
+                pwx::hgss::selectEncounters(*course,old.seed,old.type1,old.type2),
+                pwx::placeholderBackground(course->backgroundId));
+        }
     }
 #endif
-    std::string error;
-    const bool hasProfile=loaded==pwx::platform::LoadProfile::Loaded;
-    auto session=pwx::platform::prepareSession(profile,hasProfile,profileBase,
-        hasProfile?nullptr:incoming.c_str(),true,demo,error);
-    if(!session) return quitWithError(error.c_str());
-    pwx::WalkerGame game(session->view());
-    if(!game.restore(profile.walker)) return quitWithError("Invalid walker profile.");
+    auto startup=pwx::platform::openNativeWalker(base,incoming,fresh,legacyDemo,error);
+    if(!startup)return quitWithError(error.c_str());
+    auto& profile=startup->profile;
+    auto& store=*startup->store;
+    pwx::WalkerGame game(startup->view());
+    if(!game.restore(profile.walker))return quitWithError("Invalid walker profile; files preserved.");
     ThreeDSStepSource steps(profile.systemSteps);
     ThreeDSAudio audio;
     game.setAudioOutput(&audio);
@@ -225,9 +227,6 @@ int main() {
     assets.load();
     std::unique_ptr<pwx::UiTheme> theme;
     std::unique_ptr<pwx::SoundTheme> soundTheme;
-#if PWX_WITH_HGSS_DEMO
-    pwx::platform::NativeWalkArt demoArt;
-#endif
     const auto applyAssets=[&]{
         const auto& imported=assets.current();
         if(imported.icons.empty())theme=pwx::platform::loadUiTheme(base+".theme.json",error);
@@ -241,29 +240,7 @@ int main() {
         }else soundTheme=pwx::parseSoundTheme(imported.sounds,error);
         if(!error.empty())std::printf("Ignoring invalid sound theme: %s\n",error.c_str());
         audio.setTheme(soundTheme.get());
-#if PWX_WITH_HGSS_DEMO
-        const auto view=session->view();
-        const auto* course=pwx::hgss::course(profile.courseId);
-        // Only this built-in demo can apply imported art directly. An
-        // activated session already has immutable host-selected views.
-        if(course&&session->catalog()=="hgss"&&session->routeId()==std::to_string(course->id)&&
-           view.trainerName=="DEMO"&&view.companion.species==1&&!view.transferLocked){
-            demoArt.load(imported.sprites,imported.routes,course->backgroundId,view.companion,view.encounters);
-            auto walker=view.sprites;
-            const auto art=demoArt.selected();
-            const bool large=art.companion.large[0].valid(),small=art.companion.small[0].valid();
-            if(large)walker.pokemon=art.companion.large;
-            if(small)walker.small=art.companion.small;
-            auto route=demoArt.route();
-            if(route.valid())walker.route=route;
-            for(unsigned i=0;i<3;++i)
-                if(art.encounters[i].small[0].valid())walker.wildSmall[i]=art.encounters[i].small;
-            if(art.encounters[2].large[0].valid())walker.joiningLarge=art.encounters[2].large;
-            game.setDemoCompanionArt(walker,large||small?"BULBASAUR":view.companion.name);
-            game.setDemoRouteArt(walker.route);
-            game.setDemoEncounterArt(walker);
-        }
-#endif
+
     };
     applyAssets();
     pwx::platform::SystemClock clock;
@@ -347,6 +324,10 @@ int main() {
             lastSaved=now;
         }
         game.draw(screen);
+        if(startup->unregistered()&&game.awake()&&game.screen()==pwx::Screen::Home){
+            screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NOT LINKED"))/2,12,"NOT LINKED");
+            screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NO POKEMON"))/2,31,"NO POKEMON");
+        }
         present(screen,game.settings().contrast,game.awake());
         gfxFlushBuffers();
         gfxSwapBuffers();
