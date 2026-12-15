@@ -272,6 +272,7 @@ public final class WalkerActivity extends Activity {
         choices.add("Restore default assets…");
         choices.add("Walker case: "+caseStyle.label);
         choices.add("Save backups");
+        if(WifiTestActivity.available())choices.add("Wi-Fi connection test");
         new AlertDialog.Builder(this).setTitle("OpenWalker settings")
                 .setItems(choices.toArray(new String[0]),(dialog,choice)->{
             switch(choice){
@@ -285,6 +286,8 @@ public final class WalkerActivity extends Activity {
                 chooseCaseStyle();break;
             case 3:
                 startActivity(new Intent(this,BackupActivity.class));break;
+            case 4:
+                startActivity(new Intent(this,WifiTestActivity.class));break;
             default:break;
             }
         }).show();

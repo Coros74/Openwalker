@@ -19,6 +19,21 @@ ndk="$sdk/ndk/27.0.12077973"
 cmake="$sdk/cmake/3.22.1/bin"
 out="$root/platforms/android/app/build/outputs/apk/$mode"
 debug_flag=()
+native_flags=()
+wifi_tls_source=${OPENWALKER_WIFI_TLS_SOURCE:-}
+if [[ -n "$wifi_tls_source" ]]; then
+    wifi_tls_source=$(cd "$wifi_tls_source" && pwd -P)
+    for f in CMakeLists.txt LICENSE tf-psa-crypto/LICENSE; do
+        [[ -f "$wifi_tls_source/$f" ]] || {
+            echo "Wi-Fi test requires the pinned Mbed TLS checkout (tools/fetch_mbedtls.sh)." >&2
+            exit 1
+        }
+    done
+    native_flags=(-DPWX_BUILD_SECURE_TRANSPORT=ON "-DPWX_MBEDTLS_SOURCE=$wifi_tls_source")
+    if [[ -n "${OPENWALKER_WIFI_PYTHON:-}" ]]; then
+        native_flags+=("-DPython3_EXECUTABLE=$OPENWALKER_WIFI_PYTHON")
+    fi
+fi
 version_name=0.1.0
 if [[ "$mode" == release ]]; then
     for name in OPENWALKER_RELEASE_KEYSTORE OPENWALKER_RELEASE_STORE_PASSWORD \
@@ -42,6 +57,7 @@ else
     debug_flag=(--debug-mode)
     version_name=0.1.0-test
 fi
+if [[ -n "$wifi_tls_source" ]]; then version_name+=-wifi-test; fi
 mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -49,9 +65,23 @@ mkdir -p "$work/gen" "$work/classes" "$work/dex" "$work/package/lib"
 # AGP supplies the package from namespace; aapt2 needs it in the manifest.
 sed 's/<manifest xmlns:android=/<manifest package="org.openwalker.app" xmlns:android=/' \
     "$src/AndroidManifest.xml" > "$work/AndroidManifest.xml"
+asset_flags=()
+if [[ -n "$wifi_tls_source" ]]; then
+    # The same audited permission overlay used by Gradle; no permissions in
+    # the offline APK. aapt2's standalone pipeline does not merge manifests.
+    permissions="$root/platforms/android/app/src/wifiTest/AndroidManifest.xml"
+    awk 'NR==FNR {if(/<uses-permission/) perms=perms $0 "\n"; next}
+         /<application / {printf "%s",perms} {print}' \
+        "$permissions" "$work/AndroidManifest.xml" > "$work/manifest-wifi.xml"
+    mv "$work/manifest-wifi.xml" "$work/AndroidManifest.xml"
+    mkdir -p "$work/assets/third-party-licenses"
+    cp "$wifi_tls_source/LICENSE" "$work/assets/third-party-licenses/Mbed-TLS-LICENSE.txt"
+    cp "$wifi_tls_source/tf-psa-crypto/LICENSE" "$work/assets/third-party-licenses/TF-PSA-Crypto-LICENSE.txt"
+    asset_flags=(-A "$work/assets")
+fi
 "$tools/aapt2" compile --dir "$src/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$work/AndroidManifest.xml" \
-    "${debug_flag[@]}" --java "$work/gen" --min-sdk-version 26 --target-sdk-version 35 \
+    "${debug_flag[@]}" "${asset_flags[@]}" --java "$work/gen" --min-sdk-version 26 --target-sdk-version 35 \
     --version-code 1 --version-name "$version_name" -o "$work/resources.apk" \
     "$work/resources.zip"
 # Plain Android SDK Java, no external dependencies.
@@ -60,13 +90,18 @@ find "$src/java" "$work/gen" -name '*.java' -print0 |
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
 cp "$work/dex/classes.dex" "$work/package/classes.dex"
+# Never export signing credentials into optional third-party code generators
+# (or any native build process). Signing itself remains in this script.
+native_env=(env -u OPENWALKER_RELEASE_KEYSTORE -u OPENWALKER_RELEASE_STORE_PASSWORD
+    -u OPENWALKER_RELEASE_KEY_ALIAS -u OPENWALKER_RELEASE_KEY_PASSWORD
+    -u OPENWALKER_RELEASE_CERT_SHA256 -u OPENWALKER_RELEASE_KEYSTORE_B64)
 for abi in arm64-v8a x86_64; do
-    "$cmake/cmake" -S "$src/cpp" -B "$work/native-$abi" -G Ninja \
+    "${native_env[@]}" "$cmake/cmake" -S "$src/cpp" -B "$work/native-$abi" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$cmake/ninja" \
         -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
-        -DCMAKE_BUILD_TYPE=Release
-    "$cmake/cmake" --build "$work/native-$abi" --parallel 2
+        -DCMAKE_BUILD_TYPE=Release "${native_flags[@]}"
+    "${native_env[@]}" "$cmake/cmake" --build "$work/native-$abi" --parallel 2
     mkdir -p "$work/package/lib/$abi"
     cp "$work/native-$abi/libopenwalker.so" "$work/package/lib/$abi/"
 done
@@ -90,4 +125,11 @@ else
     "$tools/apksigner" verify --verbose "$work/signed.apk"
 fi
 "$tools/zipalign" -c -P 16 4 "$work/signed.apk"
+if [[ -n "$wifi_tls_source" ]]; then
+    # Verify the notices inside the actual signed archive, not just beside it.
+    unzip -p "$work/signed.apk" assets/third-party-licenses/Mbed-TLS-LICENSE.txt |
+        cmp - "$wifi_tls_source/LICENSE"
+    unzip -p "$work/signed.apk" assets/third-party-licenses/TF-PSA-Crypto-LICENSE.txt |
+        cmp - "$wifi_tls_source/tf-psa-crypto/LICENSE"
+fi
 mv "$work/signed.apk" "$out/app-$mode.apk"

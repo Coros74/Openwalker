@@ -151,7 +151,7 @@ void ReceiveAdvertiser::stop() noexcept {
 bool SendBrowser::start(ReceivePurpose purpose,std::uint16_t port) {
     stop();
     if(purpose!=ReceivePurpose::Walk && purpose!=ReceivePurpose::Return &&
-       purpose!=ReceivePurpose::TrainerExchange) return false;
+       purpose!=ReceivePurpose::TrainerExchange && purpose!=ReceivePurpose::Diagnostic) return false;
     if(!udp_.openListener(port)) return false;
     list_.emplace(purpose);return true;
 }

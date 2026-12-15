@@ -229,6 +229,9 @@ public final class SaveHubActivity extends Activity {
         card("Local walk","Choose a local HeartGold or SoulSilver save and take a Pokémon on a stroll.",true,()->chooseSave(false));
         card("Send to another device","Coming later with device-to-device communication.",false,null);
         card("Receive a walking Pokémon","Coming later with device-to-device communication.",false,null);
+        if(WifiTestActivity.available())card("Wi-Fi connection test",
+            "Test discovery, direct IP and encrypted pairing. No save needed.",
+            true,()->startActivity(new Intent(this,WifiTestActivity.class)));
         body.addView(label("Close the game or emulator before sending or returning a Pokémon. Your original save is backed up before departure.",13));
     }
 

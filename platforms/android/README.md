@@ -247,3 +247,28 @@ synthesized chime, separate from the imported music and the walker LCD's beeps. 
 framed white box and detail panels, and blue controls inspired by the original
 selection screens. The green hub and route pages use independently drawn dotted borders, framed route previews, five courses per page and red selection outlines.
 No screenshot or original interface art is shipped.
+
+### Optional Wi-Fi connection test
+
+A normal build is offline. To include the synthetic Wi-Fi diagnostic, fetch
+the pinned TLS source and pass its absolute path to the SDK script (or to Gradle):
+
+```sh
+bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
+OPENWALKER_WIFI_TLS_SOURCE="$PWD/build-tls-deps/mbedtls" \
+  OPENWALKER_WIFI_PYTHON=/usr/bin/python3 bash platforms/android/build-sdk.sh
+```
+
+The selected Python needs Jinja2 and jsonschema for the upstream build.
+For an install-in-place APK, dispatch **Build signed Android release APK**
+from main with **wifi_test** checked. It uses the existing pinned release
+certificate and uploads a signed test artifact, not a public release.
+
+Select **Wi-Fi connection test** on the save hub or from the walker gear menu.
+Use **Receive test** on one device and **Send test** on the other. Prefer
+discovery; if it doesn't find the receiver, enter the exact receiver address
+(including its displayed port). Compare all eight pairing-code groups on
+both devices before confirming. Either side can cancel. No game, trainer, or
+save data is used. Leaving the screen closes the diagnostic. The test APK
+includes the Mbed TLS and TF-PSA-Crypto license notices under
+`assets/third-party-licenses/`.

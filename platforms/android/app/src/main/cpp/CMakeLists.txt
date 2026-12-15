@@ -10,6 +10,10 @@ add_library(openwalker SHARED walker_jni.cpp save_preview_jni.cpp save_transacti
 # frontend is enabled; no networking is started or permissions requested.
 add_dependencies(openwalker pwx_lan_discovery)
 target_link_libraries(openwalker PRIVATE pwx_core pwx_local_profile pwx_hgss_content pwx_hgss_preview)
+if(PWX_BUILD_SECURE_TRANSPORT)
+    target_sources(openwalker PRIVATE wifi_test_jni.cpp)
+    target_link_libraries(openwalker PRIVATE pwx_secure_link)
+endif()
 target_compile_features(openwalker PRIVATE cxx_std_17)
 target_compile_options(openwalker PRIVATE -Wall -Wextra -Wpedantic)
 # Support Android devices with a 16 KB page size, including newer arm64 phones.

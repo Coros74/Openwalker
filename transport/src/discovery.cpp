@@ -8,7 +8,7 @@ constexpr std::array<std::uint8_t,4> magic{{'O','W','L','D'}};
 constexpr std::uint8_t version=1;
 bool validPurpose(ReceivePurpose purpose) {
     return purpose==ReceivePurpose::Walk || purpose==ReceivePurpose::Return ||
-           purpose==ReceivePurpose::TrainerExchange;
+           purpose==ReceivePurpose::TrainerExchange || purpose==ReceivePurpose::Diagnostic;
 }
 bool valid(const Beacon& b) {
     return validPurpose(b.purpose) && b.port!=0 &&

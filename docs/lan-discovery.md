@@ -51,7 +51,7 @@ Wire format (not a native struct dump):
 | --- | --- |
 | ASCII magic OWLD | 4 |
 | discovery version 1 | 1 |
-| purpose: 1 walk, 2 return, 3 trainer exchange | 1 |
+| purpose: 1 walk, 2 return, 3 trainer exchange, 4 diagnostic | 1 |
 | receiver's listening stream port, network byte order | 2 |
 | fresh opaque nonzero random receive-screen ID | 16 |
 | display name length | 1 |
@@ -196,3 +196,42 @@ confirmation on both devices, role mismatch, stale-code rejection, timeout,
 cancel, and exact encrypted synthetic data in both directions. Actual Android
 and 3DS connection menus/pairing code display and hardware entropy/network
 testing remain future integration work.
+
+
+## Physical connection pilot (stage four)
+
+The optional Wi-Fi connection test uses the real discovery, direct IPv4,
+TCP and manually authenticated TLS components. Its separate diagnostic
+purpose (4) is incompatible with gameplay Send/Receive roles. It opens
+no game save, transfers only a fixed synthetic probe, reply and receipt
+acknowledgment, and must not be confused with sending a real Pokémon.
+On success the sender has verified the response and the receiver has
+verified acknowledgement; the controller closes all sockets. Cancelling
+or leaving the test also closes the sockets.
+
+- On 3DS, use a Wi-Fi-enabled test build, press X from the walker, then
+  A to receive or Y to send. The receiver displays its actual IPv4:port.
+  Sender uses Up/Down + A to pick a receiver, or X for manual IPv4 entry.
+  Compare every one of the eight pairing code groups on both devices
+  before pressing A. B returns to the walker, START exits the app.
+- On Android, use a Wi-Fi-enabled test APK. Open Wi-Fi connection test
+  from the app's menu/settings, choose Receive test or Send test, then
+  select the receiver or enter its displayed address. Compare every
+  code group and explicitly confirm on both devices. Back/cancel or
+  leaving the test closes the connection.
+
+Both directions can be tested. Connect both devices to the same Wi-Fi
+subnet; automatic discovery is the default, but direct IPv4 still works
+when broadcast packets are blocked. Client isolation or a firewall that
+blocks unicast prevents both methods. Actual hardware testing remains
+to be performed; desktop CMake tests simulate both directions through
+real loopback and verify a separate diagnostic role, shared code, both
+approvals, synthetic reply, manual/discovered endpoint, timeout and cancel.
+
+The normal offline Android APK and 3DS session-only build remain possible.
+The manual **Build signed Android release APK** workflow has an explicit
+`wifi_test` opt-in that uses the existing signing key and packages the
+Mbed TLS / TF-PSA-Crypto licenses; it does not publish a public release.
+The diagnostic uses only the selected Wi-Fi address and no changed
+network profiles. It does not enable gameplay transfers or the host save
+handler yet.

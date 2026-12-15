@@ -10,6 +10,9 @@
 #include "../common/local_profile.hpp"
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
+#if PWX_WITH_WIFI_TEST
+#include "wifi_pilot.hpp"
+#endif
 #include <sys/stat.h>
 #include <cerrno>
 #include <algorithm>
@@ -114,6 +117,15 @@ private:
     bool exit_ = false, held_=false;
 };
 
+void showWalkerControls() {
+    consoleClear();
+    std::printf("OpenWalker - prototype\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n");
+#if PWX_WITH_WIFI_TEST
+    std::printf("X: Wi-Fi connection test\n");
+#endif
+    std::printf("\nLocal walker profile only.\nNo Pokemon game saves modified.\n");
+}
+
 void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake) {
     // libctru's RGB8 framebuffer is column-major, bottom-to-top, BGR bytes.
     // The 3DS top screen is 400x240 in landscape; gfxGetFramebuffer reports
@@ -150,7 +162,7 @@ int main() {
     gfxInitDefault();
     gfxSet3D(false);
     consoleInit(GFX_BOTTOM, nullptr);
-    std::printf("OpenWalker - prototype\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n\nLocal walker profile only.\nNo Pokemon game saves modified.\n");
+    showWalkerControls();
     const auto quitWithError=[](const char* message) {
         std::printf("\n%s\nPress START to exit.\n",message);
         while(aptMainLoop()) {
@@ -229,6 +241,19 @@ int main() {
     while (aptMainLoop()) {
         controller.scan();
         if (controller.exitRequested()) break;
+#if PWX_WITH_WIFI_TEST
+        if (hidKeysDown() & KEY_X) {
+            if (!pwx::platform::runWifiPilot()) break;
+            showWalkerControls();
+            const auto resumed=osGetTime();
+            // Resume the normal walker. The native pedometer still counts
+            // steps while the diagnostic is open.
+            previous=resumed;
+            readSteps();
+            lastSample=resumed;
+            continue;
+        }
+#endif
         const auto wattsBefore=game.walkState().watts;
         bool input=false;
         while (const auto button = controller.poll()) { game.press(*button); input=true; }

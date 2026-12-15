@@ -19,7 +19,7 @@ constexpr std::size_t kMaxBeaconBytes=25+kMaxDeviceName;
 using ReceiveId=std::array<std::uint8_t,16>;
 
 enum class ReceivePurpose:std::uint8_t {
-    Walk=1, Return=2, TrainerExchange=3
+    Walk=1, Return=2, TrainerExchange=3, Diagnostic=4
 };
 
 struct Beacon {

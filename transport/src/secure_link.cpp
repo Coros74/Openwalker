@@ -21,7 +21,7 @@ Approval approval(ReceivePurpose purpose,PairSide side){
 }
 bool retry(int rc){return rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE;}
 bool validPurpose(ReceivePurpose purpose){
-    return purpose==ReceivePurpose::Walk||purpose==ReceivePurpose::Return||purpose==ReceivePurpose::TrainerExchange;
+    return purpose==ReceivePurpose::Walk||purpose==ReceivePurpose::Return||purpose==ReceivePurpose::TrainerExchange||purpose==ReceivePurpose::Diagnostic;
 }
 int sendBio(void* opaque,const unsigned char* bytes,size_t count){
     auto& s=*static_cast<LanTcp*>(opaque);

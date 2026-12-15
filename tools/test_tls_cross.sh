@@ -10,7 +10,7 @@ case "${1:-}" in
     3ds)
         : "${DEVKITPRO:?}"
         DEVKITARM="${DEVKITARM:-$DEVKITPRO/devkitARM}"
-        flags="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include"
+        flags="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations -ffunction-sections -fdata-sections -D__3DS__ -I$DEVKITPRO/libctru/include"
         cmake -S "$root" -B "$root/build-tls-3ds" "${common[@]}" \
             -DPWX_TLS_3DS=ON -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_SYSTEM_PROCESSOR=arm \
             -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \

@@ -1,5 +1,16 @@
 plugins { id 'com.android.application' }
 
+// Explicit opt-in. Offline builds neither link TLS nor get network permissions.
+def wifiTlsSource = providers.environmentVariable('OPENWALKER_WIFI_TLS_SOURCE').orNull
+def wifiTlsDir = wifiTlsSource ? file(wifiTlsSource) : null
+def wifiPython = providers.environmentVariable('OPENWALKER_WIFI_PYTHON').orNull
+def wifiAssetsDir = layout.buildDirectory.dir('generated/wifiTestAssets')
+if (wifiTlsDir && (!new File(wifiTlsDir, 'CMakeLists.txt').isFile() ||
+                  !new File(wifiTlsDir, 'LICENSE').isFile() ||
+                  !new File(wifiTlsDir, 'tf-psa-crypto/LICENSE').isFile())) {
+    throw new GradleException('Wi-Fi test requires the pinned Mbed TLS checkout (tools/fetch_mbedtls.sh).')
+}
+
 def releaseEnv = [
     keyStore: System.getenv('OPENWALKER_RELEASE_KEYSTORE'),
     storePassword: System.getenv('OPENWALKER_RELEASE_STORE_PASSWORD'),
@@ -39,7 +50,13 @@ android {
         versionName '0.1.0'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
-            cmake { arguments '-DPWX_WITH_HGSS_DEMO=ON' }
+            cmake {
+                arguments '-DPWX_WITH_HGSS_DEMO=ON'
+                if (wifiTlsDir) {
+                    arguments '-DPWX_BUILD_SECURE_TRANSPORT=ON', "-DPWX_MBEDTLS_SOURCE=${wifiTlsDir.absolutePath}"
+                    if (wifiPython) arguments "-DPython3_EXECUTABLE=${wifiPython}"
+                } else arguments '-DPWX_BUILD_SECURE_TRANSPORT=OFF'
+            }
         }
     }
     signingConfigs {
@@ -52,8 +69,9 @@ android {
         }
     }
     buildTypes {
-        debug { versionNameSuffix '-test' }
+        debug { versionNameSuffix (wifiTlsDir ? '-test-wifi-test' : '-test') }
         release {
+            if (wifiTlsDir) versionNameSuffix '-wifi-test'
             signingConfig signingConfigs.release
         }
     }
@@ -61,6 +79,13 @@ android {
         cmake {
             path 'src/main/cpp/CMakeLists.txt'
             version '3.22.1'
+        }
+    }
+    if (wifiTlsDir) {
+        sourceSets {
+            debug.manifest.srcFile 'src/wifiTest/AndroidManifest.xml'
+            release.manifest.srcFile 'src/wifiTest/AndroidManifest.xml'
+            main.assets.srcDir wifiAssetsDir
         }
     }
     compileOptions {
@@ -73,5 +98,16 @@ android {
 tasks.configureEach {
     if (name == 'preReleaseBuild' || name == 'validateSigningRelease') {
         doFirst { validateReleaseKey() }
+    }
+}
+
+if (wifiTlsDir) {
+    def wifiNotices = tasks.register('copyWifiTestNotices', Copy) {
+        into wifiAssetsDir.map { it.dir('third-party-licenses') }
+        from(new File(wifiTlsDir, 'LICENSE')) { rename { 'Mbed-TLS-LICENSE.txt' } }
+        from(new File(wifiTlsDir, 'tf-psa-crypto/LICENSE')) { rename { 'TF-PSA-Crypto-LICENSE.txt' } }
+    }
+    tasks.configureEach {
+        if (name == 'preBuild') dependsOn wifiNotices
     }
 }

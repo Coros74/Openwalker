@@ -2,6 +2,11 @@ name: Build signed Android release APK
 
 on:
   workflow_dispatch:
+    inputs:
+      wifi_test:
+        description: Include the Wi-Fi connection test (no save transfers)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +31,13 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Install pinned Android tooling
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Prepare pinned Wi-Fi test libraries
+        if: inputs.wifi_test
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-jinja2 python3-jsonschema
+          bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
+          echo "OPENWALKER_WIFI_TLS_SOURCE=$PWD/build-tls-deps/mbedtls" >> "$GITHUB_ENV"
+          echo "OPENWALKER_WIFI_PYTHON=/usr/bin/python3" >> "$GITHUB_ENV"
       - name: Sign and verify release APK
         env:
           OPENWALKER_RELEASE_KEYSTORE_B64: ${{ secrets.OPENWALKER_RELEASE_KEYSTORE_B64 }}
@@ -46,14 +58,18 @@ jobs:
           unset OPENWALKER_RELEASE_KEYSTORE_B64
           export OPENWALKER_RELEASE_KEYSTORE="$keystore"
           bash platforms/android/build-sdk.sh release
-      - name: Package signed APK only
+      - name: Package verified APK and notices
         run: |
           mkdir -p dist-android-release
           cp platforms/android/app/build/outputs/apk/release/app-release.apk dist-android-release/OpenWalker-Android-release.apk
           cp LICENSE dist-android-release/
           cp "$ANDROID_HOME/ndk/27.0.12077973/NOTICE" dist-android-release/NDK-NOTICE.txt
+          if [[ -n "${OPENWALKER_WIFI_TLS_SOURCE:-}" ]]; then
+            cp "$OPENWALKER_WIFI_TLS_SOURCE/LICENSE" dist-android-release/Mbed-TLS-LICENSE.txt
+            cp "$OPENWALKER_WIFI_TLS_SOURCE/tf-psa-crypto/LICENSE" dist-android-release/TF-PSA-Crypto-LICENSE.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenWalker-Android-release-signed
+          name: ${{ inputs.wifi_test && 'OpenWalker-Android-wifi-test-signed' || 'OpenWalker-Android-release-signed' }}
           path: dist-android-release/
           if-no-files-found: error

@@ -22,23 +22,42 @@ CORE := ../../core
 CONTENT := ../../content/hgss
 TRANSPORT := ../../transport
 DEMO ?= 1
+WIFI_TEST ?= 0
+TLS_BUILD ?= ../../build-tls-3ds
+CONFIG_STAMP := $(BUILD)/.config
+APP_RSF := packaging/app.rsf
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -DPWX_WITH_HGSS_DEMO=$(DEMO) -I$(CORE)/include -I$(CONTENT)/include -I$(TRANSPORT)/include -I$(CTRULIB)/include
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -DPWX_WITH_HGSS_DEMO=$(DEMO) -DPWX_WITH_WIFI_TEST=$(WIFI_TEST) -I$(CORE)/include -I$(CONTENT)/include -I$(TRANSPORT)/include -I$(CTRULIB)/include
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib
 OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/ui_theme.o $(BUILD)/sound_theme.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/diary.o $(BUILD)/peer.o $(BUILD)/session.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o $(BUILD)/wifi_network.o $(BUILD)/discovery.o $(BUILD)/lan_udp.o $(BUILD)/endpoint.o $(BUILD)/lan_tcp.o
 ifeq ($(DEMO),1)
 OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o
 endif
 
-.PHONY: all cia packages verify-packages clean
+ifeq ($(WIFI_TEST),1)
+OBJECTS += $(BUILD)/wifi_pilot.o
+TLS_LIBS := $(TLS_BUILD)/libpwx_secure_link.a \
+            $(TLS_BUILD)/mbedtls/library/libmbedtls.a \
+            $(TLS_BUILD)/mbedtls/library/libmbedx509.a \
+            $(TLS_BUILD)/mbedtls/tf-psa-crypto/core/libtfpsacrypto.a
+APP_RSF := $(ASSETS)/wifi.rsf
+endif
+
+.PHONY: all cia packages verify-packages clean FORCE
 all: $(TARGET).3dsx
 cia: $(TARGET).cia
 packages: all cia
 $(BUILD):
 	mkdir -p $@
+$(CONFIG_STAMP): FORCE | $(BUILD)
+	@printf 'DEMO=%s\nWIFI_TEST=%s\n' "$(DEMO)" "$(WIFI_TEST)" > "$@.tmp"
+	@cmp -s "$@.tmp" "$@" || cp "$@.tmp" "$@"
+	@rm -f "$@.tmp"
 $(BUILD)/main.o: main.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/%.o: $(CORE)/src/%.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/wifi_pilot.o: wifi_pilot.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/wifi_network.o: wifi_network.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -50,8 +69,8 @@ $(BUILD)/local_profile.o: ../common/local_profile.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/courses.o: $(CONTENT)/src/courses.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
-$(TARGET).elf: $(OBJECTS)
-	$(CXX) $(LDFLAGS) -o $@ $^ -lctru -lm
+$(TARGET).elf: $(OBJECTS) $(TLS_LIBS)
+	$(CXX) $(LDFLAGS) -o $@ $(OBJECTS) -Wl,--start-group $(TLS_LIBS) -lctru -lm -Wl,--end-group
 $(ASSETS)/generated.stamp: ../../tools/generate_3ds_assets.py | $(BUILD)
 	$(PYTHON) $< $(ASSETS)
 	touch $@
@@ -61,11 +80,17 @@ $(ASSETS)/banner.bnr: $(ASSETS)/generated.stamp
 	$(BANNERTOOL) makebanner -i $(ASSETS)/banner.png -a $(ASSETS)/banner.wav -o $@
 $(TARGET).3dsx: $(TARGET).elf $(TARGET).smdh
 	$(THREEDSXTOOL) $< $@ --smdh=$(TARGET).smdh
-$(TARGET).cia: $(TARGET).elf $(TARGET).smdh $(ASSETS)/banner.bnr packaging/app.rsf
-	$(MAKEROM) -f cia -target t -exefslogo -o $@ -elf $(TARGET).elf -rsf packaging/app.rsf -icon $(TARGET).smdh -banner $(ASSETS)/banner.bnr -major $(VERSION_MAJOR) -minor $(VERSION_MINOR) -micro $(VERSION_MICRO)
+$(ASSETS)/wifi.rsf: packaging/app.rsf
+	mkdir -p $(ASSETS)
+	awk '/^   - ptm:u$$/ {print; print "   - soc:U"; print "   - ps:ps"; next} \
+	     /^  Dependency:$$/ {print; print "    socket: 0x0004013000002e02"; print "    ps: 0x0004013000003102"; next} \
+	     {print}' $< > $@
+$(TARGET).cia: $(TARGET).elf $(TARGET).smdh $(ASSETS)/banner.bnr $(APP_RSF)
+	$(MAKEROM) -f cia -target t -exefslogo -o $@ -elf $(TARGET).elf -rsf $(APP_RSF) -icon $(TARGET).smdh -banner $(ASSETS)/banner.bnr -major $(VERSION_MAJOR) -minor $(VERSION_MINOR) -micro $(VERSION_MICRO)
 verify-packages: packages
 	$(PYTHON) ../../tools/verify_3ds_packages.py --cia $(TARGET).cia --3dsx $(TARGET).3dsx --icon $(TARGET).smdh --banner $(ASSETS)/banner.bnr
 	$(CTRTOOL) -t cia $(TARGET).cia
 clean:
 	rm -rf $(BUILD) $(TARGET).elf $(TARGET).3dsx $(TARGET).smdh $(TARGET).cia
+$(OBJECTS): $(CONFIG_STAMP)
 -include $(OBJECTS:.o=.d)
