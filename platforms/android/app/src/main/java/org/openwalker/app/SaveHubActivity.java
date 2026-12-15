@@ -37,7 +37,7 @@ public final class SaveHubActivity extends Activity {
     private static final int OPEN_SAVE=61, SIZE=0x80000;
     private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
         LINE=0xff404d56, WHITE=0xfffafbfd, BOX_BLUE=0xff246fba;
-    private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY, PENDING }
+    private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY, READY, PENDING }
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Page page=Page.HUB, pendingPage=Page.WELCOME;
     private SavePickerModel model;
@@ -64,7 +64,7 @@ public final class SaveHubActivity extends Activity {
             if(!visible)return;
             frame^=1;
             for(IconTile tile:animated)tile.invalidate();
-            if(page==Page.BOXES&&portrait!=null)portrait.invalidate();
+            if((page==Page.BOXES||page==Page.READY)&&portrait!=null)portrait.invalidate();
             handler.postDelayed(this,500);
         }
     };
@@ -122,7 +122,7 @@ public final class SaveHubActivity extends Activity {
     }
     private boolean pickerReady(){
         return model!=null && (page==Page.WELCOME || page==Page.BACKUP_NOTE || page==Page.BOXES
-                || page==Page.ROUTES || page==Page.SUMMARY);
+                || page==Page.ROUTES || page==Page.SUMMARY || page==Page.READY);
     }
     private void syncMusic(){
         if(pickerReady())startMusic();
@@ -284,8 +284,9 @@ public final class SaveHubActivity extends Activity {
                     if(target==Page.WELCOME||target==Page.LOADING)showWelcome();
                     else if(target==Page.BACKUP_NOTE)showBackupNote();
                     else if(!model.selectable(box,slot)){slot=-1;course=-1;showBoxes();}
+                    else if(target==Page.READY&&model.route(course)!=null)showDepartureReady();
                     else if(target==Page.SUMMARY&&model.route(course)!=null)showSummary();
-                    else if(target==Page.ROUTES||target==Page.SUMMARY)showRoutes();
+                    else if(target==Page.ROUTES||target==Page.SUMMARY||target==Page.READY)showRoutes();
                     else showBoxes();
                 });
             }catch(Exception e){
@@ -576,7 +577,7 @@ public final class SaveHubActivity extends Activity {
         option("No Sleep","Keep the virtual LCD visible.",noSleep,v->noSleep=v);
         option("Walking friendship","Earn friendship from real steps.",friendship,v->friendship=v);
         body.addView(label("Keep the game closed for the transfer. A verified backup is created automatically before the Pokémon leaves the PC Box.",14));
-        Button done=button("Go for a stroll",true,this::requestBackup);
+        Button done=button("Continue",true,this::showDepartureReady);
         footer.addView(done,new LinearLayout.LayoutParams(-1,dp(48)));
     }
 
@@ -587,15 +588,90 @@ public final class SaveHubActivity extends Activity {
             .setPositiveButton("OK",null).show();
     }
     private void openBackups(){startActivity(new Intent(this,BackupActivity.class));}
-    private void requestBackup(){
-        if(busy||source==null||model==null||!model.selectable(box,slot))return;
-        boolean write=false;
+    private boolean hasWritableSource(){
+        if(source==null)return false;
         for(android.content.UriPermission p:getContentResolver().getPersistedUriPermissions())
-            if(p.getUri().equals(source)&&p.isReadPermission()&&p.isWritePermission())write=true;
-        if(!write){showError("Save is read-only",new IOException("Choose a writable local save document to send your Pokémon."));return;}
-        new AlertDialog.Builder(this).setTitle("Ready for a stroll?")
-            .setMessage("Close the game or emulator first. OpenWalker will verify a separate untouched backup, then move the selected Pokémon to the native Pokéwalker slot.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Go for a stroll",(dialog,which)->departWithBackup()).show();
+            if(p.getUri().equals(source)&&p.isReadPermission()&&p.isWritePermission())return true;
+        return false;
+    }
+    // The final departure confirmation stays inside the game's themed flow.
+    // Merely entering the page or going Back cannot modify the native save.
+    private void showDepartureReady(){
+        if(busy||source==null||model==null||!model.selectable(box,slot))return;
+        JSONObject mon=model.mon(box,slot),route=model.route(course);
+        if(route==null){showRoutes();return;}
+        begin(Page.READY,"Ready for a stroll?");
+        LinearLayout artFrame=new LinearLayout(this);artFrame.setOrientation(LinearLayout.VERTICAL);
+        artFrame.setPadding(dp(4),dp(4),dp(4),dp(4));artFrame.setBackground(panel(0xffe6bd50,LINE,6));
+        DeparturePicture picture=new DeparturePicture();
+        picture.setContentDescription("Your game save sends the selected Pokémon to OpenWalker.");
+        artFrame.addView(picture,new LinearLayout.LayoutParams(-1,dp(120)));
+        body.addView(artFrame,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout companion=new LinearLayout(this);companion.setGravity(Gravity.CENTER_VERTICAL);
+        companion.setPadding(dp(6),dp(3),dp(6),dp(3));
+        portrait=new Portrait();portrait.mon=mon;portrait.icons=art.pokemon(mon);
+        companion.addView(portrait,new LinearLayout.LayoutParams(dp(68),dp(68)));
+        LinearLayout detail=new LinearLayout(this);detail.setOrientation(LinearLayout.VERTICAL);
+        detail.addView(heading(mon.optString("name","Pokémon")+" · Lv. "+mon.optInt("level"),17));
+        detail.addView(label(routeName(route),14));
+        companion.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
+        body.addView(companion,new LinearLayout.LayoutParams(-1,-2));
+        boolean writable=hasWritableSource();
+        LinearLayout dialogue=new LinearLayout(this);dialogue.setOrientation(LinearLayout.VERTICAL);
+        dialogue.setPadding(dp(13),dp(9),dp(13),dp(9));dialogue.setBackground(panel(WHITE,LINE,6));
+        dialogue.addView(heading(writable?"Close your game first!":"Choose a writable save",18));
+        TextView message=label(writable?
+            "Close the game or emulator completely before continuing. OpenWalker will make and verify a separate untouched backup of your save, then send your Pokémon on a stroll. Keep the game closed until the transfer finishes.":
+            "This save is read-only. Choose a writable local save before sending your Pokémon. Nothing has been changed.",16);
+        message.setLineSpacing(dp(2),1f);dialogue.addView(message);
+        body.addView(dialogue,new LinearLayout.LayoutParams(-1,-2));
+        if(writable){
+            footer.addView(button("Go for a stroll",true,()->{
+                if(page!=Page.READY||busy)return;
+                if(!hasWritableSource()){showDepartureReady();return;}
+                departWithBackup();
+            }),new LinearLayout.LayoutParams(-1,dp(48)));
+        }else footer.addView(button("Choose another save",true,()->{showHub();chooseSave(false);}),new LinearLayout.LayoutParams(-1,dp(48)));
+    }
+    /** Original small illustration of a local save document and walker,
+     * using the gold panel and dotted path of the surrounding picker. */
+    private final class DeparturePicture extends View {
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        DeparturePicture(){super(SaveHubActivity.this);}
+        private void color(int c){p.setColor(c);p.setStyle(Paint.Style.FILL);}
+        private void rect(Canvas c,float l,float t,float r,float b,int fill){
+            color(fill);c.drawRect(l,t,r,b,p);
+        }
+        private void round(Canvas c,float l,float t,float r,float b,float radius,int fill){
+            color(fill);c.drawRoundRect(new RectF(l,t,r,b),radius,radius,p);
+        }
+        private void oval(Canvas c,float l,float t,float r,float b,int fill){
+            color(fill);c.drawOval(new RectF(l,t,r,b),p);
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            round(c,0,0,getWidth(),getHeight(),dp(3),WHITE);
+            round(c,dp(3),dp(3),getWidth()-dp(3),getHeight()-dp(3),dp(2),0xffffdf77);
+            float scale=Math.min(getWidth()/250f,getHeight()/105f);
+            c.save();c.translate((getWidth()-250*scale)/2,(getHeight()-105*scale)/2);c.scale(scale,scale);
+            // Folded save-file page, with a short symbolic record.
+            round(c,30,16,87,89,5,LINE);round(c,33,19,84,86,3,WHITE);
+            rect(c,43,36,72,40,0xff84919a);rect(c,43,47,78,51,0xff84919a);
+            rect(c,43,58,70,62,0xff84919a);rect(c,43,69,76,73,0xff84919a);
+            color(0xff9eb7bd);android.graphics.Path fold=new android.graphics.Path();
+            fold.moveTo(70,19);fold.lineTo(84,33);fold.lineTo(70,33);fold.close();c.drawPath(fold,p);
+            color(0xff1aa984);for(int i=0;i<6;i++)c.drawCircle(100+i*8,52,2.5f,p);
+            android.graphics.Path arrow=new android.graphics.Path();
+            arrow.moveTo(151,46);arrow.lineTo(160,52);arrow.lineTo(151,58);arrow.close();c.drawPath(arrow,p);
+            // A self-contained walker with a contrasting shell, screen and keys.
+            oval(c,169,12,235,94,LINE);oval(c,172,15,232,91,WHITE);
+            color(0xffd94b4a);c.drawArc(new RectF(172,15,232,91),180,180,true,p);
+            round(c,182,29,222,58,3,LINE);round(c,185,32,219,55,2,0xffb3c6ac);
+            rect(c,173,62,231,66,LINE);
+            oval(c,182,70,192,80,LINE);oval(c,198,69,207,81,LINE);oval(c,213,70,223,80,LINE);
+            oval(c,184,72,190,78,WHITE);oval(c,200,71,205,79,WHITE);oval(c,215,72,221,78,WHITE);
+            c.restore();
+        }
     }
     private void departWithBackup(){
         if(busy||source==null||model==null||!model.selectable(box,slot)||model.route(course)==null)return;
@@ -605,7 +681,8 @@ public final class SaveHubActivity extends Activity {
         final int b=box+1,s=slot+1,c=course,seed=LocalWalkJournal.seed(),background=model.route(course).optInt("background_id");
         final boolean xp=uncapped,friend=friendship,awake=noSleep;
         begin(Page.PENDING,"Preparing stroll");
-        body.addView(label("Verifying the backup and staging the native save. Please keep the game closed.",16));
+        TextView progress=label("Verifying the backup and transferring your Pokémon. Please keep the game closed.",16);
+        progress.setBackground(panel(WHITE,LINE,6));progress.setPadding(dp(13),dp(10),dp(13),dp(10));body.addView(progress);
         new Thread(()->{
             try{
                 byte[] snapshot=new LocalSaveFile(getContentResolver(),selected).read();
@@ -673,6 +750,7 @@ public final class SaveHubActivity extends Activity {
         case BOXES:showHub();break;
         case ROUTES:showBoxes();break;
         case SUMMARY:showRoutes();break;
+        case READY:showSummary();break;
         default:finish();break;
         }
     }
