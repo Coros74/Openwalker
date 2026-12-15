@@ -82,7 +82,7 @@ else()
 endif()
 
 if(PWX_BUILD_SECURE_TRANSPORT)
-    add_library(pwx_stroll_handoff transport/src/stroll_handoff.cpp)
+    add_library(pwx_stroll_handoff transport/src/stroll_handoff.cpp transport/src/handoff_file_store.cpp)
     target_include_directories(pwx_stroll_handoff PUBLIC transport/include)
     target_compile_features(pwx_stroll_handoff PUBLIC cxx_std_17)
     target_link_libraries(pwx_stroll_handoff PUBLIC pwx_secure_link pwx_core PRIVATE MbedTLS::mbedtls)

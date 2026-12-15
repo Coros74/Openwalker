@@ -1,4 +1,5 @@
 #include "pwx/transport/stroll_handoff.hpp"
+#include "pwx/transport/handoff_file_store.hpp"
 #include "pwx/host/save_file.hpp"
 #include "pwx/host/save_transaction.hpp"
 #include "pwx/hgss/routes.hpp"
@@ -35,6 +36,41 @@ struct Journal {
         return out;
     }
 };
+namespace fs=std::filesystem;
+struct DiskJournal {
+    fs::path directory;
+    std::unique_ptr<HandoffFileStore> store;
+    explicit DiskJournal(fs::path path):directory(std::move(path)){}
+    std::unique_ptr<StrollHandoff> restart(PairSide side){
+        store=std::make_unique<HandoffFileStore>(directory.string(),side);
+        auto state=store->load();
+        check(state==HandoffStoreStatus::Empty||state==HandoffStoreStatus::Ready,"load real file journal");
+        auto out=std::make_unique<StrollHandoff>(side,store->persistence());
+        if(store->current())check(out->restore(*store->current()),"restore actual durable handoff record");
+        return out;
+    }
+};
+struct TempDir {
+    fs::path path;
+    TempDir(){
+        auto id=std::chrono::steady_clock::now().time_since_epoch().count();
+        for(unsigned i=0;i<100;++i){
+            auto p=fs::temp_directory_path()/("pwx-handoff-store-"+std::to_string(id)+"-"+std::to_string(i));
+            if(fs::create_directory(p)){path=p;break;}
+        }
+        check(!path.empty(),"create private test directory");
+    }
+    ~TempDir(){if(!path.empty()){std::error_code e;fs::remove_all(path,e);}}
+};
+void writeBytes(const fs::path& path,const std::vector<std::uint8_t>& bytes){
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+    check(out.good(),"write disposable crash simulation");
+}
+std::vector<std::uint8_t> readBytes(const fs::path& path){
+    std::ifstream file(path,std::ios::binary);check(file.good(),"read crash fixture");
+    return {std::istreambuf_iterator<char>(file),{}};
+}
 struct Pair {
     LanTcpListener listener;
     LanTcp left,right;
@@ -248,6 +284,104 @@ int main(int argc,char** argv){
         pair.walker.tick(now()+30001);
         check(pair.walker.failed(),"partial frame timeout closes link");
     }
+    {
+        TempDir temp;
+        const auto root=temp.path;
+        DiskJournal diskHost(root/"host"),diskWalker(root/"walker");
+        auto sh=diskHost.restart(PairSide::Sender),sw=diskWalker.restart(PairSide::Receiver);
+        // Save generation zero, then clone just the synthetic private state
+        // into independent crash fixtures for each interruption scenario.
+        check(sh->startHost(doc),"persist actual host offer");
+        const auto originalData=readBytes(diskHost.directory/"g0000.dat");
+        const auto originalMarker=readBytes(diskHost.directory/"g0000.c0");
+        auto fixture=[&](const char* name,bool marker){
+            auto dir=root/name;check(fs::create_directory(dir),"create crash fixture");
+            writeBytes(dir/"g0000.dat",originalData);
+            if(marker)writeBytes(dir/"g0000.c0",originalMarker);
+            return dir;
+        };
+        auto intact=fixture("intact-unmarked",false);
+        HandoffFileStore intactStore(intact.string(),PairSide::Sender);
+        check(intactStore.load()==HandoffStoreStatus::NeedsRecovery&&!intactStore.current(),"intact unmarked tail is uncertain");
+        check(intactStore.recoverTail()==HandoffStoreStatus::Ready&&intactStore.current()->phase==HandoffPhase::HostOffered,
+              "seal same intact candidate after restart");
+        check(readBytes(intact/"g0000.dat")==originalData,"never overwrite candidate");
+        auto tornMarker=fixture("torn-marker",false);
+        auto prefix=originalMarker;prefix.resize(17);writeBytes(tornMarker/"g0000.c0",prefix);
+        HandoffFileStore markerStore(tornMarker.string(),PairSide::Sender);
+        check(markerStore.load()==HandoffStoreStatus::NeedsRecovery&&!markerStore.current(),"partial receipt not accepted");
+        check(markerStore.recoverTail()==HandoffStoreStatus::Ready&&readBytes(tornMarker/"g0000.c0")==prefix&&
+              fs::exists(tornMarker/"g0000.c1"),"retry marker exclusively without overwriting torn prefix");
+        auto corruptMarker=fixture("corrupt-marker",true);
+        auto badMarker=originalMarker;badMarker.back()^=1;writeBytes(corruptMarker/"g0000.c0",badMarker);
+        HandoffFileStore markerBad(corruptMarker.string(),PairSide::Sender);
+        check(markerBad.load()==HandoffStoreStatus::Error&&markerBad.recoverTail()==HandoffStoreStatus::Error&&!markerBad.current(),
+              "corrupt complete receipt fails closed");
+        auto damaged=fixture("damaged-committed",true);
+        auto badData=originalData;badData[30]^=1;writeBytes(damaged/"g0000.dat",badData);
+        HandoffFileStore damagedStore(damaged.string(),PairSide::Sender);
+        check(damagedStore.load()==HandoffStoreStatus::Error&&damagedStore.recoverTail()==HandoffStoreStatus::Error&&!damagedStore.current(),
+              "committed generation damaged: never fall back");
+        auto partial=fixture("torn-data",true);
+        writeBytes(partial/"g0001.dat",{1,2,3});
+        HandoffFileStore partialStore(partial.string(),PairSide::Sender);
+        check(partialStore.load()==HandoffStoreStatus::NeedsRecovery&&!partialStore.current(),"torn data tail requires explicit recovery");
+        check(partialStore.recoverTail()==HandoffStoreStatus::Ready&&partialStore.current()->phase==HandoffPhase::HostOffered&&
+              readBytes(partial/"g0001.dat")==std::vector<std::uint8_t>({1,2,3})&&fs::exists(partial/"g0001.s0"),
+              "seal torn never-committed tail as skipped");
+        StrollHandoff partialMachine(PairSide::Sender,partialStore.persistence());
+        check(partialMachine.restore(*partialStore.current())&&partialMachine.cancelHost()&&fs::exists(partial/"g0002.c0"),
+              "chain valid entries across preserved skipped generation");
+        auto detached=fixture("detached",true);writeBytes(detached/"g0001.c0",originalMarker);
+        HandoffFileStore detachedStore(detached.string(),PairSide::Sender);
+        check(detachedStore.load()==HandoffStoreStatus::Error,"detached marker and missing generation rejected");
+        HandoffFileStore wrongRole(diskHost.directory.string(),PairSide::Receiver);
+        check(wrongRole.load()==HandoffStoreStatus::Error,"role-specific journal");
+        HandoffFileStore stale(diskHost.directory.string(),PairSide::Sender);
+        check(stale.load()==HandoffStoreStatus::Ready,"stale reader starts valid");
+        auto old=*stale.current();
+        auto ready=sw->prepareWalker(*sh->offer());check(ready&&sh->acceptPrepared(*ready),"durably prepared both devices");
+        check(!stale.save(old)&&!stale.current(),"stale writer rejected even on previously valid record");
+        auto impossible=*sh->record();impossible.phase=HandoffPhase::HostCommitted;
+        check(!diskHost.store->save(impossible),"validly encoded but nonmonotonic phase rejected");
+        sh=diskHost.restart(PairSide::Sender);sw=diskWalker.restart(PairSide::Receiver);
+        ready=sw->prepareWalker(*sh->offer());check(ready&&sh->acceptPrepared(*ready)&&sh->cancelHost(),"cancel before native intent");
+        auto abort=sh->decision();check(abort.has_value(),"cancel proof available");
+        auto ack=sw->applyDecision(*abort);check(ack&&sh->acceptAcknowledgment(*ack),"durable cancellation acknowledged");
+        // Start a different ID only after terminal cancellation; the old
+        // record stays usable for idempotent cancellation retries.
+        std::string nextDoc=doc;auto at=nextDoc.find("0123456789abcdef0123456789abcdef");
+        check(at!=std::string::npos,"sample walk id");nextDoc.replace(at,32,"99999999999999999999999999999999");
+        StrollHandoff newHost(PairSide::Sender,diskHost.store->persistence());
+        StrollHandoff newWalker(PairSide::Receiver,diskWalker.store->persistence());
+        check(newHost.startHost(nextDoc),"new walk after verified cancellation");
+        ready=newWalker.prepareWalker(*newHost.offer());check(ready&&newHost.acceptPrepared(*ready),"new receiver after cancellation");
+        auto tomb=diskWalker.store->cancelledTombstone(old.offer.walkId);
+        check(tomb&&tomb->phase==HandoffPhase::WalkerCancelled,"previous cancellation tombstone retained");
+        check(!newWalker.prepareWalker(*sh->offer()),"old offer cannot replace pending walker");
+        check(newHost.authorizeCommit()&&newHost.commit([](const auto&,const auto&){return true;}),"new walk committed");
+        ack=newWalker.applyDecision(*newHost.decision());
+        check(ack&&newHost.acceptAcknowledgment(*ack)&&newWalker.activeSession(error),"new receiver active");
+        StrollHandoff bypass(PairSide::Receiver,diskWalker.store->persistence());
+        check(!bypass.prepareWalker(*sh->offer()),"store independently rejects fresh machine over active walker");
+        sw=diskWalker.restart(PairSide::Receiver);
+        check(sw->activeSession(error)&&sw->record()->offer.walkId=="99999999999999999999999999999999",
+              "restart active record preserves exact session identity");
+        // Interrupt the final activation marker. Recovery must promote
+        // that same exact active record, not roll back to WalkerPrepared.
+        const auto activeMarker=diskWalker.directory/"g0003.c0";
+        auto activePrefix=readBytes(activeMarker);activePrefix.resize(12);writeBytes(activeMarker,activePrefix);
+        HandoffFileStore uncertainActive(diskWalker.directory.string(),PairSide::Receiver);
+        check(uncertainActive.load()==HandoffStoreStatus::NeedsRecovery&&!uncertainActive.current(),"uncertain activation does not expose previous phase");
+        check(uncertainActive.recoverTail()==HandoffStoreStatus::Ready&&uncertainActive.current()->phase==HandoffPhase::WalkerActive,
+              "seal same active record after torn receipt");
+        // Corrupt a later committed generation, retaining earlier valid ones.
+        const auto last=diskWalker.directory/"g0003.dat";
+        auto later=readBytes(last);later.back()^=1;writeBytes(last,later);
+        HandoffFileStore corrupted(diskWalker.directory.string(),PairSide::Receiver);
+        check(corrupted.load()==HandoffStoreStatus::Error&&!corrupted.current(),"damaged active phase cannot roll back to prepared");
+        std::cout<<"File-backed private handoff journal, torn tails, monotonic phases, stale writers and replay tombstones passed.\n";
+    }
     if(argc==3){
         // The Python harness generates this independent fixture, never an
         // original player save. Publish only a separate disposable copy.
@@ -277,7 +411,7 @@ int main(int argc,char** argv){
         const hg::HgssTransaction tx{id,copy.string(),(root/"native-journal").string()};
         check(hg::prepareHgssTransaction(tx,(root/"backups").string(),*before,hg::HgssDepartureRecipe{{18,30},0},error),
             "real native journal prepare");
-        Journal nativeHost,nativeWalker;
+        DiskJournal nativeHost(root/"host-handoff"),nativeWalker(root/"walker-handoff");
         auto gameHost=nativeHost.restart(PairSide::Sender),gameWalker=nativeWalker.restart(PairSide::Receiver);
         check(gameHost->startHost(session),"actual HGSS staged session");
         {

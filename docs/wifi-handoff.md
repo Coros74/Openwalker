@@ -95,3 +95,55 @@ receipt, reconnects, resumes publication, then activates the selected
 Pokémon. The original fixture stays unchanged. Neither test performs real
 user-save writes or tests physical 3DS/Android storage; native device link
 probes compile and link the new adapter without opening a network interface.
+
+### File-backed private handoff storage
+
+`HandoffFileStore` implements the persistence callback for a caller-selected
+role-specific directory; use Android app-private files and a dedicated
+OpenWalker directory on native 3DS SD. The parent directory must exist.
+Unlike the portable game, this is a filesystem adapter. The platform must
+serialize writers and exclusive recovery; concurrent OS processes or
+external modification of these private files are outside the contract.
+
+Each generation is an exclusive `gNNNN.dat` file with a role, sequence
+number, preceding sealed-generation digest, bounded OWJ1 record and SHA-256
+envelope checksum. A separate exclusive completion marker binds the exact
+generation and chain. Files are flushed, reopened and compared byte for
+byte before success; POSIX also flushes directory metadata. Windows uses
+`_commit` and native 3DS uses file flush via libctru. There is no
+rename-over-existing, hard link, or truncation of prior generation files.
+A subsequent load reflushes the most recent verified sealed generation.
+
+A stale writer must reload if the chain changes. Even a valid encoded
+record cannot regress a phase, skip commit intent, replace a pending or
+active walker, change the offer/nonce, or reuse an older walk ID. Completed
+cancellations can begin a distinct new ID; their old records remain
+readable tombstones for idempotent cancellation acknowledgement. A host
+whose departure is complete and a walker with an active walk remain locked
+until a future verified return/recovery retirement operation; this adapter
+does not clear them or reset an existing gameplay profile. The role log is
+bounded to 1024 generations and fails closed at capacity; a later archival
+policy must retain replay tombstones rather than delete them.
+
+A missing or prefix-torn final marker is **NeedsRecovery**, with no usable
+prior state exposed. After exclusive startup, recovery seals the *same*
+valid candidate with another exclusive marker. Only a torn record with no
+commit marker can be explicitly skipped, preserving its bytes and a
+chain-bound skip marker. A damaged committed record, corrupt non-prefix
+marker, gap, wrong role or nonmonotonic transition is an error; it never
+silently exposes an earlier phase. A bounded four attempts per marker
+type avoid overwriting uncertain markers. This protects application-level
+interruption and detectable corruption, not arbitrary loss of the SD
+card or externally deleting/rolling back multiple private files. Never
+delete the journal to reset a walk.
+
+Native fixture tests now use actual independent file-backed host and
+receiver handoff journals across new instances and fresh TLS connections,
+in addition to the actual local native HGSS publication journal. They cover
+a torn active receipt (restore active rather than prepared), stale writers,
+wrong role, damaged committed generations, cancellation tombstones and
+attempting to start over an active receiver. The native platform link
+probes include this portable adapter, but physical application storage and
+profile activation are not wired to UI yet. The synthetic test still uses a
+test-local native session builder and exact native commit callback; these
+must become a reusable host adapter before enabling real transfer.
