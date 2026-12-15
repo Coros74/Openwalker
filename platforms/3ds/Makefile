@@ -20,11 +20,12 @@ VERSION_MINOR ?= 1
 VERSION_MICRO ?= 0
 CORE := ../../core
 CONTENT := ../../content/hgss
+TRANSPORT := ../../transport
 DEMO ?= 1
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -DPWX_WITH_HGSS_DEMO=$(DEMO) -I$(CORE)/include -I$(CONTENT)/include -I$(CTRULIB)/include
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wextra -mword-relocations -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti $(ARCH) -D__3DS__ -DPWX_WITH_HGSS_DEMO=$(DEMO) -I$(CORE)/include -I$(CONTENT)/include -I$(TRANSPORT)/include -I$(CTRULIB)/include
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections -L$(CTRULIB)/lib
-OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/ui_theme.o $(BUILD)/sound_theme.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/diary.o $(BUILD)/peer.o $(BUILD)/session.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o
+OBJECTS := $(BUILD)/main.o $(BUILD)/framebuffer.o $(BUILD)/ui_theme.o $(BUILD)/sound_theme.o $(BUILD)/walker.o $(BUILD)/walk_state.o $(BUILD)/demo_assets.o $(BUILD)/dowsing.o $(BUILD)/dowsing_view.o $(BUILD)/route.o $(BUILD)/inventory.o $(BUILD)/checkpoint.o $(BUILD)/diary.o $(BUILD)/peer.o $(BUILD)/session.o $(BUILD)/local_profile.o $(BUILD)/encounter.o $(BUILD)/radar.o $(BUILD)/battle.o $(BUILD)/radar_view.o $(BUILD)/wifi_network.o $(BUILD)/discovery.o $(BUILD)/lan_udp.o $(BUILD)/endpoint.o $(BUILD)/lan_tcp.o
 ifeq ($(DEMO),1)
 OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o
 endif
@@ -38,6 +39,10 @@ $(BUILD):
 $(BUILD)/main.o: main.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/%.o: $(CORE)/src/%.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/wifi_network.o: wifi_network.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/%.o: $(TRANSPORT)/src/%.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/refreshing_field.o: $(CONTENT)/src/refreshing_field.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@

@@ -81,3 +81,62 @@ departure/return transaction messages, Android network permissions and
 platform menus, 3DS socket setup and cross-device hardware tests are not yet
 wired. No functional Send/Receive menu claims to be ready until those are
 completed. Transport code must never write game saves directly.
+
+## Direct IP and TCP infrastructure (stage two)
+
+Discovery is optional. Receive obtains the selected Wi-Fi IPv4 address and
+binds the TCP listener specifically to it, normally on port 45873. It can
+choose an available alternate port if necessary and display the actual endpoint
+(for example, `192.168.1.22:45873`). The receiver advertises that *same*
+listening port in its UDP beacon. On the sender, Enter IP address accepts
+dotted decimal or dotted decimal plus port; a bare IP uses 45873. No DNS,
+ambiguous octal, wildcard or multicast. The platform adapter rejects the
+selected subnet's directed broadcast address and validates the selected
+Wi-Fi route. Direct IP does not open the discovery socket at all. Mesh
+routers that suppress broadcasts may allow unicast; guest network isolation
+that blocks unicast prevents either method.
+
+The screen establishes the expected purpose:
+- Save manager **Receive from walker**: return results.
+- Empty walker **Receive from game**: new walk.
+- Trainer exchange: trainer peer packet.
+Both parties must confirm the same purpose in the authenticated handshake;
+a direct IP is not a bypass of the role check or user confirmation.
+
+`LanTcpListener` binds only a concrete local IPv4 address, exposes the actual
+bound address/port, accepts one TCP peer and closes the listener to avoid
+unexpected additional connections. `LanTcp` performs nonblocking connection,
+validates the connected peer endpoint and has an explicit deadline/cancel.
+It transfers at most 16 KiB per nonblocking call and reports partial
+progress, would-block, EOF and failure distinctly. No background network
+thread, save handler or session handling is inside the socket class.
+
+The 3DS compile includes a scoped `ThreeDSWifi` adapter for libctru's SOC
+socket initialization and selected address, mask and broadcast lookup.
+It does not change Wi-Fi profiles. Its sockets and SOC lifetime must be
+closed when the connection screen ends; the ordinary walker loop must
+not initialize them. See devkitPro's
+[libctru SOC API](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/soc.h)
+and [nonblocking SO_ERROR limitation](https://github.com/devkitPro/libctru/issues/412);
+physical testing is still required. The Android NDK also cross-compiles the
+shared transport; the actual Wi-Fi selector, network permission and UI have
+not been connected. No network permission has been added to the Android or
+CIA packages yet.
+
+**The raw TCP stream is not an authenticated transfer channel.** It exists as
+the socket I/O below an audited TLS implementation. It is not exposed in a
+normal user menu and must not carry any trainer, Pokémon, save or walk data.
+Before gameplay messages can be enabled, implement a standard TLS channel
+and explicit mutual verification (for example, compare the matching
+channel binding on both screens using the TLS exporter described in
+[RFC 9266](https://www.rfc-editor.org/rfc/rfc9266)); require both confirmations,
+bind the transfer kind/identity to that channel and preserve transaction
+receipts. Do not use a discoverable beacon ID, low-entropy shared PIN or
+uncertified endpoint as a cryptographic key. Choose and verify the actual TLS
+dependency against all platform toolchains first. No proprietary data
+is used by the socket tests.
+
+`pwx_tcp_tests` uses real nonblocking loopback TCP to test manual IP,
+discovery-to-TCP connection, two-way synthetic 128 KiB transfer, partial
+reads, bounded chunks, listener closure, disconnect and refusal. It
+does not prove true cross-device Wi-Fi or encrypted gameplay transfer.

@@ -6,6 +6,9 @@ set(PWX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(OW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../..")
 add_subdirectory("${OW_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/core")
 add_library(openwalker SHARED walker_jni.cpp save_preview_jni.cpp save_transaction_jni.cpp)
+# Cross-compile the shared transport adapter even before its authenticated
+# frontend is enabled; no networking is started or permissions requested.
+add_dependencies(openwalker pwx_lan_discovery)
 target_link_libraries(openwalker PRIVATE pwx_core pwx_local_profile pwx_hgss_content pwx_hgss_preview)
 target_compile_features(openwalker PRIVATE cxx_std_17)
 target_compile_options(openwalker PRIVATE -Wall -Wextra -Wpedantic)
