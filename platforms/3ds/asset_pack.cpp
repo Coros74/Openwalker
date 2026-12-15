@@ -1,5 +1,6 @@
 #include "asset_pack.hpp"
 #include "asset_art.hpp"
+#include "asset_music.hpp"
 #include <minizip/unzip.h>
 #include <zlib.h>
 
@@ -143,7 +144,7 @@ bool readSlot(const std::string& path,NativeAssetPack& pack,std::uint32_t& gener
     return true;
 }
 }
-bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::string& error) {
+bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::string& error,const std::string& waveStage) {
     const auto fail=[&](const char* message){error=message;return false;};
     error.clear();
     NativeAssetPack result{};
@@ -247,8 +248,40 @@ bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::strin
         if(!compileNativeRoutes(manifest,read,result.routes,error))return false;
         if(result.routes.empty())result.ignoredArt=true;
     }
-    if(!validDoc(result,error))return false;
     result.ignoredMusic=parts.music;
+    const bool rootWave=present("pokewalker-menu.wav");
+    const bool nestedWave=present("music/pokewalker-menu.wav");
+    if(!waveStage.empty()&&(rootWave||nestedWave)){
+        if(rootWave&&nestedWave)return fail("ZIP contains multiple picker WAV tracks.");
+        auto position=files.at(prefix+(rootWave?"pokewalker-menu.wav":"music/pokewalker-menu.wav"));
+        if(unzGoToFilePos(zip.handle,&position.position)!=UNZ_OK||unzOpenCurrentFile(zip.handle)!=UNZ_OK)
+            return fail("Cannot read picker WAV.");
+        auto* wave=std::fopen(waveStage.c_str(),"wb");
+        bool ok=wave!=nullptr;
+        std::array<char,16384> buffer{};
+        auto left=position.size;
+        while(ok&&left){
+            const auto n=unzReadCurrentFile(zip.handle,buffer.data(),static_cast<unsigned>(std::min<std::uint64_t>(left,buffer.size())));
+            if(n<=0||static_cast<std::uint64_t>(n)>left){ok=false;break;}
+            ok=std::fwrite(buffer.data(),1,n,wave)==static_cast<std::size_t>(n);
+            left-=n;
+        }
+        char extra{};
+        if(ok&&unzReadCurrentFile(zip.handle,&extra,1)!=0)ok=false;
+        if(unzCloseCurrentFile(zip.handle)!=UNZ_OK)ok=false;
+        if(wave&&std::fclose(wave)!=0)ok=false;
+        wave=ok?std::fopen(waveStage.c_str(),"rb"):nullptr;
+        WaveInfo info;
+        result.stagedMusic=wave&&inspectPickerWave(wave,info);
+        if(wave)std::fclose(wave);
+        if(!result.stagedMusic)std::remove(waveStage.c_str());
+        result.ignoredMusic=!result.stagedMusic;
+    }
+    if((!result.stagedMusic||!result.icons.empty()||!result.sounds.empty()||
+        !result.sprites.empty()||!result.routes.empty())&&!validDoc(result,error)){
+        if(parts.music)error="Picker music needs a 16-bit PCM WAV.";
+        std::remove(waveStage.c_str());return false;
+    }
     pack=std::move(result);
     return true;
 }

@@ -1,5 +1,6 @@
 #include "asset_pack.hpp"
 #include "asset_art.hpp"
+#include "asset_music.hpp"
 #include <iostream>
 #include <string_view>
 int main(int argc,char** argv){
@@ -27,6 +28,25 @@ int main(int argc,char** argv){
         };
         std::cout<<p(selected.companion.large[0])<<' '<<p(selected.companion.large[1])<<' '
                  <<p(selected.companion.small[0])<<' '<<p(art.route())<<'\n';
+        return 0;
+    }
+    if(command=="install-music"&&argc==4){
+        pwx::platform::NativeAssetPack pack;
+        std::string error;
+        const auto target=store.musicPath(),stage=target+".tmp";
+        const auto hasAssets=[&]{return !pack.icons.empty()||!pack.sounds.empty()||
+            !pack.sprites.empty()||!pack.routes.empty();};
+        const bool ok=pwx::platform::readNativeAssetZip(argv[3],pack,error,stage)&&
+            (!hasAssets()||store.install(pack,error))&&pack.stagedMusic&&
+            pwx::platform::installPickerWave(stage,target);
+        std::remove(stage.c_str());
+        if(!ok){std::cerr<<error<<'\n';return 1;}
+        auto* wave=std::fopen(target.c_str(),"rb");
+        pwx::platform::WaveInfo info;
+        const auto verified=pwx::platform::inspectPickerWave(wave,info);
+        if(wave)std::fclose(wave);
+        if(!verified)return 1;
+        std::cout<<info.channels<<' '<<info.rate<<' '<<info.begin<<' '<<info.end<<'\n';
         return 0;
     }
     if(command!="install"||argc!=4)return 2;

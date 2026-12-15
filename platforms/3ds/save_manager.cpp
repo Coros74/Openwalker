@@ -70,7 +70,7 @@ void appendWrapped(std::string& frame,std::string_view text,std::size_t lines) {
 class SaveManager {
 public:
     explicit SaveManager(const BoxPreviewArt& art):art_(art){}
-    bool run(){
+    bool run(const std::function<void(bool)>& music){
         refresh();
         while(aptMainLoop()){
             hidScanInput();
@@ -78,6 +78,7 @@ public:
             if(keys&KEY_START)return false;
             if(keys&KEY_B){if(!back())return true;}
             else input(keys);
+            if(music)music(page_==Page::Box||page_==Page::Course||page_==Page::Review);
             render();
             renderBoard();
             gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
@@ -324,5 +325,5 @@ private:
     }
 };
 }
-bool runSaveManager(const BoxPreviewArt& art){return SaveManager{art}.run();}
+bool runSaveManager(const BoxPreviewArt& art,const std::function<void(bool)>& music){return SaveManager{art}.run(music);}
 }

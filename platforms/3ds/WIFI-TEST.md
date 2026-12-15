@@ -18,11 +18,12 @@ when the test closes. This is not a walk transfer.
 4. Compare all eight groups of the pairing code on both screens. Confirm
    only if they all match. Press **A** to confirm on 3DS. If the codes
    differ, press **B** to cancel. Both devices must confirm.
-5. As a 3DS receiver, OpenWalker tries the computed subnet broadcast and
-   the local all-hosts broadcast while Receive is active. If both cannot
-   be sent, the screen shows the native socket failure; direct IP still
-   works. Broadcast success means packets were sent, not that the router
-   necessarily forwarded them.
+5. If the 3DS cannot send broadcast packets, it waits for discovery
+   requests and replies by unicast. Use an updated sender build for
+   this fallback: choose **Receive test** on 3DS and **Send test** on
+   Android, then select the 3DS when it appears. This uses UDP 45874
+   in addition to the original discovery on UDP 45872. If your router
+   blocks both types of discovery packets, use direct IP.
 6. Both sides should report the successful synthetic test. Test the
    other direction as well. On 3DS, **B** returns to the walker and
    **START** exits the application. Leaving the test, suspending the

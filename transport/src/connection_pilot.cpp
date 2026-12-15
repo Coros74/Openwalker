@@ -5,6 +5,10 @@
 
 namespace pwx::transport {
 namespace {
+constexpr std::uint16_t kQueryPort=45874;
+constexpr std::size_t kQueryHeader=21;
+constexpr std::array<std::uint8_t,4> queryMagic{{'O','W','Q','1'}};
+constexpr std::array<std::uint8_t,4> queryReply{{'O','W','R','1'}};
 constexpr std::uint64_t kFindMs=120000,kTestMs=15000;
 constexpr std::array<std::uint8_t,7> probe{{'O','W','T','E','S','T','1'}};
 constexpr std::array<std::uint8_t,5> reply{{'O','W','O','K','1'}};
@@ -43,6 +47,73 @@ struct ConnectionPilot::Impl {
     LanTcpListener listener;
     ReceiveAdvertiser advertiser;
     SendBrowser browser;
+    LanUdp discoveryQuery;
+    bool queryActive=false;
+    std::optional<std::uint64_t> lastQuery;
+    std::array<std::uint8_t,kMaxDiscoveryDatagram> query{};
+    BeaconBytes queryBeacon;
+    void stopQuery() noexcept {
+        discoveryQuery.close();queryActive=false;lastQuery.reset();queryBeacon.clear();
+    }
+    bool receiveQueries(const Beacon& beacon){
+        auto encoded=encodeBeacon(beacon);
+        if(!encoded || !discoveryQuery.openListener(kQueryPort))return false;
+        queryBeacon=std::move(*encoded);return queryActive=true;
+    }
+    void reportReceive(bool advertised){
+        if(advertised)message="Waiting for a sender. You can also connect directly.";
+        else if(queryActive)message="Waiting for sender discovery requests. Direct IP also works.";
+        else {
+            const auto detail=advertiser.lastError();
+            message="Waiting for direct IP (automatic discovery unavailable).";
+            if(!detail.empty())message+="\n"+detail;
+        }
+    }
+    void startQuery(){
+        // Disposable browse-screen nonce, bounded by kFindMs. It is never
+        // accepted on the normal beacon socket or used for authentication.
+        query.fill(0);
+        std::copy(queryMagic.begin(),queryMagic.end(),query.begin());
+        query[4]=static_cast<std::uint8_t>(ReceivePurpose::Diagnostic);
+        if(psa_crypto_init()==PSA_SUCCESS &&
+           psa_generate_random(query.data()+5,kQueryHeader-5)==PSA_SUCCESS)
+            queryActive=discoveryQuery.openBroadcaster();
+    }
+    void tickQuery(std::uint64_t now){
+        if(!queryActive)return;
+        const bool sending=side==PairSide::Sender;
+        if(sending && (!lastQuery || expired(now,*lastQuery,kBeaconIntervalMs))){
+            lastQuery=now;
+            if((ip>>24)==127)discoveryQuery.send(query.data(),query.size(),ip,kQueryPort);
+            else if(~mask>1){
+                discoveryQuery.send(query.data(),query.size(),ip|~mask,kQueryPort);
+                discoveryQuery.send(query.data(),query.size(),0xffffffffu,kQueryPort);
+            }
+        }
+        for(unsigned n=0;n<16;++n){
+            Datagram d;
+            const auto status=discoveryQuery.poll(d,kMaxDiscoveryDatagram);
+            if(status==PollStatus::Empty)break;
+            if(status==PollStatus::Error){stopQuery();break;}
+            if(status!=PollStatus::Received || d.count<kQueryHeader ||
+               d.bytes[4]!=static_cast<std::uint8_t>(ReceivePurpose::Diagnostic) ||
+               !sameNetwork(ip,mask,{d.sourceIpv4,d.sourcePort}))continue;
+            if(sending){
+                if(lastQuery && d.sourcePort==kQueryPort &&
+                   std::equal(queryReply.begin(),queryReply.end(),d.bytes.begin()) &&
+                   std::equal(query.begin()+5,query.begin()+kQueryHeader,d.bytes.begin()+5))
+                    browser.observe(d.bytes.data()+kQueryHeader,d.count-kQueryHeader,d.sourceIpv4,now);
+            }else{
+                if(d.count!=query.size() || !std::equal(queryMagic.begin(),queryMagic.end(),d.bytes.begin()) ||
+                   std::any_of(d.bytes.begin()+kQueryHeader,d.bytes.end(),[](auto v){return v!=0;}) ||
+                   (lastQuery && !expired(now,*lastQuery,50)))continue;
+                lastQuery=now;
+                std::copy(queryReply.begin(),queryReply.end(),d.bytes.begin());
+                std::copy(queryBeacon.begin(),queryBeacon.end(),d.bytes.begin()+kQueryHeader);
+                discoveryQuery.send(d.bytes.data(),kQueryHeader+queryBeacon.size(),d.sourceIpv4,d.sourcePort);
+            }
+        }
+    }
     std::unique_ptr<SecureLink> secure;
     PilotState state=PilotState::Idle;
     PairSide side=PairSide::Sender;
@@ -54,14 +125,14 @@ struct ConnectionPilot::Impl {
     std::array<std::uint8_t,7> incoming{};
     std::size_t received=0;
     void close() noexcept{
-        secure.reset();stream.close();listener.close();advertiser.stop();browser.stop();
+        secure.reset();stream.close();listener.close();advertiser.stop();browser.stop();stopQuery();
         endpoint.reset();testPhase=0;received=0;
     }
     PilotState finish(PilotState result,std::string msg){
         close();message=std::move(msg);return state=result;
     }
     PilotState beginPairing(std::uint64_t now){
-        advertiser.stop();browser.stop();listener.close();
+        advertiser.stop();browser.stop();stopQuery();listener.close();
         secure=std::make_unique<SecureLink>(stream,side,ReceivePurpose::Diagnostic);
         if(!secure->start(now))return finish(PilotState::Error,
             "Secure handshake could not start. Check Wi-Fi and retry.");
@@ -143,10 +214,9 @@ bool ConnectionPilot::startReceive(std::uint32_t ip,std::uint32_t mask,std::uint
         i.finish(PilotState::Error,"Secure random generator unavailable.");return false;
     }
     const auto targets=pilotBroadcastTargets(ip,mask,broadcast,nativeWifiBroadcastFallback);
+    i.receiveQueries(beacon);
     const bool advertised=!targets.empty()&&i.advertiser.start(beacon,targets);
-    i.message=advertised?"Waiting for a sender. You can also connect directly.":
-        "Waiting for direct IP (broadcast unavailable).\n"+
-        (targets.empty()?std::string("No valid broadcast address."):i.advertiser.lastError());
+    i.reportReceive(advertised);
     i.state=PilotState::ReceiveWaiting;return true;
 }
 bool ConnectionPilot::startBrowse(std::uint32_t ip,std::uint32_t mask,std::uint64_t now){
@@ -157,6 +227,7 @@ bool ConnectionPilot::startBrowse(std::uint32_t ip,std::uint32_t mask,std::uint6
     i.ip=ip;i.mask=mask;i.side=PairSide::Sender;i.phaseStart=now;
     i.message=i.browser.start(ReceivePurpose::Diagnostic)?
         "Searching for receivers. Enter IP if none appear.":"Discovery unavailable. Enter the receiver IP.";
+    if(i.browser.active())i.startQuery();
     i.state=PilotState::Browsing;return true;
 }
 std::vector<Candidate> ConnectionPilot::candidates(std::uint64_t now){
@@ -179,7 +250,7 @@ bool ConnectionPilot::connect(Ipv4Endpoint e,std::uint64_t now){
     if(!sameNetwork(i.ip,i.mask,e)){
         i.message="Enter a receiver IP on this local Wi-Fi subnet.";return false;
     }
-    i.browser.stop();
+    i.browser.stop();i.stopQuery();
     const auto status=i.stream.connectTo(e,now,i.ip);
     if(status==ConnectStatus::Connected)return i.beginPairing(now)!=PilotState::Error;
     if(status!=ConnectStatus::Connecting){
@@ -201,16 +272,12 @@ PilotState ConnectionPilot::tick(std::uint64_t now){
     auto& i=*impl_;
     if(i.state==PilotState::Browsing||i.state==PilotState::ReceiveWaiting){
         if(expired(now,i.phaseStart,kFindMs))return i.finish(PilotState::Error,"Wi-Fi discovery timed out. Choose Retry.");
+        i.tickQuery(now);
         if(i.state==PilotState::Browsing){
             if(i.browser.active()&&!i.browser.tick(now))
                 i.message="Discovery unavailable. Enter the receiver IP.";
         }else{
-            if(i.advertiser.active()){
-                if(i.advertiser.tick(now))
-                    i.message="Waiting for a sender. You can also connect directly.";
-                else
-                    i.message="Waiting for direct IP (broadcast unavailable).\n"+i.advertiser.lastError();
-            }
+            i.reportReceive(i.advertiser.active()&&i.advertiser.tick(now));
             const auto accepted=i.listener.accept(i.stream);
             if(accepted==AcceptStatus::Error)return i.finish(PilotState::Error,"Wi-Fi listener failed. Retry.");
             if(accepted==AcceptStatus::Accepted){

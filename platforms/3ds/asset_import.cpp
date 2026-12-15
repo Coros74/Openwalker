@@ -1,4 +1,5 @@
 #include "asset_import.hpp"
+#include "asset_music.hpp"
 #include <3ds.h>
 #include <algorithm>
 #include <cstdio>
@@ -103,9 +104,15 @@ private:
         gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
         NativeAssetPack pack;
         std::string error;
-        if(!readNativeAssetZip(pending_,pack,error)||!store_.install(pack,error)){
+        const auto path=store_.musicPath(),stage=path+".tmp";
+        const auto hasAssets=[&]{return !pack.icons.empty()||!pack.sounds.empty()||!pack.sprites.empty()||!pack.routes.empty();};
+        if(!readNativeAssetZip(pending_,pack,error,stage)||(hasAssets()&&!store_.install(pack,error))){
+            std::remove(stage.c_str());
             notice_=error;pending_.clear();previous_.clear();return;
         }
+        const bool music=pack.stagedMusic&&installPickerWave(stage,path);
+        std::remove(stage.c_str());
+        if(!hasAssets()&&!music){notice_="Could not save picker music to SD.";pending_.clear();return;}
         applied_=true;
         notice_="Imported:";
         const auto add=[&](const char* category){
@@ -116,8 +123,10 @@ private:
         if(!pack.sounds.empty())add("sounds");
         if(!pack.sprites.empty())add("Pokemon sprites");
         if(!pack.routes.empty())add("route backgrounds");
+        if(music)add("picker music");
         notice_+=".";
-        if(pack.ignoredMusic)notice_+=" Picker music is not installed.";
+        if(pack.ignoredMusic)notice_+=" Music skipped: use 16-bit PCM WAV.";
+        if(pack.stagedMusic&&!music)notice_+=" Could not save picker music.";
         if(pack.ignoredArt)notice_+=" Host-only art data was skipped.";
         pending_.clear();
     }

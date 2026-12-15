@@ -32,7 +32,7 @@ jobs:
       - name: Exercise native ZIP asset import with host fixture archives
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Icore/include -Iplatforms/3ds \
-            tests/native_asset_zip_cli.cpp platforms/3ds/asset_pack.cpp platforms/3ds/asset_art.cpp build/libpwx_core.a \
+            tests/native_asset_zip_cli.cpp platforms/3ds/asset_pack.cpp platforms/3ds/asset_art.cpp platforms/3ds/asset_music.cpp build/libpwx_core.a \
             -lminizip -lpng -ljansson -lz -o build/native-asset-zip
           python3 tests/check_native_asset_zip.py build/native-asset-zip
           python3 tests/check_3ds_save_ui.py

@@ -78,6 +78,15 @@ int main(){
     check(send.connect(*endpointFor(candidates[0]),now()),"discovered IP connects");
     waitPair(send,receive);
     send.cancel();receive.cancel();
+    // Disable receiver-originated advertisements: discovery must still work
+    // via the sender's query and a unicast reply from the receiver.
+    check(receive.startReceive(ip,mask,0,"Query only",now()),"query-only receiver opens");
+    check(send.startBrowse(ip,mask,now()),"query sender opens");
+    send.tick(now());receive.tick(now());send.tick(now());
+    const auto fallback=send.candidates(now());
+    check(fallback.size()==1&&fallback[0].beacon.deviceName=="Query only","automatic query-only discovery");
+    check(send.connect(*endpointFor(fallback[0]),now()),"unicast discovered endpoint connects");
+    waitPair(send,receive);
     check(receive.startReceive(ip,mask,0,"Timeout",now()),"receive again");
     receive.tick(now()+120001);
     check(receive.state()==PilotState::Error&&!receive.receiverEndpoint(),"waiting screen timeout closes listener");

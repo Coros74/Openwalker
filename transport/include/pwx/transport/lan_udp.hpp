@@ -4,10 +4,13 @@
 
 namespace pwx::transport {
 
+constexpr std::size_t kMaxDiscoveryDatagram=kMaxBeaconBytes+21;
+
 struct Datagram {
-    std::array<std::uint8_t,kMaxBeaconBytes> bytes{};
+    std::array<std::uint8_t,kMaxDiscoveryDatagram> bytes{};
     std::size_t count=0;
     std::uint32_t sourceIpv4=0;
+    std::uint16_t sourcePort=0;
 };
 enum class PollStatus { Empty, Received, Ignored, Error };
 
@@ -25,7 +28,9 @@ public:
     bool openBroadcaster();
     bool broadcast(const Beacon& beacon,std::uint32_t destination=0xffffffffu,
                    std::uint16_t discoveryPort=kDiscoveryPort);
-    PollStatus poll(Datagram& datagram);
+    bool send(const std::uint8_t* data,std::size_t count,std::uint32_t destination,
+              std::uint16_t port);
+    PollStatus poll(Datagram& datagram,std::size_t limit=kMaxBeaconBytes);
     std::uint16_t localPort() const noexcept; // useful for tests / diagnostics
     std::string lastError() const; // native socket failure, no payload
     void close() noexcept;
@@ -59,6 +64,7 @@ public:
     bool start(ReceivePurpose purpose,std::uint16_t discoveryPort=kDiscoveryPort);
     bool tick(std::uint64_t nowMs);
     std::vector<Candidate> available(std::uint64_t nowMs);
+    bool observe(const std::uint8_t* bytes,std::size_t count,std::uint32_t source,std::uint64_t nowMs);
     // Selection returns only a still-live exact advertised endpoint and closes
     // the browser. The caller must authenticate it, not treat it as trusted.
     std::optional<Candidate> select(const ReceiveId& id,std::uint32_t ipv4,std::uint64_t nowMs);

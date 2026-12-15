@@ -106,33 +106,43 @@ bool LanUdp::broadcast(const Beacon& beacon,std::uint32_t destination,std::uint1
         return impl_->fail("Invalid broadcast socket or address",0);
     auto bytes=encodeBeacon(beacon);
     if(!bytes)return impl_->fail("Invalid beacon",0);
-    const auto a=address(destination,discoveryPort);
-    const auto sent=sendto(impl_->socket,reinterpret_cast<const char*>(bytes->data()),
-        static_cast<int>(bytes->size()),0,reinterpret_cast<const sockaddr*>(&a),sizeof(a));
-    if(sent<0)return impl_->fail("Send UDP broadcast",socketError());
-    if(static_cast<std::size_t>(sent)!=bytes->size())return impl_->fail("Incomplete UDP broadcast",0);
+    return send(bytes->data(),bytes->size(),destination,discoveryPort);
+}
+bool LanUdp::send(const std::uint8_t* data,std::size_t count,std::uint32_t destination,std::uint16_t port){
+    impl_->failure=nullptr;impl_->error=0;
+    if(impl_->socket==invalid || !data || !count || count>kMaxDiscoveryDatagram || !destination || !port)
+        return impl_->fail("Invalid UDP socket or datagram",0);
+    const auto a=address(destination,port);
+    const auto sent=sendto(impl_->socket,reinterpret_cast<const char*>(data),
+        static_cast<int>(count),0,reinterpret_cast<const sockaddr*>(&a),sizeof(a));
+    if(sent<0)return impl_->fail("Send UDP datagram",socketError());
+    if(static_cast<std::size_t>(sent)!=count)return impl_->fail("Incomplete UDP datagram",0);
     return true;
 }
-PollStatus LanUdp::poll(Datagram& datagram){
+PollStatus LanUdp::poll(Datagram& datagram,std::size_t limit){
     datagram={};
-    if(impl_->socket==invalid || !impl_->listener) return PollStatus::Error;
+    if(impl_->socket==invalid || limit>kMaxDiscoveryDatagram || !limit) return PollStatus::Error;
     sockaddr_in from{};SockLen len=sizeof(from);
     // One extra byte detects oversized datagrams on POSIX; Winsock returns
     // WSAEMSGSIZE for truncation. Never accept a valid-looking prefix.
-    std::array<std::uint8_t,kMaxBeaconBytes+1> buffer{};
+    std::array<std::uint8_t,kMaxDiscoveryDatagram+1> buffer{};
     const auto count=recvfrom(impl_->socket,reinterpret_cast<char*>(buffer.data()),
-        static_cast<int>(buffer.size()),0,reinterpret_cast<sockaddr*>(&from),&len);
+        static_cast<int>(limit+1),0,reinterpret_cast<sockaddr*>(&from),&len);
     if(count<0){
 #ifdef _WIN32
-        if(WSAGetLastError()==WSAEMSGSIZE) return PollStatus::Ignored;
+        // Windows reports an ICMP port-unreachable from an earlier UDP send
+        // as WSAECONNRESET on this socket. Another receiver may still reply.
+        if(WSAGetLastError()==WSAEMSGSIZE || WSAGetLastError()==WSAECONNRESET)
+            return PollStatus::Ignored;
 #endif
         return wouldBlock()?PollStatus::Empty:PollStatus::Error;
     }
-    if(!count || static_cast<std::size_t>(count)>kMaxBeaconBytes ||
+    if(!count || static_cast<std::size_t>(count)>limit ||
        len!=sizeof(from) || from.sin_family!=AF_INET) return PollStatus::Ignored;
     datagram.count=static_cast<std::size_t>(count);
     std::copy_n(buffer.begin(),datagram.count,datagram.bytes.begin());
     datagram.sourceIpv4=ntohl(from.sin_addr.s_addr);
+    datagram.sourcePort=ntohs(from.sin_port);
     return PollStatus::Received;
 }
 std::uint16_t LanUdp::localPort() const noexcept {
@@ -182,6 +192,9 @@ bool SendBrowser::tick(std::uint64_t now) {
         if(status==PollStatus::Received) list_->observe(d.bytes.data(),d.count,d.sourceIpv4,now);
     }
     return true;
+}
+bool SendBrowser::observe(const std::uint8_t* bytes,std::size_t count,std::uint32_t source,std::uint64_t now){
+    return list_ && list_->observe(bytes,count,source,now);
 }
 std::vector<Candidate> SendBrowser::available(std::uint64_t now) {
     return list_?list_->available(now):std::vector<Candidate>{};

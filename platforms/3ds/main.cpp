@@ -8,6 +8,7 @@
 #include "save_manager.hpp"
 #endif
 #include "asset_import.hpp"
+#include "asset_music.hpp"
 #include "asset_art.hpp"
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
@@ -68,6 +69,7 @@ public:
         if(active_) { ndspChnWaveBufClear(0); ndspExit(); }
         if(samples_) linearFree(samples_);
     }
+    bool available()const noexcept{return active_;}
     void setTheme(const pwx::SoundTheme* theme) noexcept {theme_=theme;}
     void play(pwx::SoundCue cue,std::uint8_t volume) noexcept override {
         if(!samples_) return;
@@ -90,6 +92,71 @@ private:
     std::int16_t* samples_=nullptr;
     std::array<ndspWaveBuf,2> buffers_{};
 };
+#if PWX_WITH_HGSS_DEMO
+class PickerMusic {
+public:
+    PickerMusic(std::string path,bool enabled):path_(std::move(path)),enabled_(enabled){}
+    ~PickerMusic(){stop();}
+    void update(bool playing){
+        if(!enabled_)return;
+        if(!playing){if(attempted_)stop();attempted_=false;return;}
+        if(!attempted_){attempted_=true;start();}
+        if(!file_)return;
+        for(unsigned j=0;j<buffers_.size();++j){
+            const auto i=next_;
+            auto& b=buffers_[i];
+            if(b.status!=NDSP_WBUF_FREE&&b.status!=NDSP_WBUF_DONE)break;
+            auto* out=pcm_+i*kFrames*2;
+            unsigned filled=0;
+            while(filled<kFrames){
+                if(frame_==info_.end){
+                    frame_=info_.begin;
+                    if(std::fseek(file_,info_.offset+frame_*info_.channels*2,SEEK_SET)){stop();return;}
+                }
+                const auto frames=std::min<unsigned>(kFrames-filled,info_.end-frame_);
+                if(std::fread(out+filled*info_.channels,info_.channels*2,frames,file_)!=frames){stop();return;}
+                frame_+=frames;filled+=frames;
+            }
+            b={};b.data_vaddr=out;b.nsamples=filled;
+            DSP_FlushDataCache(out,filled*info_.channels*2);
+            ndspChnWaveBufAdd(1,&b);
+            next_=(next_+1)%buffers_.size();
+        }
+    }
+private:
+    static constexpr unsigned kFrames=4096;
+    std::string path_;
+    bool enabled_=false,attempted_=false;
+    std::FILE* file_=nullptr;
+    std::int16_t* pcm_=nullptr;
+    pwx::platform::WaveInfo info_;
+    std::uint32_t frame_=0;
+    unsigned next_=0;
+    std::array<ndspWaveBuf,3> buffers_{};
+    void stop(){
+        if(pcm_)ndspChnWaveBufClear(1);
+        if(pcm_){linearFree(pcm_);pcm_=nullptr;}
+        if(file_){std::fclose(file_);file_=nullptr;}
+    }
+    void start(){
+        for(const auto& path:{path_,path_+".previous"}){
+            file_=std::fopen(path.c_str(),"rb");
+            if(file_&&pwx::platform::inspectPickerWave(file_,info_))break;
+            if(file_)std::fclose(file_);
+            file_=nullptr;
+        }
+        if(!file_)return;
+        pcm_=static_cast<std::int16_t*>(linearAlloc(kFrames*2*buffers_.size()*sizeof(std::int16_t)));
+        if(!pcm_||std::fseek(file_,info_.offset,SEEK_SET)){stop();return;}
+        buffers_={};next_=0;frame_=0;
+        ndspChnReset(1);
+        ndspChnSetFormat(1,info_.channels==2?NDSP_FORMAT_STEREO_PCM16:NDSP_FORMAT_MONO_PCM16);
+        ndspChnSetRate(1,static_cast<float>(info_.rate));
+        float mix[12]={0.55f,0.55f};ndspChnSetMix(1,mix);
+    }
+};
+#endif
+
 class ThreeDSController final : public pwx::Controller {
 public:
     void scan() {
@@ -300,7 +367,10 @@ int main() {
                     pixels[y*pwx::kSmallWidth+x]=large.pixels[(2*y)*pwx::kPokemonWidth+2*x];
                 return true;
             };
-            if (!pwx::platform::runSaveManager(boxArt)) break;
+            {
+                PickerMusic music(assets.musicPath(),audio.available()&&game.settings().volume!=0);
+                if (!pwx::platform::runSaveManager(boxArt,[&](bool playing){music.update(playing);})) break;
+            }
             showWalkerControls();
             previous=osGetTime();
             readSteps();

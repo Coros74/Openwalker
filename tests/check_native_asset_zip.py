@@ -109,4 +109,43 @@ with tempfile.TemporaryDirectory() as temp:
     manifest["entries"][1]["large"] = ["../different.png", "base.png"]
     install([("manifest.json", json.dumps(manifest))] + files[1:], False)
     assert art() == "3 0 1 255"
+    def wav(loop_end):
+        def chunk(name, data):
+            return name + struct.pack("<I", len(data)) + data + bytes(len(data) % 2)
+        payload = (b"WAVE" + chunk(b"fmt ", struct.pack("<HHIIHH", 1, 2, 44100, 176400, 4, 16)) +
+                   chunk(b"data", bytes(3200)) +
+                   chunk(b"smpl", struct.pack("<15I", 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 100, loop_end, 0, 0)))
+        return b"RIFF" + struct.pack("<I", len(payload)) + payload
+
+    music_path = Path(str(base) + ".picker.wav")
+    for member, data, valid in [
+        ("wrapped/music/pokewalker-menu.wav", wav(699), True),
+        ("pokewalker-menu.wav", wav(900), False),
+        ("music/pokewalker-menu.mp3", bytes(4096), False),
+    ]:
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr(member, data)
+        p = subprocess.run([str(cli), "install-music", str(base), str(archive)], capture_output=True, text=True)
+        assert (p.returncode == 0) == valid, p.stderr
+        if valid:
+            assert p.stdout.strip() == "2 44100 100 700"
+        assert music_path.read_bytes() == wav(699)
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr(names[0], icon)
+        z.writestr(names[1], sound)
+        z.writestr("music/pokewalker-menu.wav", wav(799))
+    result = subprocess.check_output([str(cli), "install-music", str(base), str(archive)], text=True)
+    assert result.strip() == "2 44100 100 800"
+    assert inspect() == checkpoint
+    assert art() == "3 0 1 255"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("pokewalker-menu.wav", wav(699))
+    blob = bytearray(archive.read_bytes())
+    payload_start = 30 + int.from_bytes(blob[26:28], "little") + int.from_bytes(blob[28:30], "little")
+    blob[payload_start + 100] ^= 17
+    archive.write_bytes(blob)
+    result = subprocess.run([str(cli), "install-music", str(base), str(archive)], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert music_path.read_bytes() == wav(799)
+    assert not music_path.with_suffix(".wav.tmp").exists()
 print("Native ZIP categories, indexed text and PNG lookup, path/CRC validation, atomic fallback and restart persistence passed.")
