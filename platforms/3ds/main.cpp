@@ -7,6 +7,7 @@
 #include "pwx/hgss/routes.hpp"
 #include "save_manager.hpp"
 #endif
+#include "asset_import.hpp"
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
 #include "pwx/sound_theme.hpp"
@@ -127,6 +128,7 @@ void showWalkerControls() {
 #if PWX_WITH_HGSS_DEMO
     std::printf("Y: Manage Game Saves (read-only)\n");
 #endif
+    std::printf("SELECT: Import asset pack (ZIP)\n");
     std::printf("\nNo Pokemon game saves modified.\n");
 }
 
@@ -218,14 +220,25 @@ int main() {
     game.setAudioOutput(&audio);
     ThreeDSController controller;
     pwx::Framebuffer screen;
-    auto theme=pwx::platform::loadUiTheme(base+".theme.json",error);
-    if(!error.empty()) std::printf("Ignoring invalid UI theme: %s\n",error.c_str());
-    screen.setUiTheme(theme.get());
-    auto soundTheme=pwx::platform::loadSoundTheme(base+".sound.json",error);
-    if(!soundTheme && error.empty())
-        soundTheme=pwx::platform::loadSoundTheme(base.substr(0,base.rfind('/')+1)+"native-sound-scores.json",error);
-    if(!error.empty())std::printf("Ignoring invalid sound theme: %s\n",error.c_str());
-    audio.setTheme(soundTheme.get());
+    pwx::platform::NativeAssetStore assets(base+".assets");
+    assets.load();
+    std::unique_ptr<pwx::UiTheme> theme;
+    std::unique_ptr<pwx::SoundTheme> soundTheme;
+    const auto applyAssets=[&]{
+        const auto& imported=assets.current();
+        if(imported.icons.empty())theme=pwx::platform::loadUiTheme(base+".theme.json",error);
+        else theme=pwx::parseUiTheme(imported.icons,error);
+        if(!error.empty())std::printf("Ignoring invalid UI theme: %s\n",error.c_str());
+        screen.setUiTheme(theme.get());
+        if(imported.sounds.empty()){
+            soundTheme=pwx::platform::loadSoundTheme(base+".sound.json",error);
+            if(!soundTheme&&error.empty())
+                soundTheme=pwx::platform::loadSoundTheme(std::string(folder)+"/native-sound-scores.json",error);
+        }else soundTheme=pwx::parseSoundTheme(imported.sounds,error);
+        if(!error.empty())std::printf("Ignoring invalid sound theme: %s\n",error.c_str());
+        audio.setTheme(soundTheme.get());
+    };
+    applyAssets();
     pwx::platform::SystemClock clock;
     const auto readSteps=[&] {
         if(auto time=clock.now()) game.observeTime(*time);
@@ -245,6 +258,17 @@ int main() {
     while (aptMainLoop()) {
         controller.scan();
         if (controller.exitRequested()) break;
+        if(hidKeysDown()&KEY_SELECT){
+            const auto result=pwx::platform::runAssetImport(folder,assets);
+            if(result==pwx::platform::ImportExit::ExitApp)break;
+            showWalkerControls();
+            if(result==pwx::platform::ImportExit::Applied){
+                applyAssets();
+                game.wakeAfterLocalConfiguration();
+            }
+            previous=osGetTime();readSteps();lastSample=previous;
+            continue;
+        }
 #if PWX_WITH_WIFI_TEST
         if (hidKeysDown() & KEY_X) {
             if (!pwx::platform::runWifiPilot()) break;

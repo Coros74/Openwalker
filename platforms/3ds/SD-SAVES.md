@@ -8,12 +8,13 @@ create a backup, or initiate a transfer.
    `saves` subfolder alongside the ROM files, but the browser does not
    assume a particular layout. Use **Up/Down** and **A** to navigate. **B**
    goes up, **X** returns to the SD root, and **Y** refreshes the listing.
-   The browser shows folders and files with a case-insensitive `.sav`
-   extension. It limits very large folder listings.
-2. Open a raw **512 KiB** HeartGold or SoulSilver `.sav`, not a save state.
+   The browser shows folders, `.sav` (S0), and numbered TWiLight Menu++
+   saves `.sav1`–`.sav9` (S1–S9), case-insensitively. It limits very large listings.
+2. Open a raw **512 KiB** HeartGold or SoulSilver save, not a save state.
    Check the game, trainer, boxed entries and unlocked-course count.
-3. Press **A** to open the PC. Use **L/R** (or Left/Right) to change boxes
-   and **Up/Down** to change slots. Eggs are shown but cannot be selected.
+3. Press **A** to open the PC. Use **L/R** to change boxes and the **D-pad** to
+   move through the actual 6×5 slot grid on the top screen. The bottom
+   screen shows the selected entry’s name, species and level. Eggs are shown but cannot be selected.
    Invalid individual records are omitted and counted on the summary.
 4. Use **A** to preview a Pokémon and an unlocked course. If the native
    walker slot appears occupied or unknown, the preview warns about it.
