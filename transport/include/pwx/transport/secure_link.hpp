@@ -24,6 +24,7 @@ public:
     bool start(std::uint64_t nowMs);
     PairStatus tick(std::uint64_t nowMs);
     PairStatus status() const noexcept;
+    bool pairedFor(PairSide side,ReceivePurpose purpose) const noexcept;
     std::optional<PairingCode> code() const;
     // Call only when the local user has compared/confirmed the entire code
     // on the remote screen. A mismatch closes the socket, fail closed.

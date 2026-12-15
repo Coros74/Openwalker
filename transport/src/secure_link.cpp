@@ -142,6 +142,9 @@ struct SecureLink::Impl {
 SecureLink::SecureLink(LanTcp& s,PairSide side,ReceivePurpose purpose):impl_(std::make_unique<Impl>(s,side,purpose)){}
 SecureLink::~SecureLink()=default;
 PairStatus SecureLink::status() const noexcept{return impl_->status;}
+bool SecureLink::pairedFor(PairSide side,ReceivePurpose purpose) const noexcept{
+    return impl_->status==PairStatus::Paired&&impl_->side==side&&impl_->purpose==purpose;
+}
 std::optional<PairingCode> SecureLink::code() const{
     return (impl_->status==PairStatus::AwaitingUser || impl_->status==PairStatus::AwaitingPeer)?impl_->pairing:std::nullopt;
 }

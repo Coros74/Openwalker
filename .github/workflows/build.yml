@@ -30,7 +30,9 @@ jobs:
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
       - name: Verify native backup and publication plan on synthetic HGSS save
-        run: python3 tests/check_native_save_file.py build/pwx_save_file_tests
+        run: |
+          python3 tests/check_native_save_file.py build/pwx_save_file_tests
+          python3 tests/check_native_handoff.py build/pwx_handoff_tests
       - name: Cross-check native read-only HGSS save preview
         run: python3 tests/check_native_save_preview.py build/pwx_hgss_preview_cli
       - name: Cross-check native HGSS staged transactions and all stock captures
@@ -113,7 +115,9 @@ jobs:
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
       - name: Verify native backup and publication plan on synthetic HGSS save
-        run: python tests/check_native_save_file.py build/pwx_save_file_tests.exe
+        run: |
+          python tests/check_native_save_file.py build/pwx_save_file_tests.exe
+          python tests/check_native_handoff.py build/pwx_handoff_tests.exe
       - name: Package executable and DLL dependencies
         run: |
           mkdir -p dist
