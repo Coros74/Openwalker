@@ -1,0 +1,41 @@
+#pragma once
+#include "pwx/transport/lan_tcp.hpp"
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace pwx::transport {
+// One fresh TLS 1.3 channel per transfer. Compare the entire RFC 9266
+// binding on the two screens before either device approves.
+using PairingCode=std::array<std::uint8_t,32>;
+std::string formatPairingCode(const PairingCode& code);
+enum class PairSide { Sender, Receiver };
+enum class PairStatus { Idle, Handshake, AwaitingUser, AwaitingPeer, Paired, Closed, Error, TimedOut };
+
+class SecureLink {
+public:
+    // The socket must outlive this link, and must be connected already.
+    // Only the link may read/write that socket until closed.
+    SecureLink(LanTcp& stream,PairSide side,ReceivePurpose purpose);
+    ~SecureLink();
+    SecureLink(const SecureLink&)=delete;
+    SecureLink& operator=(const SecureLink&)=delete;
+    bool start(std::uint64_t nowMs);
+    PairStatus tick(std::uint64_t nowMs);
+    PairStatus status() const noexcept;
+    std::optional<PairingCode> code() const;
+    // Call only when the local user has compared/confirmed the entire code
+    // on the remote screen. A mismatch closes the socket, fail closed.
+    bool approve(const PairingCode& comparedCode,std::uint64_t nowMs);
+    void cancel() noexcept;
+    // Available ONLY once both users have confirmed and roles match.
+    // Queue a bounded copy, then tick until pendingWrite() returns false.
+    bool queueWrite(const std::uint8_t* bytes,std::size_t count);
+    bool pendingWrite() const noexcept;
+    IoResult read(std::uint8_t* bytes,std::size_t capacity);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

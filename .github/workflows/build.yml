@@ -21,10 +21,12 @@ jobs:
           python3 tools/generate_placeholder_pack.py --check-include
           python3 -m unittest discover -s tests -p "test_*.py"
       - name: Install SDL2
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev python3-jinja2
       - name: Configure, build, test
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPWX_BUILD_SECURE_TRANSPORT=ON \
+            -DPWX_MBEDTLS_SOURCE="$PWD/build-tls-deps/mbedtls" -DPython3_EXECUTABLE=/usr/bin/python3
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
       - name: Cross-check native read-only HGSS save preview
@@ -96,9 +98,15 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-jinja
+            git
+            perl
       - name: Configure, build, test
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPWX_BUILD_SECURE_TRANSPORT=ON \
+            -DPWX_MBEDTLS_SOURCE="$PWD/build-tls-deps/mbedtls" -DPython3_EXECUTABLE="$(command -v python)"
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
       - name: Package executable and DLL dependencies
@@ -155,6 +163,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch verified CIA packaging tools
         run: bash tools/fetch_3ds_packaging.sh "$PWD/platforms/3ds/build-tools"
+      - name: Cross-compile and link TLS pairing on native 3DS
+        run: |
+          apt-get update && apt-get install -y cmake python3-jinja2 git
+          bash tools/test_tls_cross.sh 3ds
       - name: Build and verify native 3DSX and CIA
         run: |
           make -C platforms/3ds -j2 verify-packages \
@@ -197,6 +209,10 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Install pinned Android tooling
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Cross-compile and link TLS pairing for Android ABIs
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-jinja2
+          bash tools/test_tls_cross.sh android
       - name: Compile Android app and shared native core
         run: bash platforms/android/build-sdk.sh
       - name: Test owner-side signing setup safeguards

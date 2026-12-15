@@ -140,3 +140,59 @@ is used by the socket tests.
 discovery-to-TCP connection, two-way synthetic 128 KiB transfer, partial
 reads, bounded chunks, listener closure, disconnect and refusal. It
 does not prove true cross-device Wi-Fi or encrypted gameplay transfer.
+
+## TLS 1.3 user-verification channel (stage three)
+
+Optional `pwx_secure_link` uses the upstream maintained
+[Mbed TLS 4.1.2 LTS](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2)
+and TF-PSA-Crypto submodule, pinned by exact commit including framework
+gitlinks in `tools/fetch_mbedtls.sh`. The dependency is built from source
+only when `PWX_BUILD_SECURE_TRANSPORT=ON`; no extra crypto dependency or
+network access is added to the normal gameplay application yet. The
+library is dual Apache-2.0 OR GPL-2.0-or-later; OpenWalker uses the
+Apache-2.0 option. Preserve upstream license/notice on future packaging.
+
+Every connection performs a new TLS 1.3 ECDHE handshake with an ephemeral
+P-256 self-signed receiver certificate protected by AES-128-GCM. No
+session tickets, legacy TLS, or shared PIN. The receiver generates its
+certificate with PSA and neither device trusts the unverified channel
+yet. Each endpoint derives the full 32-byte
+[RFC 9266 TLS exporter](https://www.rfc-editor.org/rfc/rfc9266), label
+`EXPORTER-Channel-Binding`, zero-length context. Show the entire code
+as eight groups of eight hexadecimal digits (the user must compare all
+groups on both devices, then explicitly confirm). The code is never
+used as a password/key and must never be automatically approved because
+a beacon looks familiar. A mismatch aborts; fresh connections have fresh
+codes. This is a single-use manually authenticated TLS channel, not a
+public CA trust relationship.
+
+Once each user approves, the two ends exchange only an encrypted six-byte
+confirmation: ASCII OWP1, receive purpose, sender/receiver role. Both
+confirmations must be complete, and purpose and opposite role must match,
+before the secure link permits queued, bounded application I/O. No
+trainer or game information is sent in the handshake. A timeout (30 s
+handshake, 120 s confirmation), role mismatch, disconnect or cancel aborts.
+Close the link after the single transaction. Higher-level application
+messages must still implement session binding/receipt, capacity checks and
+verified backup; TLS alone does not authorize any save mutation.
+
+The 3DS PSA RNG hook uses libctru's documented
+[PS_GenerateRandomBytes](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/ps.h)
+and aborts on failure, with no clock or game RNG fallback. Desktop and
+Android use TF-PSA-Crypto's platform entropy. CI builds and links a
+non-networked probe for native 3DS and Android ABIs. No normal app
+connection screen or additional service permissions are enabled yet.
+
+Host test (synthetic data only, no save access):
+
+    bash tools/fetch_mbedtls.sh /tmp/ow-mbedtls
+    # Install Python Jinja2, needed for upstream generated code.
+    cmake -S . -B build -DPWX_BUILD_DESKTOP=OFF -DPWX_BUILD_SECURE_TRANSPORT=ON -DPWX_MBEDTLS_SOURCE=/tmp/ow-mbedtls
+    cmake --build build --target pwx_secure_tests
+    ctest --test-dir build -R pwx_secure --output-on-failure
+
+Real local TLS client/server tests check matching fresh exporters, required
+confirmation on both devices, role mismatch, stale-code rejection, timeout,
+cancel, and exact encrypted synthetic data in both directions. Actual Android
+and 3DS connection menus/pairing code display and hardware entropy/network
+testing remain future integration work.
