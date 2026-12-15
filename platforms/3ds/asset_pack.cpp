@@ -1,4 +1,5 @@
 #include "asset_pack.hpp"
+#include "asset_art.hpp"
 #include <minizip/unzip.h>
 #include <zlib.h>
 
@@ -66,7 +67,10 @@ bool readDoc(unzFile zip,std::uint64_t size,std::size_t limit,std::string& doc) 
     return n==size&&tail==0&&closed==UNZ_OK;
 }
 bool validDoc(const NativeAssetPack& pack,std::string& error) {
-    if(pack.icons.empty()&&pack.sounds.empty()){error="No native icons or sounds in this ZIP.";return false;}
+    if(pack.icons.empty()&&pack.sounds.empty()&&pack.sprites.empty()&&pack.routes.empty()){
+        error="No supported walker assets in this ZIP.";return false;
+    }
+    if(!validateNativeCatalogs(pack.sprites,pack.routes)){error="Invalid walker art catalog.";return false;}
     if(!pack.icons.empty()&&!parseUiTheme(pack.icons,error)){
         error="Invalid icon theme: "+error;return false;
     }
@@ -77,10 +81,10 @@ bool validDoc(const NativeAssetPack& pack,std::string& error) {
 }
 struct Position {unz_file_pos position{};std::uint64_t size=0;};
 struct Components {
-    Position icons,sounds;
-    bool art=false,music=false;
+    bool music=false;
 };
-constexpr std::size_t headerSize=20,maxStored=headerSize+kMaxUiThemeBytes+kMaxSoundThemeBytes;
+constexpr std::size_t legacyHeader=20,headerSize=28,maxStored=headerSize+kMaxUiThemeBytes+
+    kMaxSoundThemeBytes+kNativeSpriteCatalogLimit+kNativeRouteCatalogLimit;
 void appendU32(std::string& value,std::uint32_t field){
     for(unsigned i=0;i<4;++i)value+=static_cast<char>((field>>(i*8))&255);
 }
@@ -93,38 +97,45 @@ std::uint32_t getU32(const std::string& value,std::size_t off) {
 std::uint32_t checksum(std::string_view value,std::uint32_t seed=0) {
     return crc32(seed,reinterpret_cast<const Bytef*>(value.data()),static_cast<uInt>(value.size()));
 }
-std::string encode(const NativeAssetPack& pack,std::uint32_t generation){
-    std::string bytes="OWA1";
+using Documents=std::array<std::string_view,4>;
+std::string encodeHeader(const Documents& documents,std::uint32_t generation){
+    std::string bytes="OWA2";
     appendU32(bytes,generation);
-    appendU32(bytes,static_cast<std::uint32_t>(pack.icons.size()));
-    appendU32(bytes,static_cast<std::uint32_t>(pack.sounds.size()));
+    for(const auto doc:documents)appendU32(bytes,static_cast<std::uint32_t>(doc.size()));
     auto crc=checksum(bytes);
-    crc=checksum(pack.icons,crc);
-    crc=checksum(pack.sounds,crc);
+    for(const auto doc:documents)crc=checksum(doc,crc);
     appendU32(bytes,crc);
-    bytes+=pack.icons;
-    bytes+=pack.sounds;
     return bytes;
 }
 bool readSlot(const std::string& path,NativeAssetPack& pack,std::uint32_t& generation) {
     struct stat info{};
     if(stat(path.c_str(),&info)!=0||!S_ISREG(info.st_mode)||
-       info.st_size<static_cast<long>(headerSize)||info.st_size>static_cast<long>(maxStored))return false;
+       info.st_size<static_cast<long>(legacyHeader)||info.st_size>static_cast<long>(maxStored))return false;
     File file{std::fopen(path.c_str(),"rb")};
     if(!file.stream)return false;
-    std::string bytes(static_cast<std::size_t>(info.st_size),'\0');
-    if(std::fread(bytes.data(),1,bytes.size(),file.stream)!=bytes.size()||
-       std::fgetc(file.stream)!=EOF||std::ferror(file.stream)||bytes.compare(0,4,"OWA1"))return false;
-    auto gen=getU32(bytes,4);
-    auto icons=getU32(bytes,8),sounds=getU32(bytes,12);
-    if(!gen||icons>kMaxUiThemeBytes||sounds>kMaxSoundThemeBytes||
-       headerSize+icons+sounds!=bytes.size())return false;
-    const auto crc=checksum(std::string_view(bytes).substr(headerSize),
-                            checksum(std::string_view(bytes).substr(0,16)));
-    if(crc!=getU32(bytes,16))return false;
+    std::string header(legacyHeader,'\0');
+    if(std::fread(header.data(),1,legacyHeader,file.stream)!=legacyHeader)return false;
+    const auto newFormat=header.compare(0,4,"OWA2")==0;
+    if(!newFormat&&header.compare(0,4,"OWA1"))return false;
+    if(newFormat){
+        header.resize(headerSize);
+        if(std::fread(header.data()+legacyHeader,1,headerSize-legacyHeader,file.stream)!=headerSize-legacyHeader)return false;
+    }
+    const auto gen=getU32(header,4);
+    const std::array<std::size_t,4> sizes{{getU32(header,8),getU32(header,12),
+        newFormat?getU32(header,16):0,newFormat?getU32(header,20):0}};
+    if(!gen||sizes[0]>kMaxUiThemeBytes||sizes[1]>kMaxSoundThemeBytes||
+       sizes[2]>kNativeSpriteCatalogLimit||sizes[3]>kNativeRouteCatalogLimit||
+       header.size()+sizes[0]+sizes[1]+sizes[2]+sizes[3]!=static_cast<std::size_t>(info.st_size))return false;
+    auto crc=checksum(std::string_view(header).substr(0,header.size()-4));
     NativeAssetPack result{};
-    result.icons=bytes.substr(headerSize,icons);
-    result.sounds=bytes.substr(headerSize+icons,sounds);
+    std::array<std::string*,4> doc{{&result.icons,&result.sounds,&result.sprites,&result.routes}};
+    for(unsigned i=0;i<doc.size();++i){
+        doc[i]->resize(sizes[i]);
+        if(sizes[i]&&std::fread(doc[i]->data(),1,sizes[i],file.stream)!=sizes[i])return false;
+        crc=checksum(*doc[i],crc);
+    }
+    if(std::fgetc(file.stream)!=EOF||std::ferror(file.stream)||crc!=getU32(header,header.size()-4))return false;
     std::string error;
     if(!validDoc(result,error))return false;
     generation=gen;
@@ -147,6 +158,7 @@ bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::strin
     if(unzGoToFirstFile(zip.handle)!=UNZ_OK)return fail("Cannot read ZIP file list.");
     std::map<std::string,EntryPath> paths;
     std::map<std::string,Components> roots;
+    std::map<std::string,Position> files;
     std::uint64_t total=0;
     for(unsigned long i=0;i<global.number_entry;++i) {
         unz_file_info meta{};
@@ -191,11 +203,12 @@ bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::strin
             const auto scope=p==std::string::npos?std::string{}:name.substr(0,p);
             // Either root or exactly one wrapping folder. A root music
             // subfolder is part of the root, not a second pack.
-            if(base==iconsName||base==soundName) {
-                auto& member=base==iconsName?roots[scope].icons:roots[scope].sounds;
-                member.size=meta.uncompressed_size;
-                if(unzGetFilePos(zip.handle,&member.position)!=UNZ_OK)return fail("Invalid ZIP index.");
-            } else if(base=="manifest.json" || base=="route-backgrounds.json")roots[scope].art=true;
+            Position position;
+            position.size=meta.uncompressed_size;
+            if(unzGetFilePos(zip.handle,&position.position)!=UNZ_OK)return fail("Invalid ZIP index.");
+            files.emplace(name,position);
+            if(base==iconsName||base==soundName||base=="manifest.json"||
+               base=="route-backgrounds.json")roots.try_emplace(scope);
             else if(base=="pokewalker-menu.wav"||base=="pokewalker-menu.mp3")
                 roots[scope=="music"?std::string{}:scope].music=true;
             else if(base=="music/pokewalker-menu.wav"||base=="music/pokewalker-menu.mp3")
@@ -208,21 +221,33 @@ bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::strin
     if(roots.empty())return fail("No OpenWalker components found in ZIP.");
     if(roots.size()!=1)return fail("ZIP contains multiple OpenWalker packs.");
     const auto& parts=roots.begin()->second;
-    const auto read=[&](Position member,std::size_t limit,std::string& doc) {
-        return unzGoToFilePos(zip.handle,&member.position)==UNZ_OK &&
-               readDoc(zip.handle,member.size,limit,doc);
-    };
-    // Detect a zero-length recognized document as invalid, not missing.
     const auto root=roots.begin()->first;
     const auto prefix=root.empty()?std::string{}:root+"/";
-    const auto present=[&](std::string_view key) {
-        auto it=paths.find(folded(prefix+std::string(key)));
-        return it!=paths.end()&&!it->second.directory&&it->second.name==prefix+std::string(key);
+    const auto present=[&](std::string_view key){
+        return files.find(prefix+std::string(key))!=files.end();
     };
-    if(present(iconsName)&&!read(parts.icons,kMaxUiThemeBytes,result.icons))return fail("Icon theme is corrupt or too large.");
-    if(present(soundName)&&!read(parts.sounds,kMaxSoundThemeBytes,result.sounds))return fail("Sound theme is corrupt or too large.");
+    const auto read=[&](std::string_view key,std::size_t limit,std::string& out) {
+        if(!safePath(key))return false;
+        const auto it=files.find(prefix+std::string(key));
+        if(it==files.end())return false;
+        auto member=it->second;
+        return unzGoToFilePos(zip.handle,&member.position)==UNZ_OK &&
+               readDoc(zip.handle,member.size,limit,out);
+    };
+    if(present(iconsName)&&!read(iconsName,kMaxUiThemeBytes,result.icons))return fail("Icon theme is corrupt or too large.");
+    if(present(soundName)&&!read(soundName,kMaxSoundThemeBytes,result.sounds))return fail("Sound theme is corrupt or too large.");
+    std::string manifest;
+    if(present("manifest.json")){
+        if(!read("manifest.json",1024*1024,manifest))return fail("Sprite manifest is corrupt or too large.");
+        if(!compileNativeSprites(manifest,read,result.sprites,error))return false;
+        if(result.sprites.empty())result.ignoredArt=true;
+    }
+    if(present("route-backgrounds.json")){
+        if(!read("route-backgrounds.json",1024*1024,manifest))return fail("Route manifest is corrupt or too large.");
+        if(!compileNativeRoutes(manifest,read,result.routes,error))return false;
+        if(result.routes.empty())result.ignoredArt=true;
+    }
     if(!validDoc(result,error))return false;
-    result.ignoredArt=parts.art;
     result.ignoredMusic=parts.music;
     pack=std::move(result);
     return true;
@@ -243,21 +268,26 @@ bool NativeAssetStore::install(const NativeAssetPack& pack,std::string& error) {
     error.clear();
     if(!validDoc(pack,error))return false;
     if(generation_==std::numeric_limits<std::uint32_t>::max()){error="Asset storage counter full.";return false;}
-    auto value=active_;
-    if(!pack.icons.empty())value.icons=pack.icons;
-    if(!pack.sounds.empty())value.sounds=pack.sounds;
+    const auto prefer=[](const std::string& newer,const std::string& older)->std::string_view{
+        return newer.empty()?older:newer;
+    };
+    const Documents docs{{prefer(pack.icons,active_.icons),prefer(pack.sounds,active_.sounds),
+        prefer(pack.sprites,active_.sprites),prefer(pack.routes,active_.routes)}};
     const auto target=1-slot_;
     const auto next=generation_+1;
-    const auto bytes=encode(value,next);
+    const auto header=encodeHeader(docs,next);
     const auto path=base_+"."+std::to_string(target);
     auto* file=std::fopen(path.c_str(),"wb");
     if(!file){error="Cannot write asset settings to SD.";return false;}
-    bool ok=std::fwrite(bytes.data(),1,bytes.size(),file)==bytes.size()&&std::fflush(file)==0;
+    bool ok=std::fwrite(header.data(),1,header.size(),file)==header.size();
+    for(const auto doc:docs)
+        if(ok&&!doc.empty())ok=std::fwrite(doc.data(),1,doc.size(),file)==doc.size();
+    if(std::fflush(file)!=0)ok=false;
     if(std::fclose(file)!=0)ok=false;
     NativeAssetPack verified;
     std::uint32_t generation=0;
     if(!ok||!readSlot(path,verified,generation)||generation!=next||
-       verified.icons!=value.icons||verified.sounds!=value.sounds){
+       verified.icons!=docs[0]||verified.sounds!=docs[1]||verified.sprites!=docs[2]||verified.routes!=docs[3]){
         error="Could not verify asset settings on SD.";return false;
     }
     active_=std::move(verified);slot_=target;generation_=next;

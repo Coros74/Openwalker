@@ -16,7 +16,7 @@ def main():
         subprocess.run([
             *shlex.split(os.environ.get("CXX", "c++")),
             "-std=c++17", "-Wall", "-Wextra", "-Werror",
-            f"-I{MOCK}", "-Ihost/include", "-Iplatforms/3ds",
+            f"-I{MOCK}", "-Ihost/include", "-Icore/include", "-Iplatforms/3ds",
             "platforms/3ds/save_manager.cpp", str(MOCK / "save_ui_tests.cpp"),
             "-o", str(executable),
         ], cwd=ROOT, check=True)

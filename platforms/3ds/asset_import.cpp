@@ -107,10 +107,18 @@ private:
             notice_=error;pending_.clear();previous_.clear();return;
         }
         applied_=true;
-        if(!pack.icons.empty()&&!pack.sounds.empty())notice_="Imported interface icons and sounds.";
-        else if(!pack.icons.empty())notice_="Imported interface icons.";
-        else notice_="Imported sounds.";
-        if(pack.ignoredArt||pack.ignoredMusic)notice_+=" Sprite/route art and menu music are not imported on 3DS yet.";
+        notice_="Imported:";
+        const auto add=[&](const char* category){
+            if(notice_.size()>9)notice_+=",";
+            notice_+=" ";notice_+=category;
+        };
+        if(!pack.icons.empty())add("icons");
+        if(!pack.sounds.empty())add("sounds");
+        if(!pack.sprites.empty())add("Pokemon sprites");
+        if(!pack.routes.empty())add("route backgrounds");
+        notice_+=".";
+        if(pack.ignoredMusic)notice_+=" Picker music is not installed.";
+        if(pack.ignoredArt)notice_+=" Host-only art data was skipped.";
         pending_.clear();
     }
     void draw(){
@@ -120,7 +128,7 @@ private:
             frame+="\nA/B: Return to walker\n";
         }else if(!pending_.empty()){
             frame+="Import this ZIP?\n"+display(pending_.substr(pending_.rfind('/')+1))+"\n\n"
-                   "Updates icons and sound only.\nDoes not change your stroll.\n\nA: Import     B: Cancel\n";
+                   "Updates walker appearance/audio.\nDoes not change your stroll.\n\nA: Import     B: Cancel\n";
         }else {
             frame+=display(folder_)+"\n\n";
             const auto first=selected_>=visibleRows?selected_-visibleRows+1:0;

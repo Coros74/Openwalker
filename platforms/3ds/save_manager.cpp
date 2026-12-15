@@ -69,6 +69,7 @@ void appendWrapped(std::string& frame,std::string_view text,std::size_t lines) {
 }
 class SaveManager {
 public:
+    explicit SaveManager(const BoxPreviewArt& art):art_(art){}
     bool run(){
         refresh();
         while(aptMainLoop()){
@@ -87,6 +88,9 @@ private:
     std::string folder_=sdRoot,filename_,notice_,lastFrame_;
     std::vector<Entry> entries_;
     std::array<const host::BoxedPokemon*,30> slots_{};
+    const BoxPreviewArt& art_;
+    std::array<BoxPreviewPixels,30> boxArt_{};
+    std::array<bool,30> hasArt_{};
     std::vector<std::size_t> courses_;
     std::optional<host::SavePreview> preview_;
     Page page_=Page::Browser;
@@ -151,6 +155,15 @@ private:
         for(const auto& p:preview_->pokemon)
             if(p.position.box==box_ && p.position.slot>=1 && p.position.slot<=slots_.size())
                 slots_[p.position.slot-1]=&p;
+        hasArt_.fill(false);
+        if(art_)for(std::size_t i=0;i<slots_.size();++i){
+            const auto* p=slots_[i];
+            if(!p||p->egg)continue;
+            Encounter key{};key.species=static_cast<std::uint16_t>(p->species);
+            key.form=static_cast<std::uint8_t>(p->form);
+            key.gender=static_cast<std::uint8_t>(p->gender);key.shiny=p->shiny;
+            hasArt_[i]=art_(key,boxArt_[i]);
+        }
         notice_.clear();
     }
     bool back() {
@@ -224,9 +237,15 @@ private:
             board.text(23,56,"PC BOX "+std::to_string(box_)+" / 18",2,white);
             for(std::size_t n=0;n<slots_.size();++n){
                 const int x=23+int(n%6)*60, y=77+int(n/6)*29;
-                board.rect(x,y,54,25,n==slot_?gold:stripe);
-                board.rect(x+2,y+2,50,21,slots_[n]?paper:navy);
-                if(const auto* p=slots_[n])
+                board.rect(x,y,54,28,n==slot_?gold:stripe);
+                board.rect(x+2,y+2,50,24,slots_[n]?paper:navy);
+                if(hasArt_[n]){
+                    constexpr std::array<Color,4> palette{{paper,{190,205,173},{112,146,122},ink}};
+                    for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
+                        const auto shade=static_cast<unsigned>(boxArt_[n][sy*kSmallWidth+sx]);
+                        if(shade<palette.size())board.rect(x+11+sx,y+2+sy,1,1,palette[shade]);
+                    }
+                }else if(const auto* p=slots_[n])
                     board.text(x+6,y+8,p->egg?"EGG":"#"+std::to_string(p->species),2,ink);
                 else board.text(x+8,y+8,std::to_string(n+1),2,muted);
             }
@@ -305,5 +324,5 @@ private:
     }
 };
 }
-bool runSaveManager(){return SaveManager{}.run();}
+bool runSaveManager(const BoxPreviewArt& art){return SaveManager{art}.run();}
 }

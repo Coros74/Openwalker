@@ -5,11 +5,11 @@
 
 namespace pwx::platform {
 struct NativeAssetPack {
-    std::string icons, sounds;
+    std::string icons, sounds, sprites, routes;
     bool ignoredArt=false, ignoredMusic=false;
 };
-// Only read the bounded native JSON components. Never extract ZIP paths to
-// the filesystem. Sprite/route PNGs and menu music are not installed here.
+// Read bounded native components directly, never unpacking paths to disk.
+// Sprite PNG and text frames are compiled to a validated indexed catalog.
 bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::string& error);
 
 // Device-local appearance data, separate from the walk profile. Slots are

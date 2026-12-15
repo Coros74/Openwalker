@@ -41,7 +41,13 @@ int main(){
     for(unsigned n=1;n<13;n+=3){
         assert(guarded[n]==gold.b&&guarded[n+1]==gold.g&&guarded[n+2]==gold.r);
     }
-    assert(!pwx::platform::runSaveManager());
+    unsigned artLookups=0;
+    auto art=[&](const pwx::Encounter& p,pwx::platform::BoxPreviewPixels& pixels){
+        assert(p.species==25||p.species==81);++artLookups;
+        pixels.fill(pwx::Shade::Ink);return true;
+    };
+    assert(!pwx::platform::runSaveManager(art));
+    assert(artLookups==2);
     assert(step==steps.size()&&frames==steps.size()-1);
     assert(std::any_of(pixels.begin(),pixels.end(),[](auto x){return x!=0;}));
 }

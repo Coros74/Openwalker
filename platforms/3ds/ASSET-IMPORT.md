@@ -8,20 +8,25 @@
 3. Press **A** again to import. The confirmation says what was applied.
    Press **A** or **B** to return to the walker. No restart is needed.
 
-This first native importer installs interface icons (`walker.theme.json`)
-and sound effects (`native-sound-scores.json`). It handles both components
-together or separately, at ZIP root or within one wrapping folder. A new
-icon-only ZIP keeps the prior sounds, and vice versa. A full Extractor ZIP
-that includes either component can be selected as-is. Pokémon/route
-PNG artwork and picker music are not installed by this screen yet. A
-sprites-only ZIP reports that there are no native icons or sounds to install.
+The native importer installs National Dex Pokémon art (`manifest.json`),
+HGSS route backgrounds (`route-backgrounds.json`), interface icons
+(`walker.theme.json`), and sound effects (`native-sound-scores.json`).
+It accepts a full Extractor ZIP or individual categories, at ZIP root
+or within one wrapping folder. An icon-only import leaves installed
+sounds and all other categories untouched.
+
+Pokémon and route art shows immediately in the stock demo; artwork for an
+activated session remains as selected by the sending host. The graphical PC box preview uses imported small walker sprites (or
+scaled large sprites when small ones are unavailable). Dedicated box icon
+art, route descriptions and picker music are not installed on 3DS yet.
 
 Existing loose icon/sound files remain supported as fallbacks. Imports are
 stored separately from game saves, transfer journals and walk progress.
 The archive parser opens bounded components directly; it never extracts
-arbitrary filenames onto the SD card. Both supported components must
-validate before either changes. Two alternated checksummed copies let a
+arbitrary filenames onto the SD card. All supported contents must
+validate before any category changes. Two alternated checksummed copies let a
 damaged or interrupted write fall back to the previous valid settings.
 
-Native builds need devkitPro's `3ds-zlib` package, which provides both
-zlib and minizip. Install it with `dkp-pacman -S 3ds-zlib` if necessary.
+Native builds need devkitPro's `3ds-zlib` (including minizip), `3ds-libpng`,
+and `3ds-jansson` packages. Install them with
+`dkp-pacman -S 3ds-zlib 3ds-libpng 3ds-jansson` if necessary.

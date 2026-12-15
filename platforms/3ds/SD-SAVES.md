@@ -13,7 +13,8 @@ create a backup, or initiate a transfer.
 2. Open a raw **512 KiB** HeartGold or SoulSilver save, not a save state.
    Check the game, trainer, boxed entries and unlocked-course count.
 3. Press **A** to open the PC. Use **L/R** to change boxes and the **D-pad** to
-   move through the actual 6×5 slot grid on the top screen. The bottom
+   move through the actual 6×5 slot grid on the top screen. Imported walker sprites
+   are shown when available; species numbers serve as a fallback. The bottom
    screen shows the selected entry’s name, species and level. Eggs are shown but cannot be selected.
    Invalid individual records are omitted and counted on the summary.
 4. Use **A** to preview a Pokémon and an unlocked course. If the native

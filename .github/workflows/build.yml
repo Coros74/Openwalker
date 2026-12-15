@@ -21,7 +21,7 @@ jobs:
           python3 tools/generate_placeholder_pack.py --check-include
           python3 -m unittest discover -s tests -p "test_*.py"
       - name: Install SDL2
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libminizip-dev python3-jinja2 python3-jsonschema
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libminizip-dev libpng-dev libjansson-dev python3-jinja2 python3-jsonschema
       - name: Configure, build, test
         run: |
           bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
@@ -32,8 +32,8 @@ jobs:
       - name: Exercise native ZIP asset import with host fixture archives
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Icore/include -Iplatforms/3ds \
-            tests/native_asset_zip_cli.cpp platforms/3ds/asset_pack.cpp build/libpwx_core.a \
-            -lminizip -lz -o build/native-asset-zip
+            tests/native_asset_zip_cli.cpp platforms/3ds/asset_pack.cpp platforms/3ds/asset_art.cpp build/libpwx_core.a \
+            -lminizip -lpng -ljansson -lz -o build/native-asset-zip
           python3 tests/check_native_asset_zip.py build/native-asset-zip
           python3 tests/check_3ds_save_ui.py
       - name: Verify native backup and publication plan on synthetic HGSS save
@@ -178,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install native ZIP reader
-        run: dkp-pacman -S --needed --noconfirm 3ds-zlib
+        run: dkp-pacman -S --needed --noconfirm 3ds-zlib 3ds-libpng 3ds-jansson
       - name: Fetch verified CIA packaging tools
         run: bash tools/fetch_3ds_packaging.sh "$PWD/platforms/3ds/build-tools"
       - name: Cross-compile and link TLS pairing on native 3DS
@@ -191,6 +191,12 @@ jobs:
             MAKEROM="$PWD/platforms/3ds/build-tools/makerom" \
             BANNERTOOL="$PWD/platforms/3ds/build-tools/bannertool" \
             CTRTOOL="$PWD/platforms/3ds/build-tools/ctrtool"
+      - name: Retain native importer license notices
+        run: |
+          mkdir -p platforms/3ds/asset-licenses
+          for p in 3ds-zlib 3ds-libpng 3ds-jansson; do
+            cp "$DEVKITPRO/portlibs/3ds/licenses/$p/LICENSE" "platforms/3ds/asset-licenses/$p-LICENSE.txt"
+          done
       - name: Retain TLS third-party license notices
         run: |
           mkdir -p platforms/3ds/wifi-licenses
@@ -206,6 +212,7 @@ jobs:
           path: |
             platforms/3ds/OpenWalker.3dsx
             platforms/3ds/wifi-licenses/
+            platforms/3ds/asset-licenses/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -213,6 +220,7 @@ jobs:
           path: |
             platforms/3ds/OpenWalker.cia
             platforms/3ds/wifi-licenses/
+            platforms/3ds/asset-licenses/
           if-no-files-found: error
       - name: Verify native session-only 3DS (no HGSS linkage)
         run: |
@@ -221,7 +229,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: OpenWalker-3DS-session-only
-          path: platforms/3ds/OpenWalker.3dsx
+          path: |
+            platforms/3ds/OpenWalker.3dsx
+            platforms/3ds/asset-licenses/
           if-no-files-found: error
   android:
     runs-on: ubuntu-24.04

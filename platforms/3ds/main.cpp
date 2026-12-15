@@ -8,6 +8,7 @@
 #include "save_manager.hpp"
 #endif
 #include "asset_import.hpp"
+#include "asset_art.hpp"
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
 #include "pwx/sound_theme.hpp"
@@ -224,6 +225,9 @@ int main() {
     assets.load();
     std::unique_ptr<pwx::UiTheme> theme;
     std::unique_ptr<pwx::SoundTheme> soundTheme;
+#if PWX_WITH_HGSS_DEMO
+    pwx::platform::NativeWalkArt demoArt;
+#endif
     const auto applyAssets=[&]{
         const auto& imported=assets.current();
         if(imported.icons.empty())theme=pwx::platform::loadUiTheme(base+".theme.json",error);
@@ -237,6 +241,29 @@ int main() {
         }else soundTheme=pwx::parseSoundTheme(imported.sounds,error);
         if(!error.empty())std::printf("Ignoring invalid sound theme: %s\n",error.c_str());
         audio.setTheme(soundTheme.get());
+#if PWX_WITH_HGSS_DEMO
+        const auto view=session->view();
+        const auto* course=pwx::hgss::course(profile.courseId);
+        // Only this built-in demo can apply imported art directly. An
+        // activated session already has immutable host-selected views.
+        if(course&&session->catalog()=="hgss"&&session->routeId()==std::to_string(course->id)&&
+           view.trainerName=="DEMO"&&view.companion.species==1&&!view.transferLocked){
+            demoArt.load(imported.sprites,imported.routes,course->backgroundId,view.companion,view.encounters);
+            auto walker=view.sprites;
+            const auto art=demoArt.selected();
+            const bool large=art.companion.large[0].valid(),small=art.companion.small[0].valid();
+            if(large)walker.pokemon=art.companion.large;
+            if(small)walker.small=art.companion.small;
+            auto route=demoArt.route();
+            if(route.valid())walker.route=route;
+            for(unsigned i=0;i<3;++i)
+                if(art.encounters[i].small[0].valid())walker.wildSmall[i]=art.encounters[i].small;
+            if(art.encounters[2].large[0].valid())walker.joiningLarge=art.encounters[2].large;
+            game.setDemoCompanionArt(walker,large||small?"BULBASAUR":view.companion.name);
+            game.setDemoRouteArt(walker.route);
+            game.setDemoEncounterArt(walker);
+        }
+#endif
     };
     applyAssets();
     pwx::platform::SystemClock clock;
@@ -284,7 +311,19 @@ int main() {
 #endif
 #if PWX_WITH_HGSS_DEMO
         if (hidKeysDown() & KEY_Y) {
-            if (!pwx::platform::runSaveManager()) break;
+            const auto boxArt=[&](const pwx::Encounter& mon,pwx::platform::BoxPreviewPixels& pixels){
+                pwx::platform::NativeWalkArt art;
+                art.load(assets.current().sprites,{},0,mon,{});
+                const auto selected=art.selected();
+                const auto small=selected.companion.small[0];
+                if(small.valid()){std::copy_n(small.pixels,pixels.size(),pixels.begin());return true;}
+                const auto large=selected.companion.large[0];
+                if(!large.valid())return false;
+                for(int y=0;y<pwx::kSmallHeight;++y)for(int x=0;x<pwx::kSmallWidth;++x)
+                    pixels[y*pwx::kSmallWidth+x]=large.pixels[(2*y)*pwx::kPokemonWidth+2*x];
+                return true;
+            };
+            if (!pwx::platform::runSaveManager(boxArt)) break;
             showWalkerControls();
             previous=osGetTime();
             readSteps();

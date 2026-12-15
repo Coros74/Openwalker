@@ -3,6 +3,8 @@
 import json
 import subprocess
 import sys
+import struct
+import zlib
 import tempfile
 import warnings
 import zipfile
@@ -33,7 +35,7 @@ with tempfile.TemporaryDirectory() as temp:
         return subprocess.check_output([str(cli), "inspect", str(base)], text=True).strip()
 
     assert inspect().startswith("0 0 ")
-    assert install([("Extracted/" + names[0], icon), ("Extracted/manifest.json", "{}"),
+    assert install([("Extracted/" + names[0], icon), ("Extracted/manifest.json", '{"ui":{}}'),
                     ("Extracted/music/pokewalker-menu.wav", "ignored")]) == "1 0 1 1"
     assert inspect().startswith("1 0 ")
     assert install([(names[1], sound)], compression=zipfile.ZIP_STORED) == "0 1 0 0"
@@ -75,4 +77,36 @@ with tempfile.TemporaryDirectory() as temp:
     assert install([(names[1], sound + "\n")]) == "0 1 0 0"
     (directory / "assets.1").write_bytes(b"OWA1\xff")
     assert inspect() == checkpoint
-print("Native ZIP categories, path/CRC validation, atomic fallback and restart persistence passed.")
+
+    def png(w, h, color):
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress((b"\0" + bytes(color) * w) * h)) + chunk(b"IEND", b""))
+
+    def art():
+        return subprocess.check_output([str(cli), "art", str(base)], text=True).strip()
+
+    manifest = {"schema": 1, "species_namespace": "national", "entries": [
+        {"species": 1, "large": ["base.png", "base.png"], "small": ["small.txt", "small.txt"]},
+        {"species": 1, "form": 1, "large": ["different.png", "base.png"]},
+    ]}
+    routes = {"schema": 1, "catalog": "hgss", "backgrounds": {"1": "route.png"}}
+    files = [("manifest.json", json.dumps(manifest)), ("base.png", png(64,48,(255,255,255,255))),
+             ("small.txt", ("1"*32+"\n")*24), ("different.png", png(64,48,(0,0,0,255)))]
+    assert art() == "-1 -1 -1 -1"
+    install(files)
+    assert art() == "3 0 1 -1"  # exact form wins; small independently inherits wildcard
+    install([("custom/route-backgrounds.json", json.dumps(routes)),
+             ("custom/route.png", png(32,24,(0,0,0,0)))])
+    assert art() == "3 0 1 255"  # partial import preserves sprites; transparency retained
+    assert inspect() == checkpoint
+    install(files[:-1] + [("different.png", png(32,24,(0,0,0,255)))], False)
+    install(files[:-1] + [("different.png", b"not a PNG")], False)
+    manifest["entries"].append(manifest["entries"][1])
+    install([("manifest.json", json.dumps(manifest))] + files[1:], False)
+    manifest["entries"].pop()
+    manifest["entries"][1]["large"] = ["../different.png", "base.png"]
+    install([("manifest.json", json.dumps(manifest))] + files[1:], False)
+    assert art() == "3 0 1 255"
+print("Native ZIP categories, indexed text and PNG lookup, path/CRC validation, atomic fallback and restart persistence passed.")

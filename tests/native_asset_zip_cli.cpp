@@ -1,4 +1,5 @@
 #include "asset_pack.hpp"
+#include "asset_art.hpp"
 #include <iostream>
 #include <string_view>
 int main(int argc,char** argv){
@@ -13,6 +14,19 @@ int main(int argc,char** argv){
     if(command=="inspect"){
         std::cout<<!store.current().icons.empty()<<" "<<!store.current().sounds.empty()
                  <<" "<<store.current().icons.size()<<" "<<store.current().sounds.size()<<'\n';
+        return 0;
+    }
+    if(command=="art"){
+        pwx::platform::NativeWalkArt art;
+        pwx::Encounter companion{1,"Test",5};companion.form=1;
+        const auto& assets=store.current();
+        art.load(assets.sprites,assets.routes,1,companion,{});
+        const auto selected=art.selected();
+        const auto p=[](pwx::SpriteView view){
+            return view.valid()?static_cast<int>(view.pixels[0]):-1;
+        };
+        std::cout<<p(selected.companion.large[0])<<' '<<p(selected.companion.large[1])<<' '
+                 <<p(selected.companion.small[0])<<' '<<p(art.route())<<'\n';
         return 0;
     }
     if(command!="install"||argc!=4)return 2;
