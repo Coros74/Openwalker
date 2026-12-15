@@ -1,4 +1,4 @@
-"""Run native file/backup/plan checks using a disposable generated HGSS save."""
+"""Run native file/backup/transaction checks using a disposable generated HGSS save."""
 from pathlib import Path
 import subprocess
 import sys
@@ -12,4 +12,4 @@ if __name__ == "__main__":
         path.write_bytes(raw)
         subprocess.run([sys.argv[1], str(path)], check=True)
         assert path.read_bytes() == raw
-        print("Independent synthetic HGSS file unchanged after native backup and staged-plan checks.")
+        print("Independent synthetic HGSS file unchanged after native backup, interruption and recovery checks.")

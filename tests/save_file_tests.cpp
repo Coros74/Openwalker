@@ -1,5 +1,6 @@
 #include "pwx/host/save_file.hpp"
 #include "pwx/host/save_write_plan.hpp"
+#include "pwx/host/save_transaction.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -122,6 +123,117 @@ int main(int argc,char** argv){
         auto verified=createVerifiedHgssBackup(argv[1],*fixture,(temp.path/"native-backup").string(),error);
         check(verified&&readHgssSaveFile(*verified,error)==fixture,"verified native fixture backup");
         check(readHgssSaveFile(argv[1],error)==fixture,"synthetic source untouched");
+        // Each actual durable publication writes only a disposable copy.
+        // Fault at every chunk/flush/footer boundary and after exact readback.
+        auto journalRoot=temp.path/"journal";
+        auto txBackups=temp.path/"txn-backups";
+        const HgssRecipe recipe=HgssDepartureRecipe{{18,30},0};
+        auto token=[](unsigned i){auto suffix=std::to_string(i);return std::string(32-suffix.size(),'a')+suffix;};
+        unsigned boundaries=0;
+        for(unsigned stop=1;stop<=32;++stop){
+            const auto copy=temp.path/("copy-"+std::to_string(stop)+".sav");
+            writeFixture(copy,*fixture);
+            HgssTransaction tx{token(stop),copy.string(),journalRoot.string()};
+            check(prepareHgssTransaction(tx,txBackups.string(),*fixture,recipe,error),"prepare verified journal");
+            const auto journal=journalRoot/tx.id;
+            check(readHgssSaveFile(copy.string(),error)==fixture,"prepare leaves save unchanged");
+            check(!prepareHgssTransaction(tx,txBackups.string(),*fixture,recipe,error),"duplicate transaction ID rejected");
+            unsigned calls=0;
+            auto result=publishHgssTransaction(tx,error,[&](HgssWriteBoundary){return ++calls!=stop;});
+            if(result==HgssPublication::Committed){boundaries=calls;check(stop==calls+1,"interrupted each boundary");break;}
+            check(result==HgssPublication::Pending,"interruption remains pending");
+            auto current=readHgssSaveFile(copy.string(),error);
+            check(current&&compatibleHgssPartialWrite(*fixture,departure->image,*current),"interruption compatible with journal");
+            check(std::equal(current->begin()+0x40000,current->end(),fixture->begin()+0x40000),"prior active sector byte-for-byte unchanged");
+            auto active=previewHgss(current->data(),current->size(),error);
+            check(active&&(active->sector==1||*current==departure->image),"previous coherent sector remains readable");
+            check(!fs::exists(journal/"committed-0"),"no receipt before completion");
+            if(*current==departure->image){
+                // Simulate a torn receipt creation, then recover using a fresh
+                // immutable receipt file rather than overwriting it.
+                writeFixture(journal/"committed-0",{1,2,3});
+                writeFixture(copy,*fixture);
+                check(publishHgssTransaction(tx,error)==HgssPublication::Rejected,"torn receipt cannot reapply rolled-back save");
+                writeFixture(copy,departure->image);
+            }
+            check(publishHgssTransaction(tx,error)==HgssPublication::Committed,"resume pending transaction");
+            check(readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(departure->image),"exact native departure on disk");
+            check(publishHgssTransaction(tx,error)==HgssPublication::AlreadyCommitted,"commit receipt idempotent");
+            // If the game later advances, retry must not overwrite it.
+            auto changed=departure->image;changed[0x3ff00]^=1;writeFixture(copy,changed);
+            check(publishHgssTransaction(tx,error)==HgssPublication::AlreadyCommitted,"completed receipt never reapplies after game progress");
+            check(readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(changed),"post-commit changes preserved");
+        }
+        check(boundaries>=12,"all write boundaries exercised");
+
+        const auto conflictPath=temp.path/"conflict.sav";writeFixture(conflictPath,*fixture);
+        HgssTransaction conflict{token(100),conflictPath.string(),journalRoot.string()};
+        check(prepareHgssTransaction(conflict,txBackups.string(),*fixture,recipe,error),"prepare conflict fixture");
+        auto conflictDir=journalRoot/conflict.id;
+        auto mixed=*fixture;const auto range=depPlan->ranges[0];
+        std::copy_n(departure->image.begin()+range.offset,range.length,mixed.begin()+range.offset);
+        check(mixed!=*fixture,"partial fixture actually changed");
+        writeFixture(conflictPath,mixed);writeFixture(conflictDir/"intent-0",{1,2,3});
+        check(publishHgssTransaction(conflict,error)==HgssPublication::Rejected,"partial save without verified intention rejected");
+        check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(mixed),"unapproved partial untouched");
+        writeFixture(conflictPath,*fixture);
+        auto wrong=conflict;wrong.sourcePath=source.string();
+        check(publishHgssTransaction(wrong,error)==HgssPublication::Rejected,"wrong source identity rejected");
+        wrong=conflict;wrong.id=token(101);
+        check(publishHgssTransaction(wrong,error)==HgssPublication::Rejected,"wrong transaction ID rejected");
+        auto changedAfter=departure->image;changedAfter[4]^=1;
+        writeFixture(conflictDir/"after.sav",changedAfter);
+        check(publishHgssTransaction(conflict,error)==HgssPublication::Rejected,"tampered staged image rejected");
+        writeFixture(conflictDir/"after.sav",departure->image);
+        check(publishHgssTransaction(conflict,error,[](HgssWriteBoundary){return false;})==HgssPublication::Pending,"durable intent recorded");
+        mixed=*fixture;mixed[0x40000+4]^=1;writeFixture(conflictPath,mixed);
+        check(publishHgssTransaction(conflict,error)==HgssPublication::Rejected,"unrelated edit after intent rejected");
+        check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(mixed),"conflict after intent preserved");
+        writeFixture(conflictPath,*fixture);
+        // Half-written body and footer bytes, not just clean chunk boundaries,
+        // are also recoverable under the already durable intent.
+        mixed=*fixture;
+        for(unsigned i=0;i<3;++i){
+            const auto& r=depPlan->ranges[i];
+            std::copy_n(departure->image.begin()+r.offset,r.length,mixed.begin()+r.offset);
+        }
+        const auto footer=depPlan->ranges[3];
+        std::copy_n(departure->image.begin()+footer.offset,footer.length/2,mixed.begin()+footer.offset);
+        writeFixture(conflictPath,mixed);
+        check(publishHgssTransaction(conflict,error)==HgssPublication::Committed,"resumable after torn footer");
+        // Separate actual recovery then return, using real native staging.
+        HgssTransaction recover{token(102),conflictPath.string(),journalRoot.string()};
+        check(prepareHgssTransaction(recover,txBackups.string(),departure->image,HgssRecoveryRecipe{departure->binding},error),"prepare native recovery");
+        check(publishHgssTransaction(recover,error)==HgssPublication::Committed,"native recovery publishes");
+        check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(recovery->image),"recovery image matches native stage");
+        HgssTransaction departAgain{token(103),conflictPath.string(),journalRoot.string()};
+        auto again=stageHgssDeparture(recovery->image.data(),recovery->image.size(),{18,30},0,error);
+        check(again.has_value(),"new walk after recovery");
+        check(prepareHgssTransaction(departAgain,txBackups.string(),recovery->image,recipe,error),"prepare departure after recovery");
+        check(publishHgssTransaction(departAgain,error)==HgssPublication::Committed,"second departure");
+        HgssRewards rewards{};rewards.steps=500;rewards.watts=25;rewards.uncappedXp=true;rewards.friendshipRolls=2;
+        rewards.year=2026;rewards.month=12;rewards.day=15;
+        auto returned=stageHgssReturn(again->image.data(),again->image.size(),again->binding,rewards,error);
+        check(returned.has_value(),"real reward stage");
+        HgssTransaction finish{token(104),conflictPath.string(),journalRoot.string()};
+        check(prepareHgssTransaction(finish,txBackups.string(),again->image,HgssReturnRecipe{again->binding,rewards},error),"prepare return rewards");
+        check(publishHgssTransaction(finish,error)==HgssPublication::Committed,"verified native return");
+        check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(returned->image),"return matches native stage");
+        HgssTransaction fail{token(105),conflictPath.string(),journalRoot.string()};
+        check(!prepareHgssTransaction(fail,source.string(),returned->image,recipe,error),"backup storage failure prevents intent");
+        check(publishHgssTransaction(fail,error)==HgssPublication::Rejected,"incomplete prepare cannot publish");
+        HgssTransaction damaged{token(106),conflictPath.string(),journalRoot.string()};
+        auto isolatedBackup=temp.path/"isolated-backup";
+        check(prepareHgssTransaction(damaged,isolatedBackup.string(),returned->image,recipe,error),"prepare isolated backup");
+        auto backupDir=fs::directory_iterator(isolatedBackup)->path();
+        auto corrupt=returned->image;corrupt[4]^=1;writeFixture(backupDir/"original.sav",corrupt);
+        check(publishHgssTransaction(damaged,error)==HgssPublication::Rejected,"modified backup rejected");
+        writeFixture(backupDir/"original.sav",returned->image);
+        writeFixture(journalRoot/damaged.id/"ready",{0});
+        check(publishHgssTransaction(damaged,error)==HgssPublication::Rejected,"damaged ready record rejected");
+        check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(returned->image),"failed backup leaves source untouched");
+        check(readHgssSaveFile(argv[1],error)==fixture,"independent original synthetic fixture unchanged");
+
     }
-    std::cout<<"Read-only save I/O, exclusive verified backups and inactive-body/footer plan passed.\n";
+    std::cout<<"Read-only save I/O, exclusive verified backups, native publication and recovery passed.\n";
 }

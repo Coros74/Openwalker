@@ -484,3 +484,49 @@ an independently generated real HGSS-shaped fixture. Publication is
 simulated in memory: the old coherent sector remains selected until both
 new footers are applied, then the native departure and recovery match the
 exact staged images. The fixture is byte-for-byte untouched after backup.
+
+### Native durable SD/file transaction foundation
+
+The host-only `pwx/host/save_transaction.hpp` now exposes preparation and
+publication of locally staged native HGSS transactions. The caller chooses a
+unique 32–64 lowercase hex transaction ID and a local save path. It must
+authenticate the walk, lock concurrent operations, close the game, and obtain
+the appropriate confirmation. Preparation reruns the native departure, return
+or recovery recipe on the exact previewed image, creates a separate verified
+dated backup, and reserves an exclusive journal directory. It writes and
+flushes immutable before/after snapshots and a versioned recipe with the
+source, journal and backup paths and transaction ID. A matching ready record
+is required; a failed/incomplete preparation does not modify the save.
+
+Publication reconstructs the result with the original native recipe and
+validates both snapshots, the independent backup and marker, and the
+transaction identity. It opens only an existing, regular, exact-length raw
+save without truncation or creation. It rereads that descriptor, requires
+the exact original unless a matching durable commit intent exists, then
+writes only the inactive general and storage bodies, flushes them, writes the
+two footers, flushes and verifies the full image on the descriptor and by
+reopening the path. A separate verified completion record makes retries
+idempotent. Torn intent/completion records are never taken as valid and
+exclusive bounded numbered retries never overwrite them. A completed
+transaction never reapplies a write, even if the game has advanced.
+
+Recovery is conditional: only an existing matching journal authorizes a
+resume, and every source byte must match either its before or after value.
+Unrelated edits, missing/damaged snapshots or backups, and different
+transaction IDs or paths fail closed. **Pending after commit intent is not
+a cancellation**: finish or recover the same transaction before a new walk.
+Local journal files are private trusted host state, not network messages or
+cryptographic authentication; the transport must separately authenticate
+session/receipt data. POSIX desktop directories are flushed as well as file
+contents; native FAT32 and Windows use file flush/readback and exclusive
+creation, not rename-overwrite/hardlinks. This does not guarantee protection
+against arbitrary SD/controller failure, concurrent game writes or malicious
+local filesystem modification. The original independent backup is retained.
+
+Synthetic fixture tests deliberately interrupt every body chunk, flush,
+footer, and completed-write-before-receipt boundary, exercise a torn footer
+and receipt, reject conflicts and malformed preparation, and validate native
+departure, recovery and rewarded return. Physical SD card behavior still
+requires a hardware test. No write action is exposed in the 3DS preview
+interface yet; real remote transfer and its explicit host confirmation will
+be integrated separately.

@@ -1,4 +1,6 @@
 #include "pwx/host/save_file.hpp"
+#include "pwx/host/save_transaction.hpp"
+#include "pwx/host/save_write_plan.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -17,6 +19,8 @@ namespace {
 #ifdef _WIN32
 using Stat=struct _stat64;
 int readOpen(const char* p){return _open(p,_O_RDONLY|_O_BINARY|_O_NOINHERIT);}
+int rwOpen(const char* p){return _open(p,_O_RDWR|_O_BINARY|_O_NOINHERIT);}
+long long seekFile(int fd,std::size_t n){return _lseeki64(fd,static_cast<long long>(n),SEEK_SET);}
 int createOpen(const char* p){return _open(p,_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY|_O_NOINHERIT,_S_IREAD|_S_IWRITE);}
 int fileStat(int fd,Stat* s){return _fstat64(fd,s);}
 int pathStat(const char* p,Stat* s){return _stat64(p,s);}
@@ -30,6 +34,8 @@ int writeFile(int fd,const void* p,std::size_t n){return _write(fd,p,static_cast
 #else
 using Stat=struct stat;
 int readOpen(const char* p){return ::open(p,O_RDONLY|O_NONBLOCK);}
+int rwOpen(const char* p){return ::open(p,O_RDWR|O_NONBLOCK);}
+auto seekFile(int fd,std::size_t n){return lseek(fd,static_cast<off_t>(n),SEEK_SET);}
 int createOpen(const char* p){return ::open(p,O_WRONLY|O_CREAT|O_EXCL,0600);}
 int fileStat(int fd,Stat* s){return fstat(fd,s);}
 int pathStat(const char* p,Stat* s){return stat(p,s);}
@@ -151,5 +157,339 @@ std::optional<std::string> createVerifiedHgssBackup(const std::string& source,
         error="Could not flush backup completion marker. Original was not modified.";return std::nullopt;
     }
     error.clear();return backup;
+}
+
+namespace {
+using Bytes=std::vector<std::uint8_t>;
+constexpr std::size_t kMetaLimit=16384;
+struct Fd {
+    int value;
+    ~Fd(){if(value>=0)closeFile(value);}
+    bool close(){const int old=value;value=-1;return closeFile(old)==0;}
+};
+bool safePath(const std::string& s){
+    return !s.empty()&&s.size()<=4096&&std::all_of(s.begin(),s.end(),[](unsigned char c){return c>=32&&c!=127;});
+}
+bool validTransaction(const HgssTransaction& t){
+    return safePath(t.sourcePath)&&safePath(t.journalRoot)&&t.id.size()>=32&&t.id.size()<=64&&
+        std::all_of(t.id.begin(),t.id.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+}
+bool flushDirectory(const std::string& path){
+#if defined(_WIN32) || defined(__3DS__)
+    // FAT archive directory changes use filesystem service operations, and
+    // neither target exposes portable directory fsync. File flush/readback is
+    // still mandatory; no claim of surviving arbitrary media/controller loss.
+    (void)path;return true;
+#else
+    Fd fd{::open(path.c_str(),O_RDONLY|O_DIRECTORY)};
+    return fd.value>=0&&syncFile(fd.value)==0;
+#endif
+}
+std::optional<Bytes> readBounded(const std::string& path,std::size_t limit){
+    Fd fd{readOpen(path.c_str())};
+    Stat s{};
+    if(fd.value<0||fileStat(fd.value,&s)!=0||!regular(s)||s.st_size<0||
+       static_cast<std::uint64_t>(s.st_size)>limit)return std::nullopt;
+    Bytes bytes(static_cast<std::size_t>(s.st_size));
+    std::size_t n=0;
+    while(n<bytes.size()){
+        const auto got=readFile(fd.value,bytes.data()+n,std::min(kChunk,bytes.size()-n));
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0||static_cast<std::size_t>(got)>bytes.size()-n)return std::nullopt;
+        n+=static_cast<std::size_t>(got);
+    }
+    std::uint8_t extra{};
+    decltype(readFile(fd.value,&extra,1)) got;
+    do{got=readFile(fd.value,&extra,1);}while(got<0&&errno==EINTR);
+    if(got!=0||!fd.close())return std::nullopt;
+    return bytes;
+}
+bool writeVerified(const std::string& path,const Bytes& data){
+    return writeNewFile(path,data.data(),data.size())&&readBounded(path,data.size())==data;
+}
+void put(Bytes& out,std::uint32_t n){for(unsigned i=0;i<4;++i)out.push_back(static_cast<std::uint8_t>(n>>(8*i)));}
+void putString(Bytes& out,const std::string& s){put(out,static_cast<std::uint32_t>(s.size()));out.insert(out.end(),s.begin(),s.end());}
+void putVec(Bytes& out,const std::vector<unsigned>& v){put(out,static_cast<std::uint32_t>(v.size()));for(auto n:v)put(out,n);}
+void putBinding(Bytes& out,const HgssWalkBinding& b){
+    out.insert(out.end(),b.trainerIdentity.begin(),b.trainerIdentity.end());
+    out.insert(out.end(),b.originalPk4.begin(),b.originalPk4.end());
+    for(auto n:{b.original.box,b.original.slot,b.course,b.priorState,b.priorBox,b.priorCourse})put(out,n);
+    put(out,b.departureCounter);
+}
+struct Reader{
+    const Bytes& b;std::size_t pos=0;bool ok=true;
+    std::uint32_t number(){
+        if(b.size()-pos<4){ok=false;return 0;}
+        std::uint32_t n=0;for(unsigned i=0;i<4;++i)n|=std::uint32_t(b[pos++])<<(8*i);return n;
+    }
+    std::string str(){
+        auto n=number();if(n>4096||n>b.size()-pos){ok=false;return {};}
+        std::string v(b.begin()+pos,b.begin()+pos+n);pos+=n;return v;
+    }
+    template<std::size_t N> void array(std::array<std::uint8_t,N>& a){
+        if(N>b.size()-pos){ok=false;return;}
+        std::copy_n(b.begin()+pos,N,a.begin());pos+=N;
+    }
+    std::vector<unsigned> vec(unsigned max){
+        auto n=number();if(n>max){ok=false;return {};}
+        std::vector<unsigned> out;while(n--)out.push_back(number());return out;
+    }
+    HgssWalkBinding binding(){
+        HgssWalkBinding x{};array(x.trainerIdentity);array(x.originalPk4);
+        x.original={static_cast<unsigned>(number()),static_cast<unsigned>(number())};x.course=number();x.priorState=number();
+        x.priorBox=number();x.priorCourse=number();x.departureCounter=number();return x;
+    }
+};
+Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRecipe& recipe){
+    Bytes data;putString(data,"OPENWALKER-HGSS-TRANSACTION-1");putString(data,t.id);
+    putString(data,t.sourcePath);putString(data,t.journalRoot);putString(data,backup);
+    put(data,static_cast<std::uint32_t>(recipe.index()));
+    if(auto d=std::get_if<HgssDepartureRecipe>(&recipe)){
+        put(data,d->slot.box);put(data,d->slot.slot);put(data,d->course);
+    }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe))putBinding(data,r->binding);
+    else{
+        const auto& returned=std::get<HgssReturnRecipe>(recipe);
+        putBinding(data,returned.binding);const auto& reward=returned.rewards;
+        put(data,reward.steps);put(data,reward.watts);putVec(data,reward.items);putVec(data,reward.friendGifts);putVec(data,reward.captures);
+        put(data,reward.uncappedXp?1:0);put(data,reward.friendshipRolls?1:0);put(data,reward.friendshipRolls.value_or(0));
+        put(data,reward.encounterSeed);for(auto n:reward.natureStarts)put(data,n);
+        put(data,reward.year);put(data,reward.month);put(data,reward.day);
+    }
+    return data;
+}
+std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,std::string& backup){
+    Reader r{meta};
+    if(r.str()!="OPENWALKER-HGSS-TRANSACTION-1"||r.str()!=t.id||r.str()!=t.sourcePath||r.str()!=t.journalRoot)return std::nullopt;
+    backup=r.str();if(!safePath(backup))return std::nullopt;
+    HgssRecipe recipe;
+    switch(r.number()){
+        case 0:recipe=HgssDepartureRecipe{{static_cast<unsigned>(r.number()),static_cast<unsigned>(r.number())},static_cast<unsigned>(r.number())};break;
+        case 1:recipe=HgssRecoveryRecipe{r.binding()};break;
+        case 2:{
+            HgssReturnRecipe x{};x.binding=r.binding();auto& w=x.rewards;
+            w.steps=r.number();w.watts=r.number();w.items=r.vec(3);w.friendGifts=r.vec(10);w.captures=r.vec(3);
+            const auto uncapped=r.number(),hasRolls=r.number(),rolls=r.number();
+            if(uncapped>1||hasRolls>1||(!hasRolls&&rolls))return std::nullopt;
+            w.uncappedXp=uncapped!=0;if(hasRolls)w.friendshipRolls=rolls;
+            w.encounterSeed=r.number();for(auto& n:w.natureStarts)n=r.number();
+            w.year=r.number();w.month=r.number();w.day=r.number();recipe=std::move(x);break;
+        }
+        default:return std::nullopt;
+    }
+    if(!r.ok||r.pos!=meta.size()||encodeMeta(t,backup,recipe)!=meta)return std::nullopt;
+    return recipe;
+}
+std::optional<Bytes> replay(const Bytes& before,const HgssRecipe& recipe,std::string& error){
+    if(auto d=std::get_if<HgssDepartureRecipe>(&recipe)){
+        auto staged=stageHgssDeparture(before.data(),before.size(),d->slot,d->course,error);
+        if(staged)return std::move(staged->image);
+    }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe)){
+        auto staged=stageHgssRecovery(before.data(),before.size(),r->binding,error);
+        if(staged)return std::move(staged->image);
+    }else{
+        const auto& returned=std::get<HgssReturnRecipe>(recipe);
+        auto staged=stageHgssReturn(before.data(),before.size(),returned.binding,returned.rewards,error);
+        if(staged)return std::move(staged->image);
+    }
+    return std::nullopt;
+}
+bool verifiedBackup(const std::string& backup,const std::string& source,const Bytes& before){
+    auto slash=backup.find_last_of("/\\");
+    if(slash==std::string::npos||backup.substr(slash+1)!="original.sav")return false;
+    auto parent=backup.substr(0,slash);
+    std::string error;auto raw=readHgssSaveFile(backup,error);
+    const std::string marker="OPENWALKER-HGSS-VERIFIED-1\nsize=524288\nsource="+source+"\n";
+    return raw&&*raw==before&&readBounded(pathJoin(parent,"verified.txt"),kMetaLimit)==Bytes(marker.begin(),marker.end());
+}
+std::string parentDirectory(std::string path){
+    while(path.size()>1&&(path.back()=='/'||path.back()=='\\'))path.pop_back();
+    const auto slash=path.find_last_of("/\\");
+    if(slash==std::string::npos)return ".";
+    if(slash==0||path[slash-1]==':')return path.substr(0,slash+1);
+    return path.substr(0,slash);
+}
+bool syncBackup(const std::string& backup,const std::string& root){
+    auto slash=backup.find_last_of("/\\");
+    return slash!=std::string::npos&&flushDirectory(backup.substr(0,slash))&&flushDirectory(root)&&flushDirectory(parentDirectory(root));
+}
+// Numbered exclusive marker attempts avoid overwriting a torn marker after
+// interruption. Any marker containing exact immutable metadata is sufficient;
+// malformed marker files are never treated as authorization or a receipt.
+bool hasMarker(const std::string& dir,const std::string& name,const Bytes& meta){
+    for(unsigned i=0;i<16;++i)
+        if(readBounded(pathJoin(dir,name+std::to_string(i)),kMetaLimit)==meta)return true;
+    return false;
+}
+bool markerAttemptExists(const std::string& dir,const std::string& name){
+    for(unsigned i=0;i<16;++i){
+        Stat s{};
+        if(pathStat(pathJoin(dir,name+std::to_string(i)).c_str(),&s)==0||errno!=ENOENT)return true;
+    }
+    return false;
+}
+bool durableMarker(const std::string& dir,const std::string& name,const Bytes& meta){
+    for(unsigned i=0;i<16;++i){
+        const auto path=pathJoin(dir,name+std::to_string(i));
+        if(readBounded(path,kMetaLimit)!=meta)continue;
+        Fd fd{rwOpen(path.c_str())};
+        return fd.value>=0&&syncFile(fd.value)==0&&fd.close()&&flushDirectory(dir);
+    }
+    for(unsigned i=0;i<16;++i){
+        const auto path=pathJoin(dir,name+std::to_string(i));
+        Stat s{};if(pathStat(path.c_str(),&s)==0)continue;
+        if(errno!=ENOENT)return false;
+        if(writeVerified(path,meta))return flushDirectory(dir);
+        // An I/O failure is not authorization to proceed.
+        return false;
+    }
+    return false;
+}
+std::optional<Bytes> readDescriptor(int fd){
+    Stat s{};
+    if(fileStat(fd,&s)!=0||!regular(s)||s.st_size!=static_cast<decltype(s.st_size)>(kHgssSaveSize)||
+       seekFile(fd,0)!=0)return std::nullopt;
+    Bytes b(kHgssSaveSize);std::size_t n=0;
+    while(n<b.size()){
+        const auto got=readFile(fd,b.data()+n,std::min(kChunk,b.size()-n));
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0||static_cast<std::size_t>(got)>b.size()-n)return std::nullopt;
+        n+=static_cast<std::size_t>(got);
+    }
+    std::uint8_t extra{};decltype(readFile(fd,&extra,1)) got;
+    do{got=readFile(fd,&extra,1);}while(got<0&&errno==EINTR);
+    if(got!=0||fileStat(fd,&s)!=0||s.st_size!=static_cast<decltype(s.st_size)>(kHgssSaveSize))return std::nullopt;
+    return b;
+}
+bool writeRange(int fd,const Bytes& after,std::size_t offset,std::size_t length){
+    if(seekFile(fd,offset)!=static_cast<decltype(seekFile(fd,offset))>(offset))return false;
+    const auto end=offset+length;
+    while(offset<end){
+        auto n=writeFile(fd,after.data()+offset,end-offset);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0||static_cast<std::size_t>(n)>end-offset)return false;
+        offset+=static_cast<std::size_t>(n);
+    }
+    return true;
+}
+}
+bool prepareHgssTransaction(const HgssTransaction& t,const std::string& backupDirectory,
+    const Bytes& expected,const HgssRecipe& recipe,std::string& error){
+    error.clear();
+    if(!validTransaction(t)||!safePath(backupDirectory)||expected.size()!=kHgssSaveSize){
+        error="Invalid local transaction identity or path.";return false;
+    }
+    auto after=replay(expected,recipe,error);
+    if(!after||!makeHgssWritePlan(expected,*after,error))return false;
+    auto current=readHgssSaveFile(t.sourcePath,error);
+    if(!current||*current!=expected){error="Save changed since review.";return false;}
+    current.reset();
+    if(!ensureDirectory(t.journalRoot)){error="Cannot create the journal directory.";return false;}
+    auto dir=pathJoin(t.journalRoot,t.id);
+    if(mkDir(dir.c_str())!=0){error="Transaction already exists or cannot be reserved.";return false;}
+    auto backup=createVerifiedHgssBackup(t.sourcePath,expected,backupDirectory,error);
+    if(!backup||!verifiedBackup(*backup,t.sourcePath,expected)||!syncBackup(*backup,backupDirectory)){
+        error="Independent backup could not be durably verified.";return false;
+    }
+    auto meta=encodeMeta(t,*backup,recipe);
+    if(meta.size()>kMetaLimit||!writeVerified(pathJoin(dir,"before.sav"),expected)||
+       !writeVerified(pathJoin(dir,"after.sav"),*after)||!writeVerified(pathJoin(dir,"metadata"),meta)){
+        error="Journal snapshots could not be written and verified.";return false;
+    }
+    current=readHgssSaveFile(t.sourcePath,error);
+    if(!current||*current!=expected){error="Save changed during preparation.";return false;}
+    if(!writeVerified(pathJoin(dir,"ready"),meta)||!flushDirectory(dir)||!flushDirectory(t.journalRoot)||!flushDirectory(parentDirectory(t.journalRoot))){
+        error="Journal preparation did not complete.";return false;
+    }
+    error.clear();return true;
+}
+HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& error,const HgssWriteObserver& observe){
+    auto reject=[&](const char* why){error=why;return HgssPublication::Rejected;};
+    auto pending=[&](const char* why){error=why;return HgssPublication::Pending;};
+    auto boundary=[&](HgssWriteBoundary b){return !observe||observe(b);};
+    error.clear();
+    if(!validTransaction(t))return reject("Invalid transaction identity.");
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    auto meta=readBounded(pathJoin(dir,"metadata"),kMetaLimit);
+    if(!meta||readBounded(pathJoin(dir,"ready"),kMetaLimit)!=meta)return reject("Incomplete transaction preparation.");
+    std::string backup;
+    auto recipe=decodeMeta(*meta,t,backup);
+    if(!recipe)return reject("Transaction identity or recipe does not match.");
+    auto before=readHgssSaveFile(pathJoin(dir,"before.sav"),error);
+    auto after=readHgssSaveFile(pathJoin(dir,"after.sav"),error);
+    if(!before||!after||!verifiedBackup(backup,t.sourcePath,*before))return reject("Transaction backup or snapshots are missing or changed.");
+    auto calculated=replay(*before,*recipe,error);
+    if(!calculated||*calculated!=*after)return reject("Journal snapshots do not match the native transaction.");
+    calculated.reset();
+    auto plan=makeHgssWritePlan(*before,*after,error);
+    if(!plan)return reject("Invalid journal publication ranges.");
+    // A full readback after restart is not itself proof an earlier flush
+    // succeeded. Flush private journal and backup files again before intent.
+    auto flushExisting=[](const std::string& path){
+        Fd fd{rwOpen(path.c_str())};return fd.value>=0&&syncFile(fd.value)==0&&fd.close();
+    };
+    const auto backupParent=backup.substr(0,backup.find_last_of("/\\"));
+    if(!flushExisting(pathJoin(dir,"before.sav"))||!flushExisting(pathJoin(dir,"after.sav"))||
+       !flushExisting(pathJoin(dir,"metadata"))||!flushExisting(pathJoin(dir,"ready"))||
+       !flushExisting(backup)||!flushExisting(pathJoin(backupParent,"verified.txt"))||
+       !flushDirectory(backupParent)||!flushDirectory(parentDirectory(backupParent))||
+       !flushDirectory(parentDirectory(parentDirectory(backupParent)))||!flushDirectory(dir)||
+       !flushDirectory(t.journalRoot)||!flushDirectory(parentDirectory(t.journalRoot)))
+        return reject("Journal or backup flush failed.");
+    const bool intent=hasMarker(dir,"intent-",*meta);
+    if(hasMarker(dir,"committed-",*meta)){
+        if(!intent)return reject("Commit receipt lacks matching intent.");
+        if(!durableMarker(dir,"intent-",*meta)||!durableMarker(dir,"committed-",*meta))return pending("Receipt could not be flushed.");
+        error.clear();return HgssPublication::AlreadyCommitted;
+    }
+    // A torn receipt can only be created after full verified publication.
+    // If the game was rolled back afterwards, never reapply that transaction.
+    const bool receiptAttempt=markerAttemptExists(dir,"committed-");
+    Fd fd{rwOpen(t.sourcePath.c_str())};
+    if(fd.value<0)return reject("Cannot open the existing save for writing.");
+    auto current=readDescriptor(fd.value);
+    if(!current||(receiptAttempt&&*current!=*after)||(!intent&&*current!=*before)||
+       (intent&&!compatibleHgssPartialWrite(*before,*after,*current)))return reject("Save conflicts with the prepared transaction; no write performed.");
+    if(!durableMarker(dir,"intent-",*meta))return pending("Cannot durably record commit intent.");
+    if(!boundary(HgssWriteBoundary::Intent))return pending("Interrupted after recording commit intent.");
+    // Re-read after durable intent. Never compare only the file previously
+    // opened by path: the descriptor being written must still match.
+    current=readDescriptor(fd.value);
+    if(!current||(receiptAttempt&&*current!=*after)||(!intent&&*current!=*before)||!compatibleHgssPartialWrite(*before,*after,*current))return reject("Save changed before writing.");
+    if(*current!=*after){
+        current.reset();
+        for(unsigned i=0;i<2;++i){
+            const auto& range=plan->ranges[i];
+            for(std::size_t n=0;n<range.length;n+=kChunk){
+                if(!writeRange(fd.value,*after,range.offset+n,std::min(kChunk,range.length-n)))
+                    return pending("Inactive save body write incomplete.");
+                if(!boundary(HgssWriteBoundary::BodyChunk))return pending("Interrupted during inactive save body write.");
+            }
+        }
+        if(syncFile(fd.value)!=0)return pending("Inactive save bodies could not be flushed.");
+        if(!boundary(HgssWriteBoundary::BodiesFlushed))return pending("Interrupted before save footers.");
+        current=readDescriptor(fd.value);
+        if(!current||!compatibleHgssPartialWrite(*before,*after,*current))
+            return reject("Save conflict detected before footers; preserve journal and backup.");
+        for(unsigned i=0;i<2;++i){
+            const auto& r=plan->ranges[i];
+            if(!std::equal(after->begin()+r.offset,after->begin()+r.offset+r.length,current->begin()+r.offset))
+                return pending("Inactive body readback failed; no footers written.");
+        }
+        current.reset();
+        for(unsigned i=2;i<4;++i){
+            const auto& r=plan->ranges[i];
+            if(!writeRange(fd.value,*after,r.offset,r.length))return pending("Inactive save footer write incomplete.");
+            if(!boundary(HgssWriteBoundary::Footer))return pending("Interrupted during save footer write.");
+        }
+    }
+    if(syncFile(fd.value)!=0)return pending("Save image could not be flushed.");
+    current=readDescriptor(fd.value);
+    if(!current||*current!=*after||!fd.close())return pending("Save readback or close failed.");
+    // Reopen path after closing descriptor, detecting path replacement.
+    current=readHgssSaveFile(t.sourcePath,error);
+    if(!current||*current!=*after)return pending("Save path no longer matches the committed image.");
+    if(!boundary(HgssWriteBoundary::ImageFlushed))return pending("Interrupted before completion receipt.");
+    if(!durableMarker(dir,"committed-",*meta))return pending("Save verified but receipt not yet durable; retry same transaction.");
+    error.clear();return HgssPublication::Committed;
 }
 }
