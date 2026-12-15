@@ -67,9 +67,11 @@ void appendWrapped(std::string& frame,std::string_view text,std::size_t lines) {
         while(!text.empty()&&text.front()==' ')text.remove_prefix(1);
     }
 }
+constexpr int gridX=10, gridY=39, cellW=39, cellH=29, tileW=36, tileH=27;
 class SaveManager {
 public:
     explicit SaveManager(const BoxPreviewArt& art):art_(art){}
+    ~SaveManager(){setBoxDisplay(false);}
     bool run(const std::function<void(bool)>& music){
         refresh();
         while(aptMainLoop()){
@@ -77,9 +79,13 @@ public:
             const auto keys=hidKeysDown();
             if(keys&KEY_START)return false;
             if(keys&KEY_B){if(!back())return true;}
+            else if((keys&KEY_TOUCH)&&graphicalPage())handleTouch();
             else input(keys);
             if(music)music(page_==Page::Box||page_==Page::Course||page_==Page::Review);
-            render();
+            setBoxDisplay(graphicalPage());
+            if(page_==Page::Box)renderBox();
+            else if(boxDisplay_)renderRoutePanel();
+            else render();
             renderBoard();
             gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
         }
@@ -222,34 +228,176 @@ private:
             case Page::Review:break;
         }
     }
+    bool boxDisplay_=false;
+    void setBoxDisplay(bool enabled){
+        if(enabled==boxDisplay_)return;
+        boxDisplay_=enabled;
+        if(enabled){gfxSetScreenFormat(GFX_BOTTOM,GSP_BGR8_OES);gfxSetDoubleBuffering(GFX_BOTTOM,false);}
+        else consoleInit(GFX_BOTTOM,nullptr);
+        lastFrame_.clear();
+    }
+    bool graphicalPage() const {return page_==Page::Box||page_==Page::Course||page_==Page::Review;}
+    static constexpr std::size_t routeRows=6;
+    std::size_t routeStart()const{return course_>=routeRows?course_-routeRows+1:0;}
+    void handleTouch(){
+        touchPosition touch{};
+        hidTouchRead(&touch);
+        const int x=touch.px,y=touch.py;
+        if(page_!=Page::Box){
+            if(y>=192&&y<235){
+                if(x>=10&&x<110)back();
+                else if(page_==Page::Course&&x>=210&&x<310)input(KEY_A);
+            }else if(page_==Page::Course){
+                if(y<35&&x<53)input(KEY_DUP);
+                else if(y<35&&x>=267)input(KEY_DDOWN);
+                else if(x>=10&&x<310&&y>=38&&y<182&&(y-38)%24<22){
+                    const auto n=routeStart()+std::size_t((y-38)/24);
+                    if(n<courses_.size())course_=n;
+                }
+            }
+            return;
+        }
+        if(y>=5&&y<34){
+            if(x>=10&&x<52)input(KEY_L);
+            else if(x>=268&&x<310)input(KEY_R);
+            return;
+        }
+        if(y>=192&&y<235){
+            if(x>=10&&x<110)back();
+            else if(x>=249&&x<310)input(KEY_A);
+            return;
+        }
+        const int dx=x-gridX,dy=y-gridY;
+        if(dx<0||dy<0||dx>=6*cellW||dy>=5*cellH||dx%cellW>=tileW||dy%cellH>=tileH)return;
+        const auto selected=std::size_t(dy/cellH*6+dx/cellW);
+        slot_=selected;notice_.clear();
+    }
+    void renderBox(){
+        using namespace save_board;
+        constexpr Color teal{63,162,148},lightTeal{93,182,160},blue{43,111,187},blueLight{74,152,215};
+        u16 rows=0,cols=0;
+        const auto pixels=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,&rows,&cols);
+        if(!pixels || cols!=320 || rows!=240)return;
+        Canvas board{pixels,cols,rows};
+        board.rect(0,0,320,240,teal);
+        for(int y=0;y<240;y+=8)board.rect(0,y,320,3,lightTeal);
+        const auto button=[&](int x,int y,int w,int h,std::string_view label){
+            board.rect(x+2,y+2,w,h,navy);
+            board.rect(x,y,w,h,blue);
+            board.rect(x+2,y+2,w-4,4,blueLight);
+            board.text(x+(w-int(label.size())*8)/2,y+(h-10)/2,label,2,white);
+        };
+        button(10,5,42,29,"<");
+        button(268,5,42,29,">");
+        board.rect(59,5,202,29,blue);
+        board.rect(61,7,198,25,paper);
+        board.text(102,15,"PC BOX "+std::to_string(box_)+" / 18",2,ink);
+        board.rect(8,37,235,147,paper);
+        board.rect(245,38,65,146,gold);
+        board.rect(248,41,59,140,blue);
+        board.text(255,50,"SELECT",2,white);
+        board.text(257,77,"SLOT",2,white);
+        board.text(263,96,std::to_string(slot_+1),2,white);
+        for(std::size_t n=0;n<slots_.size();++n){
+            const int x=gridX+int(n%6)*cellW,y=gridY+int(n/6)*cellH;
+            if(n==slot_){
+                board.rect(x,y,tileW,tileH,{213,92,65});
+                board.rect(x+2,y+2,tileW-4,tileH-4,paper);
+            }
+            if(hasArt_[n]){
+                constexpr std::array<Color,4> palette{{paper,{190,205,173},{112,146,122},ink}};
+                for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
+                    const auto shade=static_cast<unsigned>(boxArt_[n][sy*kSmallWidth+sx]);
+                    if(shade<palette.size())board.rect(x+2+sx,y+sy,1,1,palette[shade]);
+                }
+            }else if(const auto* p=slots_[n])
+                board.text(x+2,y+8,p->egg?"EGG":"#"+std::to_string(p->species),2,ink);
+        }
+        button(10,192,100,43,"BACK");
+        button(249,192,61,43,"CHOOSE");
+        board.text(118,209,"A / TOUCH",2,navy);
+    }
+    void renderRoutePanel(){
+        using namespace save_board;
+        constexpr Color grass{26,206,135},dot{231,226,116},green{40,104,63},blue{43,111,187};
+        u16 rows=0,cols=0;
+        const auto pixels=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,&rows,&cols);
+        if(!pixels || cols!=320 || rows!=240)return;
+        Canvas board{pixels,cols,rows};
+        board.rect(0,0,320,240,grass);
+        for(int y=4;y<240;y+=8)
+            for(int x:{2,316})board.rect(x,y,3,3,dot);
+        const auto button=[&](int x,int y,int w,int h,std::string_view label){
+            board.rect(x+2,y+2,w,h,navy);
+            board.rect(x,y,w,h,blue);
+            board.text(x+(w-int(label.size())*8)/2,y+(h-10)/2,label,2,white);
+        };
+        board.rect(54,5,212,27,green);
+        board.text(68,14,page_==Page::Course?"UNLOCKED COURSES":"STROLL PREVIEW",2,white);
+        if(page_==Page::Course){
+            button(10,5,42,27,"UP");
+            button(268,5,42,27,"DOWN");
+            for(auto n=routeStart();n<std::min(courses_.size(),routeStart()+routeRows);++n){
+                const int y=38+int(n-routeStart())*24;
+                board.rect(10,y,300,22,n==course_?Color{218,70,52}:green);
+                board.rect(12,y+2,296,18,{32,142,115});
+                board.rect(13,y+3,294,2,{114,206,156});
+                board.text(18,y+6,display(preview_->routes[courses_[n]].name,35),2,white);
+            }
+            button(210,192,100,43,"PREVIEW");
+        }else{
+            board.rect(10,38,300,144,paper);
+            board.text(17,57,"YOUR SAVE WILL NOT CHANGE.",2,ink);
+            board.text(17,86,"THIS IS A PREVIEW OF THE",2,ink);
+            board.text(17,104,"SELECTED POKEMON AND ROUTE.",2,ink);
+            if(preview_->nativeCompanionPresent||preview_->nativeState>1){
+                board.text(17,123,"NATIVE WALKER SLOT IN USE",2,{165,57,45});
+                board.text(17,138,"OR UNKNOWN.",2,{165,57,45});
+            }
+            board.text(17,162,"PREVIEW ONLY. NO TRANSFER.",2,green);
+        }
+        button(10,192,100,43,"BACK");
+    }
     void renderBoard(){
         using namespace save_board;
         u16 rows=0,cols=0;
         const auto pixels=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&rows,&cols);
         if(!pixels || cols!=400 || rows!=240)return;
         Canvas board{pixels,cols,rows};
-        board.rect(0,0,400,240,deep);
-        for(int y=48;y<240;y+=12)board.rect(0,y,400,3,stripe);
+        if(page_==Page::Course||page_==Page::Review){
+            board.rect(0,0,400,240,{26,206,135});
+            for(int y=52;y<240;y+=8)
+                for(int x:{4,12,386,394})board.rect(x,y,3,3,{231,226,116});
+        }else{
+            board.rect(0,0,400,240,deep);
+            for(int y=48;y<240;y+=12)board.rect(0,y,400,3,stripe);
+        }
         board.rect(0,0,400,44,navy);
         board.rect(0,42,400,3,gold);
         board.text(20,14,"OPENWALKER",3,white);
         board.text(280,19,"READ ONLY",2,gold);
         if(page_==Page::Box){
-            board.text(23,56,"PC BOX "+std::to_string(box_)+" / 18",2,white);
-            for(std::size_t n=0;n<slots_.size();++n){
-                const int x=23+int(n%6)*60, y=77+int(n/6)*29;
-                board.rect(x,y,54,28,n==slot_?gold:stripe);
-                board.rect(x+2,y+2,50,24,slots_[n]?paper:navy);
-                if(hasArt_[n]){
-                    constexpr std::array<Color,4> palette{{paper,{190,205,173},{112,146,122},ink}};
-                    for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
-                        const auto shade=static_cast<unsigned>(boxArt_[n][sy*kSmallWidth+sx]);
-                        if(shade<palette.size())board.rect(x+11+sx,y+2+sy,1,1,palette[shade]);
-                    }
-                }else if(const auto* p=slots_[n])
-                    board.text(x+6,y+8,p->egg?"EGG":"#"+std::to_string(p->species),2,ink);
-                else board.text(x+8,y+8,std::to_string(n+1),2,muted);
+            constexpr Color pcField{100,155,144},pcLine{122,171,161};
+            board.rect(0,48,400,192,pcField);
+            for(int y=48;y<240;y+=6)board.rect(0,y,400,1,pcLine);
+            if(hasArt_[slot_]){
+                constexpr std::array<Color,4> palette{{pcField,{190,205,173},{112,146,122},ink}};
+                for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
+                    const auto shade=static_cast<unsigned>(boxArt_[slot_][sy*kSmallWidth+sx]);
+                    if(shade!=0&&shade<palette.size())board.rect(61+sx*2,97+sy*2,2,2,palette[shade]);
+                }
             }
+            if(const auto* p=slots_[slot_])board.text(26,154,display(p->name,20),2,white);
+            board.rect(201,68,177,105,deep);
+            for(int y=71;y<172;y+=25)board.rect(204,y,171,21,paper);
+            board.text(212,76,"BOX "+std::to_string(box_)+"  SLOT "+std::to_string(slot_+1),2,ink);
+            const auto* p=slots_[slot_];
+            board.text(212,101,p?(p->egg?"EGG":"LEVEL "+std::to_string(p->level)):"EMPTY SLOT",2,ink);
+            board.text(212,126,p?"SPECIES "+std::to_string(p->species):"NO POKEMON",2,ink);
+            board.text(212,151,p&&p->shiny?"SHINY":"READ ONLY",2,ink);
+            board.rect(13,193,374,33,gold);
+            board.rect(16,196,368,27,paper);
+            board.text(22,205,notice_.empty()?"WHICH POKEMON WILL YOU TAKE?":display(notice_,43),2,ink);
         }else{
             board.rect(23,67,354,133,gold);
             board.rect(26,70,348,127,paper);
@@ -267,8 +415,21 @@ private:
             }else if(!courses_.empty()){
                 const auto& route=preview_->routes[courses_[course_]];
                 board.text(39,117,display(route.name,40),2,ink);
-                if(pokemon_)board.text(39,147,display(pokemon_->name,28)+"  LV "+std::to_string(pokemon_->level),2,ink);
-                board.text(39,171,page_==Page::Review?"PREVIEW ONLY. NO TRANSFER.":"PICK AN UNLOCKED COURSE.",2,ink);
+                if(page_==Page::Review){
+                    board.text(39,147,display(pokemon_->name,28)+"  LV "+std::to_string(pokemon_->level),2,ink);
+                    board.text(39,171,"BOX "+std::to_string(pokemon_->position.box)+
+                        " / SLOT "+std::to_string(pokemon_->position.slot),2,ink);
+                }else{
+                    std::string lines;
+                    appendWrapped(lines,route.description,3);
+                    std::string_view rest=lines;
+                    for(int y=143;!rest.empty()&&y<=179;y+=17){
+                        const auto end=rest.find('\n');
+                        board.text(39,y,rest.substr(0,end),2,ink);
+                        if(end==rest.npos)break;
+                        rest.remove_prefix(end+1);
+                    }
+                }
             }
         }
     }
@@ -296,28 +457,6 @@ private:
             if(!preview_->invalidSlots.empty())
                 frame+="Invalid PC slots omitted: "+std::to_string(preview_->invalidSlots.size())+"\n";
             frame+="\nA: Browse PC boxes   B: Files\n";
-        }else if(page_==Page::Box){
-            frame+="PC Box "+std::to_string(box_)+"/"+std::to_string(pcBoxes)+"\n\n";
-            frame+="Slot "+std::to_string(slot_+1)+" / 30\n";
-            if(const auto* p=slots_[slot_]){
-                frame+=display(p->name,29)+(p->egg?" [Egg]":" Lv "+std::to_string(p->level))+'\n';
-                frame+="Species "+std::to_string(p->species)+'\n';
-            }else frame+="Empty or invalid slot\n";
-            frame+="\nD-pad: Move   L/R: Change box\nA: Choose   B: Save details\n";
-        }else if(page_==Page::Course){
-            frame+="Unlocked courses\n\n";
-            for(auto n=topRow(course_);n<std::min(courses_.size(),topRow(course_)+visibleRows);++n)
-                frame+=(n==course_?"> ":"  ")+display(preview_->routes[courses_[n]].name,36)+'\n';
-            frame+="\nUp/Down: Course   A: Preview   B: PC\n";
-        }else{
-            const auto& p=*pokemon_;
-            const auto& route=preview_->routes[courses_[course_]];
-            frame+=display(p.name)+" Lv "+std::to_string(p.level)+"\n";
-            frame+="Box "+std::to_string(p.position.box)+", slot "+std::to_string(p.position.slot)+"\n\n";
-            frame+=display(route.name)+'\n';appendWrapped(frame,route.description,6);
-            if(preview_->nativeCompanionPresent||preview_->nativeState>1)
-                frame+="\nNative walker slot in use/unknown.\n";
-            frame+="\nPreview only. No transfer or backup.\nB: Courses\n";
         }
         if(!notice_.empty()){frame+='\n';appendWrapped(frame,notice_,3);}
         frame+="\nSTART: Exit app\n";

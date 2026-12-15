@@ -13,11 +13,13 @@ create a backup, or initiate a transfer.
 2. Open a raw **512 KiB** HeartGold or SoulSilver save, not a save state.
    Check the game, trainer, boxed entries and unlocked-course count.
 3. Press **A** to open the PC. Use **L/R** to change boxes and the **D-pad** to
-   move through the actual 6×5 slot grid on the top screen. Imported walker sprites
-   are shown when available; species numbers serve as a fallback. The bottom
-   screen shows the selected entry’s name, species and level. Eggs are shown but cannot be selected.
+   move through the actual 6×5 slot grid on the bottom touch screen. Tap a slot
+   to highlight it, or tap the box arrows to change boxes. Imported walker
+   sprites are shown when available; species numbers serve as a fallback. The
+   top screen shows information for the current selection. Eggs are shown but cannot be selected.
    Invalid individual records are omitted and counted on the summary.
-4. Use **A** to preview a Pokémon and an unlocked course. If the native
+4. Use **A** or the on-screen confirmation control to choose a Pokémon,
+   then select an unlocked course with the directional buttons or touchscreen. If the native
    walker slot appears occupied or unknown, the preview warns about it.
    There is no departure button in this build. **B** returns one level at
    a time; at the SD root it returns to the walker.
@@ -43,5 +45,7 @@ The normal native app opens an unregistered empty walker on a fresh install.
 Steps and settings persist independently of any linked stroll. Opening the
 app never creates a demo Pokémon or grants unlinked route rewards. Old
 prototype demo files and genuine imported sessions are left intact; an old
-demo no longer appears as the active walker. Y opens the read-only save
+demo no longer appears as the active walker, including the oldest session
+format that omitted route artwork. Old demo settings migrate to idle without
+carrying over test rewards. Y opens the read-only save
 picker; X opens the optional synthetic Wi-Fi test; SELECT imports assets.

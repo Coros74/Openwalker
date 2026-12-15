@@ -64,6 +64,35 @@ int main(){
         "old demo hidden, only settings migrate");
     check(bytes(demoBase+".a")==oldProfile&&bytes(demoBase+".session.json")==oldDocument,
         "legacy demo preserved byte for byte");
+    // First-generation native sessions did not serialize any route art.
+    // The renderer nevertheless supplies its built-in route image.
+    const auto earlyDemoBase=(dir/"demo-no-art").string();
+    const auto earlyDemo=makeDemoSessionJson("hgss","0",course.route(),encounters,{});
+    LocalProfile early=fresh;
+    ProfileStore earlyStore(earlyDemoBase);
+    check(earlyStore.load(early)==LoadProfile::Missing,"early demo setup");
+    auto earlySession=prepareSession(early,false,earlyDemoBase.c_str(),nullptr,true,earlyDemo,error);
+    check(earlySession&&earlySession->view().sprites.route.valid(),"old demo without explicit route art");
+    WalkerGame earlyGame(earlySession->view());earlyGame.addSteps(2345);
+    early.walker=*earlyGame.checkpoint();early.walker.settings.contrast=7;
+    check(earlyStore.save(early),"early demo checkpoint");
+    const auto earlyCheckpoint=bytes(earlyDemoBase+".a");
+    write(earlyDemoBase+".assets.0","separate imported asset catalog");
+    start=openNativeWalker(earlyDemoBase,incoming,fresh,{},error);
+    check(start&&start->unregistered()&&start->profile.walker.settings.contrast==7&&
+        start->profile.walker.walk.totalSteps==0,"early demo retires while settings migrate");
+    check(bytes(earlyDemoBase+".a")==earlyCheckpoint&&
+        bytes(earlyDemoBase+".session.json")==earlyDemo&&
+        bytes(earlyDemoBase+".assets.0")=="separate imported asset catalog",
+        "early demo and imported assets remain byte-identical");
+    // A customized/manual document with the same labels is not a stock demo.
+    auto customized=earlyDemo;
+    customized.pop_back();customized+=",\"species_namespace\":\"custom\"}";
+    const auto customBase=(dir/"custom-demo-labels").string();
+    write(customBase+".session.json",customized);
+    start=openNativeWalker(customBase,incoming,fresh,{},error);
+    check(start&&!start->unregistered()&&start->session->document()==customized,
+        "do not retire a customized session based on demo labels alone");
     const std::string legacyBase=(dir/"legacy").string();
     ProfileStore legacyStore(legacyBase);
     LocalProfile legacy=fresh;

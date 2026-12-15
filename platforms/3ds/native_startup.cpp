@@ -8,8 +8,15 @@ bool exactDemo(const WalkSession& session){
     const auto v=session.view();
     if(session.transfer()||session.catalog()!="hgss"||v.trainerName!="DEMO"||
        v.companion.species!=1||v.companion.name!="DEMO POKEMON"||!v.walkingPokemon)return false;
+    // The first native session builds (before the placeholder art pack)
+    // wrote no route art. view() supplies default art for those documents,
+    // so regenerating with view().sprites.route alone never matches them.
+    // Keep byte-for-byte matching for both historical forms: a nickname or
+    // trainer label alone is not evidence that a session is disposable.
     return session.document()==makeDemoSessionJson(session.catalog(),session.routeId(),
-        v.route,v.encounters,v.sprites.route);
+        v.route,v.encounters,v.sprites.route) ||
+        session.document()==makeDemoSessionJson(session.catalog(),session.routeId(),
+        v.route,v.encounters,{});
 }
 std::unique_ptr<WalkSession> readIncoming(const std::string& path,std::string& error){
     auto* f=std::fopen(path.c_str(),"rb");

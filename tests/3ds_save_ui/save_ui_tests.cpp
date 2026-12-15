@@ -9,25 +9,52 @@ static constexpr std::array<u32,28> inputs(){
     std::array<u32,28> sequence{};
     for(unsigned i=1;i<=9;++i)sequence[i]=KEY_DDOWN;
     for(unsigned i=10;i<=18;++i)sequence[i]=KEY_DUP;
-    const u32 rest[]{KEY_A,KEY_A,KEY_DDOWN,KEY_DRIGHT,KEY_A,KEY_A,KEY_B,KEY_B,KEY_START};
+    const u32 rest[]{KEY_A,KEY_A,KEY_DDOWN,KEY_TOUCH,KEY_TOUCH,KEY_A,KEY_B,KEY_B,KEY_START};
     for(unsigned i=0;i<9;++i)sequence[19+i]=rest[i];
     return sequence;
 }
 static constexpr auto steps=inputs();
 static std::size_t step=0,frames=0;
 static std::array<u8,400*240*3> pixels;
+static std::array<u8,320*240*3> bottom;
+static unsigned switches=0,restores=0;
+void hidTouchRead(touchPosition* pos){*pos=step==24?touchPosition{270,211}:touchPosition{65,75};}
+void gfxSetDoubleBuffering(int screen,bool enabled){assert(screen==GFX_BOTTOM&&!enabled);}
+void gfxSetScreenFormat(int screen,int format){assert(screen==GFX_BOTTOM&&format==GSP_BGR8_OES);++switches;}
+void* consoleInit(int screen,void*){assert(screen==GFX_BOTTOM);++restores;return nullptr;}
 bool aptMainLoop(){return step<steps.size();}
 void hidScanInput(){}
 u32 hidKeysDown(){return steps[step++];}
 void gfxFlushBuffers(){}
-void gfxSwapBuffers(){++frames;}
+void gfxSwapBuffers(){
+    using namespace pwx::platform::save_board;
+    ++frames;
+    if(step==25){
+        std::array<u8,400*240*3> expected{};
+        Canvas top{expected.data(),400,240};
+        top.text(39,147,"Magnemite  LV 7",2,ink);
+        top.text(39,171,"BOX 1 / SLOT 8",2,ink);
+        unsigned found=0;
+        for(std::size_t i=0;i<expected.size();++i)
+            if(expected[i]){assert(expected[i]==pixels[i]);++found;}
+        assert(found>0);
+        std::array<u8,320*240*3> expectedBottom{};
+        Canvas lower{expectedBottom.data(),320,240};
+        lower.text(17,123,"NATIVE WALKER SLOT IN USE",2,{165,57,45});
+        lower.text(17,138,"OR UNKNOWN.",2,{165,57,45});
+        found=0;
+        for(std::size_t i=0;i<expectedBottom.size();++i)
+            if(expectedBottom[i]){assert(expectedBottom[i]==bottom[i]);++found;}
+        assert(found>0);
+    }
+}
 void gspWaitForVBlank(){}
 void consoleClear(){}
-u8* gfxGetFramebuffer(int,int,u16* h,u16* w){*h=240;*w=400;return pixels.data();}
+u8* gfxGetFramebuffer(int screen,int,u16* h,u16* w){*h=240;*w=screen==GFX_BOTTOM?320:400;return screen==GFX_BOTTOM?bottom.data():pixels.data();}
 namespace pwx::host{
 std::optional<std::vector<std::uint8_t>> readHgssSaveFile(const std::string& path,std::string&){assert(path=="sdmc:/00-Trial.SAV3");return std::vector<std::uint8_t>(kHgssSaveSize);}
 std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::string&){
- SavePreview p;p.game="SoulSilver";p.trainerName="Isaac";p.unlockedRoutes={1};p.routes.push_back({1,1,"Refreshing Field","A test field."});
+ SavePreview p;p.game="SoulSilver";p.trainerName="Isaac";p.nativeState=2;p.unlockedRoutes={1};p.routes.push_back({1,1,"Refreshing Field","A test field."});
  p.pokemon.push_back({{1,1},25,5,0,0,false,false,"Pikachu"});p.pokemon.push_back({{1,8},81,7,0,0,false,false,"Magnemite"});return p;
 }
 }
@@ -48,6 +75,8 @@ int main(){
     };
     assert(!pwx::platform::runSaveManager(art));
     assert(artLookups==2);
+    assert(switches==1&&restores==1);
+    assert(std::any_of(bottom.begin(),bottom.end(),[](auto x){return x!=0;}));
     assert(step==steps.size()&&frames==steps.size()-1);
     assert(std::any_of(pixels.begin(),pixels.end(),[](auto x){return x!=0;}));
 }
