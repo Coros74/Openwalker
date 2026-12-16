@@ -246,7 +246,13 @@ private:
     void setBoxDisplay(bool enabled){
         if(enabled==boxDisplay_)return;
         boxDisplay_=enabled;
-        if(enabled){gfxSetScreenFormat(GFX_BOTTOM,GSP_BGR8_OES);gfxSetDoubleBuffering(GFX_BOTTOM,false);}
+        if(enabled){
+            // Draw the complete RGB8 frame into the back buffer. A console
+            // uses one buffer, but drawing a graphical screen into that
+            // displayed buffer can expose partially painted frames.
+            gfxSetScreenFormat(GFX_BOTTOM,GSP_BGR8_OES);
+            gfxSetDoubleBuffering(GFX_BOTTOM,true);
+        }
         else consoleInit(GFX_BOTTOM,nullptr);
         lastFrame_.clear();
     }

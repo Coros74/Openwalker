@@ -16,12 +16,24 @@ static constexpr std::array<u32,28> inputs(){
 static constexpr auto steps=inputs();
 static std::size_t step=0,frames=0;
 static std::array<u8,400*240*3> pixels;
-static std::array<u8,320*240*3> bottom;
+using BottomFrame=std::array<u8,320*240*3>;
+static std::array<BottomFrame,2> bottom;
+static BottomFrame shownBeforeDraw;
+static bool doubleBuffered=false;
+static unsigned front=0,graphicalFrames=0,drawnBuffers=0;
 static unsigned switches=0,restores=0;
 void hidTouchRead(touchPosition* pos){*pos=step==24?touchPosition{270,211}:touchPosition{65,75};}
-void gfxSetDoubleBuffering(int screen,bool enabled){assert(screen==GFX_BOTTOM&&!enabled);}
+void gfxSetDoubleBuffering(int screen,bool enabled){
+    assert(screen==GFX_BOTTOM&&enabled);
+    doubleBuffered=enabled;
+    shownBeforeDraw=bottom[front];
+}
 void gfxSetScreenFormat(int screen,int format){assert(screen==GFX_BOTTOM&&format==GSP_BGR8_OES);++switches;}
-void* consoleInit(int screen,void*){assert(screen==GFX_BOTTOM);++restores;return nullptr;}
+void* consoleInit(int screen,void*){
+    assert(screen==GFX_BOTTOM);++restores;
+    doubleBuffered=false; // libctru's console restores its single-buffer mode
+    return nullptr;
+}
 bool aptMainLoop(){return step<steps.size();}
 void hidScanInput(){}
 u32 hidKeysDown(){return steps[step++];}
@@ -29,6 +41,14 @@ void gfxFlushBuffers(){}
 void gfxSwapBuffers(){
     using namespace pwx::platform::save_board;
     ++frames;
+    if(doubleBuffered){
+        // A full render must never modify the visible buffer before the swap.
+        assert(bottom[front]==shownBeforeDraw);
+        front^=1;
+        shownBeforeDraw=bottom[front];
+        drawnBuffers|=1u<<front;
+        ++graphicalFrames;
+    }
     if(step==25){
         std::array<u8,400*240*3> expected{};
         Canvas top{expected.data(),400,240};
@@ -44,13 +64,13 @@ void gfxSwapBuffers(){
         lower.text(17,138,"OR UNKNOWN.",2,{165,57,45});
         found=0;
         for(std::size_t i=0;i<expectedBottom.size();++i)
-            if(expectedBottom[i]){assert(expectedBottom[i]==bottom[i]);++found;}
+            if(expectedBottom[i]){assert(expectedBottom[i]==bottom[front][i]);++found;}
         assert(found>0);
     }
 }
 void gspWaitForVBlank(){}
 void consoleClear(){}
-u8* gfxGetFramebuffer(int screen,int,u16* h,u16* w){*h=240;*w=screen==GFX_BOTTOM?320:400;return screen==GFX_BOTTOM?bottom.data():pixels.data();}
+u8* gfxGetFramebuffer(int screen,int,u16* h,u16* w){*h=240;*w=screen==GFX_BOTTOM?320:400;return screen==GFX_BOTTOM?bottom[front^unsigned(doubleBuffered)].data():pixels.data();}
 namespace pwx::host{
 std::optional<std::vector<std::uint8_t>> readHgssSaveFile(const std::string& path,std::string&){assert(path=="sdmc:/00-Trial.SAV3");return std::vector<std::uint8_t>(kHgssSaveSize);}
 std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::string&){
@@ -76,7 +96,8 @@ int main(){
     assert(!pwx::platform::runSaveManager(art));
     assert(artLookups==2);
     assert(switches==1&&restores==1);
-    assert(std::any_of(bottom.begin(),bottom.end(),[](auto x){return x!=0;}));
+    assert(graphicalFrames>=2&&drawnBuffers==3&&!doubleBuffered);
+    assert(std::any_of(bottom[front].begin(),bottom[front].end(),[](auto x){return x!=0;}));
     assert(step==steps.size()&&frames==steps.size()-1);
     assert(std::any_of(pixels.begin(),pixels.end(),[](auto x){return x!=0;}));
 }
