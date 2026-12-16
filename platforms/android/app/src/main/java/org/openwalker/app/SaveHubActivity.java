@@ -478,7 +478,7 @@ public final class SaveHubActivity extends Activity {
             String name=mon.optBoolean("egg")?"Egg":mon.optString("name","Pokémon");
             String shiny=mon.optBoolean("shiny")?" · Shiny":"";
             detail.setText(name+(mon.optBoolean("egg")?"":"    Lv. "+mon.optInt("level")));
-            detailMeta.setText((mon.optBoolean("egg")?"Egg":"No. "+mon.optInt("species")+shiny)+" · Box "+(box+1)+", slot "+(slot+1));
+            detailMeta.setText((mon.optBoolean("egg")?"Egg":mon.optString("species_name","Unknown species")+shiny)+" · Box "+(box+1)+", slot "+(slot+1));
             boxPrompt.setText(mon.optBoolean("egg")?"Eggs cannot walk in authentic mode.":model.selectable(box,slot)?
                 "Take "+name+" on a stroll?":"No departure is available for this save.");
         }
@@ -499,7 +499,7 @@ public final class SaveHubActivity extends Activity {
         IconTile(int index,JSONObject mon,boolean bad){
             super(SaveHubActivity.this);this.index=index;this.mon=mon;this.bad=bad;icons=art.pokemon(mon);
             setContentDescription(bad?"Slot "+(index+1)+", invalid":mon==null?"Slot "+(index+1)+", empty":
-                    "Slot "+(index+1)+", "+(mon.optBoolean("egg")?"Egg":mon.optString("name")+", level "+mon.optInt("level")));
+                    "Slot "+(index+1)+", "+(mon.optBoolean("egg")?"Egg":mon.optString("name")+", "+mon.optString("species_name","Unknown species")+", level "+mon.optInt("level")));
             if(mon!=null){setFocusable(true);setClickable(true);setSoundEffectsEnabled(false);
                 setOnClickListener(v->{playSelection();slot=index;course=-1;routePage=0;updateSelection();});}
             allTiles.add(this);
@@ -656,6 +656,7 @@ public final class SaveHubActivity extends Activity {
         if(!model.selectable(box,slot)||route==null){showRoutes();return;}
         begin(Page.SUMMARY,"Walk options");
         body.addView(heading(mon.optString("name")+" · Lv. "+mon.optInt("level"),19));
+        body.addView(label(mon.optString("species_name","Unknown species"),15));
         body.addView(label(routeName(route)+" · "+(sendMode?"Send to another device":"Local walk"),16));
         body.addView(heading("Optional enhancements",16));
         body.addView(label("Leave everything off for the authentic experience.",13));
@@ -699,6 +700,7 @@ public final class SaveHubActivity extends Activity {
         companion.addView(portrait,new LinearLayout.LayoutParams(dp(68),dp(68)));
         LinearLayout detail=new LinearLayout(this);detail.setOrientation(LinearLayout.VERTICAL);
         detail.addView(heading(mon.optString("name","Pokémon")+" · Lv. "+mon.optInt("level"),17));
+        detail.addView(label(mon.optString("species_name","Unknown species"),14));
         detail.addView(label(routeName(route),14));
         companion.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
         body.addView(companion,new LinearLayout.LayoutParams(-1,-2));

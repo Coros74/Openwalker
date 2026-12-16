@@ -1,6 +1,7 @@
 #pragma once
 #include "walker_home_menu.hpp"
 #include <3ds.h>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,7 +38,8 @@ inline void textLines(const Canvas& c,std::string_view details,int y){
     }
 }
 inline void paint(std::string_view title,std::string_view details,const std::vector<std::string>& options,
-                  std::size_t selected,std::size_t offset=0,std::string_view code={}){
+                  std::size_t selected,std::size_t offset=0,std::string_view code={},
+                  std::string_view menuTitle="Wireless game saves"){
     // Keep the journal, warnings and pairing code on the large upper screen;
     // the lower screen is reserved for touch targets and selection.
     u16 h=0,w=0;
@@ -58,7 +60,7 @@ inline void paint(std::string_view title,std::string_view details,const std::vec
         const Canvas c{pixels,w,h};
         backdrop(c);
         home_ui::rounded(c,10,7,300,26,home_ui::border);
-        menuText(c,23,13,options.empty()?"Please wait...":"Wireless game saves",home_ui::whiteCard);
+        menuText(c,23,13,options.empty()?"Please wait...":menuTitle,home_ui::whiteCard);
         for(std::size_t i=offset;i<std::min(options.size(),offset+visibleRows);++i){
             const auto y=firstRow+int(i-offset)*pitch;
             home_ui::rounded(c,10,y,250,40,home_ui::border);
@@ -103,12 +105,14 @@ inline int input(u32 keys,std::size_t n,std::size_t& selected,std::size_t offset
     return keys&KEY_A?int(selected):-1;
 }
 inline std::size_t offsetFor(std::size_t selected){return selected>=visibleRows?selected-visibleRows+1:0;}
-inline int choose(std::string_view title,std::string_view details,const std::vector<std::string>& options,bool defaultCancel=false){
+inline int choose(std::string_view title,std::string_view details,const std::vector<std::string>& options,bool defaultCancel=false,
+                  std::string_view menuTitle="Wireless game saves",const std::function<void()>& pump={}){
     Graphics graphics;
     std::size_t selected=!defaultCancel||options.empty()?0:options.size()-1;
     while(aptMainLoop()){
         const auto offset=offsetFor(selected);
-        paint(title,details,options,selected,offset);
+        if(pump)pump();
+        paint(title,details,options,selected,offset,{},menuTitle);
         hidScanInput();const auto keys=hidKeysDown();
         if(keys&KEY_START)return -2;
         if(keys&KEY_B)return -1;

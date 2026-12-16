@@ -1,4 +1,5 @@
 #include "wireless_board.hpp"
+#include "return_journal.hpp"
 #include <cassert>
 #include <fstream>
 #include <vector>
@@ -64,4 +65,35 @@ int main(int argc,char** argv){
         }
     }
     assert(restores==8&&!buffered);
+    pwx::host::HgssReturn summary{};
+    summary.wattsAdded=20;summary.xpAdded=400;summary.oldLevel=12;summary.newLevel=12;
+    summary.captures.push_back({1,2});
+    pwx::WalkerCheckpoint checkpoint{};
+    checkpoint.walk.totalSteps=400;checkpoint.items[0]=4;checkpoint.peer.gifts[0]=5;
+    const auto details=pwx::platform::localReturnDetails(summary,checkpoint);
+    assert(details=="Close the game/emulator before saving.\nSteps: 400\nWatts added: 20\nEXP gained: 400\nLevels gained: 0\nCaught Pokemon: 1\nItems / gifts: 1 / 1\nA verified backup will be created.");
+    // No vertical-only scaling: the 5x7 menu glyph is approximately
+    // proportional, centered in its original line box.
+    std::array<u8,20*20*3> letter{};
+    Canvas canvas{letter.data(),20,20};
+    menuText(canvas,2,2,"E",Color{255,255,255});
+    int minX=20,minY=20,maxX=-1,maxY=-1;
+    for(int x=0;x<20;++x)for(int y=0;y<20;++y)if(letter[(x*20+19-y)*3]){
+        minX=std::min(minX,x);minY=std::min(minY,y);
+        maxX=std::max(maxX,x);maxY=std::max(maxY,y);
+    }
+    assert(minX==2&&maxX==7&&minY==4&&maxY==12);
+    unsigned pumps=0;
+    prepare({KEY_A});
+    assert(pwx::platform::reviewLocalReturn(summary,checkpoint,[&]{++pumps;})==1);
+    prepare({KEY_DUP,KEY_A});
+    assert(pwx::platform::reviewLocalReturn(summary,checkpoint,[&]{++pumps;})==0);
+    prepare({KEY_TOUCH});point={20,firstRow+12};
+    assert(pwx::platform::reviewLocalReturn(summary,checkpoint)==0);
+    prepare({KEY_B});
+    assert(pwx::platform::reviewLocalReturn(summary,checkpoint)==-1);
+    prepare({KEY_START});
+    assert(pwx::platform::reviewLocalReturn(summary,checkpoint)==-2);
+    assert(pumps==3&&restores==13&&!buffered);
+    assert(top.front()==0xce&&top.back()==0xce&&bottom.front()==0xce&&bottom.back()==0xce);
 }

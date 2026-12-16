@@ -16,6 +16,8 @@ public final class SavePickerModelSmoke {
         check(preview.mon(0,0)==null&&!preview.selectable(0,0),"empty slots cannot depart");
         check(preview.mon(0,1).getBoolean("egg")&&!preview.selectable(0,1),"authentic eggs are visible but cannot depart");
         check(preview.selectable(17,29)&&preview.mon(17,29).getInt("species")==25,"last slot maps to the actual Pokémon");
+        check(preview.mon(17,29).getString("name").equals("PIKA")&&
+              preview.mon(17,29).getString("species_name").equals("Pikachu"),"nickname and species are distinct picker labels");
         check(preview.route(0)!=null&&preview.route(1)!=null&&preview.route(22)!=null&&preview.route(2)==null,
               "only save-unlocked routes are selectable");
         check(java.util.Arrays.equals(normal,unchanged),"preview and selections never modify save bytes");

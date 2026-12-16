@@ -1,3 +1,4 @@
+#include "pwx/host/hgss_species.hpp"
 #include "pwx/host/save_preview.hpp"
 #include "pwx/hgss/routes.hpp"
 #include <algorithm>
@@ -239,6 +240,7 @@ std::string previewHgssJson(const std::uint8_t* data,std::size_t size) {
     for(const auto& m:s.pokemon){
         first=comma(out,first);out+='{';position(out,m.position);
         out+=",\"species\":";num(out,m.species);out+=",\"name\":";quote(out,m.name);
+        out+=",\"species_name\":";quote(out,hgssSpeciesName(m.species));
         out+=",\"level\":";num(out,m.level);out+=",\"form\":";num(out,m.form);
         out+=",\"gender\":";num(out,m.gender);out+=",\"shiny\":";flag(out,m.shiny);
         out+=",\"egg\":";flag(out,m.egg);out+='}';

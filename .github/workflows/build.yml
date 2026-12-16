@@ -42,7 +42,7 @@ jobs:
           python3 tests/check_3ds_picker_chime.py
           python3 tests/check_3ds_picker_music.py
           python3 tests/check_3ds_walker_home_menu.py
-          g++ -std=c++17 -Wall -Wextra -Werror -Itests/3ds_save_ui -Iplatforms/3ds tests/3ds_save_ui/wireless_board_tests.cpp -o build/3ds-wireless-board
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/3ds_save_ui -Iplatforms/3ds -Icore/include -Ihost/include tests/3ds_save_ui/wireless_board_tests.cpp -o build/3ds-wireless-board
           build/3ds-wireless-board
       - name: Verify native backup and publication plan on synthetic HGSS save
         run: |

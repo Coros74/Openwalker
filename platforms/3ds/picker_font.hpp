@@ -86,8 +86,11 @@ inline constexpr int menuAdvance=7;
 inline void menuText(const Canvas& board,int x,int y,std::string_view text,Color color) noexcept {
     for(const auto ch:text){
         const auto rows=menuGlyph(ch);
-        for(int row=0;row<7;++row)for(int col=0;col<5;++col)
-            if(rows[row]&(1u<<(4-col)))board.rect(x+col,y+row*2,1,2,color);
+        // Fit the 5x7 glyph into a nearly proportional 6x9 raster, with
+        // the same seven-pixel advance and the old 14-pixel line box.
+        // Scaling only Y produced unnaturally narrow, tall letters.
+        for(int row=0;row<9;++row)for(int col=0;col<6;++col)
+            if(rows[(2*row+1)*7/18]&(1u<<(4-(2*col+1)*5/12)))board.rect(x+col,y+2+row,1,1,color);
         x+=menuAdvance;
         if(x>=board.width)break;
     }

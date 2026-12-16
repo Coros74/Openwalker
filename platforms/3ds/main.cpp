@@ -11,6 +11,7 @@
 #include "walk_enhancements.hpp"
 #include "native_local.hpp"
 #include "native_progress.hpp"
+#include "return_journal.hpp"
 #endif
 #include "asset_import.hpp"
 #include "asset_music.hpp"
@@ -421,18 +422,6 @@ int main() {
     };
     setReceiveAvailable();
 #endif
-#if PWX_WITH_HGSS_DEMO
-    const auto confirm=[]{
-        while(aptMainLoop()){
-            hidScanInput();const auto key=hidKeysDown();
-            if(key&(KEY_B|KEY_START))return false;
-            if(key&KEY_A)return true;
-            gspWaitForVBlank();
-        }
-        return false;
-    };
-
-#endif
     pwx::platform::HomeMenu menu(PWX_WITH_HGSS_DEMO != 0,PWX_WITH_WIFI_TEST != 0);
     std::string menuNotice;
 #if PWX_WITH_HGSS_DEMO
@@ -608,9 +597,11 @@ int main() {
                 readSteps();
                 if(!save())return quitWithError("Cannot checkpoint the current walk.");
                 if(pendingRecovery){
-                    consoleClear();
-                    std::printf("A local transfer needs to resume.\nClose the game/emulator first.\n\nA: Resume  B: Keep pending\n");
-                    if(confirm()){
+                    const auto choice=pwx::platform::wireless_board::choose("Transfer recovery",
+                        "A local transfer needs to resume.\nClose the game/emulator first.\nNo new transfer will be started.",
+                        {"Resume transfer","Keep pending"},true,"Game saves");
+                    if(choice==-2)break;
+                    if(choice==0){
                         const pwx::platform::TransferProgress progress("Resuming your transfer...", "Checking the transfer journal and save.");
                         music.update(true);
                         changed=local.resume(error);
@@ -636,10 +627,11 @@ int main() {
                             return local.previewReturn(bytes,*checkpoint,details,notice);
                         }();
                         if(!summary){music.update(false);return false;}
-                        consoleClear();
-                        std::printf("Return to game\nClose the game/emulator first.\n\nWatts: %u    EXP: %u\nLevels gained: %u\nCaught Pokemon: %zu\n\nA: Return  B: Keep walking\n",
-                            summary->wattsAdded,summary->xpAdded,summary->newLevel-summary->oldLevel,summary->captures.size());
-                        if(!confirm()){music.update(false);notice.clear();return false;}
+                        const auto choice=pwx::platform::reviewLocalReturn(
+                            *summary,*checkpoint,[&]{music.update(true);});
+                        // Cancellation is a completed navigation action, not a
+                        // failed save selection. Return to the walker unchanged.
+                        if(choice!=0){music.update(false);notice.clear();return true;}
                         const pwx::platform::TransferProgress progress("Returning your Pokemon...", "Backing up and verifying the game save.");
                         changed=local.finish(path,bytes,*checkpoint,details,notice);
                         music.update(false);
