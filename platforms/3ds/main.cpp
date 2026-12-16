@@ -7,6 +7,7 @@
 #include "pwx/hgss/routes.hpp"
 #include "save_manager.hpp"
 #include "picker_chime.hpp"
+#include "picker_music.hpp"
 #include "walk_enhancements.hpp"
 #include "native_local.hpp"
 #include "native_progress.hpp"
@@ -24,7 +25,6 @@
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
-#include "wifi_pilot.hpp"
 #if PWX_WITH_HGSS_DEMO
 #include "native_remote_host.hpp"
 #endif
@@ -152,68 +152,6 @@ private:
     std::array<ndspWaveBuf,2> buffers_{};
 };
 
-class PickerMusic {
-public:
-    PickerMusic(std::string path,bool enabled):path_(std::move(path)),enabled_(enabled){}
-    ~PickerMusic(){stop();}
-    void update(bool playing){
-        if(!enabled_)return;
-        if(!playing){if(attempted_)stop();attempted_=false;return;}
-        if(!attempted_){attempted_=true;start();}
-        if(!file_)return;
-        for(unsigned j=0;j<buffers_.size();++j){
-            const auto i=next_;
-            auto& b=buffers_[i];
-            if(b.status!=NDSP_WBUF_FREE&&b.status!=NDSP_WBUF_DONE)break;
-            auto* out=pcm_+i*kFrames*2;
-            unsigned filled=0;
-            while(filled<kFrames){
-                if(frame_==info_.end){
-                    frame_=info_.begin;
-                    if(std::fseek(file_,info_.offset+frame_*info_.channels*2,SEEK_SET)){stop();return;}
-                }
-                const auto frames=std::min<unsigned>(kFrames-filled,info_.end-frame_);
-                if(std::fread(out+filled*info_.channels,info_.channels*2,frames,file_)!=frames){stop();return;}
-                frame_+=frames;filled+=frames;
-            }
-            b={};b.data_vaddr=out;b.nsamples=filled;
-            DSP_FlushDataCache(out,filled*info_.channels*2);
-            ndspChnWaveBufAdd(1,&b);
-            next_=(next_+1)%buffers_.size();
-        }
-    }
-private:
-    static constexpr unsigned kFrames=4096;
-    std::string path_;
-    bool enabled_=false,attempted_=false;
-    std::FILE* file_=nullptr;
-    std::int16_t* pcm_=nullptr;
-    pwx::platform::WaveInfo info_;
-    std::uint32_t frame_=0;
-    unsigned next_=0;
-    std::array<ndspWaveBuf,3> buffers_{};
-    void stop(){
-        if(pcm_)ndspChnWaveBufClear(1);
-        if(pcm_){linearFree(pcm_);pcm_=nullptr;}
-        if(file_){std::fclose(file_);file_=nullptr;}
-    }
-    void start(){
-        for(const auto& path:{path_,path_+".previous"}){
-            file_=std::fopen(path.c_str(),"rb");
-            if(file_&&pwx::platform::inspectPickerWave(file_,info_))break;
-            if(file_)std::fclose(file_);
-            file_=nullptr;
-        }
-        if(!file_)return;
-        pcm_=static_cast<std::int16_t*>(linearAlloc(kFrames*2*buffers_.size()*sizeof(std::int16_t)));
-        if(!pcm_||std::fseek(file_,info_.offset,SEEK_SET)){stop();return;}
-        buffers_={};next_=0;frame_=0;
-        ndspChnReset(1);
-        ndspChnSetFormat(1,info_.channels==2?NDSP_FORMAT_STEREO_PCM16:NDSP_FORMAT_MONO_PCM16);
-        ndspChnSetRate(1,static_cast<float>(info_.rate));
-        float mix[12]={0.55f,0.55f};ndspChnSetMix(1,mix);
-    }
-};
 #endif
 
 class ThreeDSController final : public pwx::Controller {
@@ -480,39 +418,19 @@ int main() {
         using pwx::platform::HomeAction;
         const auto keys=hidKeysDown();
         const bool noticeWasOpen=!menuNotice.empty();
-        const bool menuWasFocused=menu.focused;
         std::optional<HomeAction> action;
         if(noticeWasOpen){
-            if(keys&(KEY_A|KEY_B))menuNotice.clear();
+            if(keys&(KEY_A|KEY_B|KEY_Y))menuNotice.clear();
             if(keys&KEY_TOUCH){
                 touchPosition touch{};hidTouchRead(&touch);
                 if(touch.px>=118&&touch.px<202&&touch.py>=172&&touch.py<197)menuNotice.clear();
             }
         }else{
-            if(keys&KEY_SELECT)menu.focus(!menu.focused);
-            if(keys&KEY_B)menu.focus(false);
+            if(keys&KEY_DUP)menu.move(-1);
+            else if(keys&KEY_DDOWN)menu.move(1);
             if(keys&KEY_TOUCH){
                 touchPosition touch{};hidTouchRead(&touch);action=menu.touch(touch.px,touch.py);
-            }
-            if(menu.focused){
-                if(keys&KEY_DUP)menu.move(-1);
-                if(keys&KEY_DDOWN)menu.move(1);
-                if(keys&KEY_A)action=menu.action();
-            }
-            // Retain the familiar optional hardware shortcuts without
-            // putting a debug key legend on the screen.
-            if(!menu.focused&&!menuWasFocused&&!action){
-                if(keys&KEY_L)action=HomeAction::Case;
-#if PWX_WITH_WIFI_TEST
-                if(keys&KEY_X)action=HomeAction::WifiTest;
-#if PWX_WITH_HGSS_DEMO
-                if(keys&KEY_R)action=HomeAction::WirelessSaves;
-#endif
-#endif
-#if PWX_WITH_HGSS_DEMO
-                if(keys&KEY_Y)action=HomeAction::SaveManager;
-#endif
-            }
+            }else if(keys&KEY_Y)action=menu.action();
 #if PWX_WITH_HGSS_DEMO
             if(local.active()&&game->returnDestination()==pwx::ReturnDestination::LocalSave)
                 action=HomeAction::SaveManager;
@@ -520,8 +438,8 @@ int main() {
         }
         if(action==HomeAction::Exit)break;
         if(action){
-            menuNotice.clear();menu.focus(false);
-            // Existing source pickers and network diagnostics use libctru's
+            menuNotice.clear();
+            // Existing source pickers and wireless transfers use libctru's
             // console. Switch formats before entering and back on every exit.
             consoleInit(GFX_BOTTOM,nullptr);
         }
@@ -544,29 +462,17 @@ int main() {
             previous=osGetTime();readSteps();lastSample=previous;
             continue;
         }
-#if PWX_WITH_WIFI_TEST
-#if PWX_WITH_HGSS_DEMO
+#if PWX_WITH_WIFI_TEST && PWX_WITH_HGSS_DEMO
         if(action==HomeAction::WirelessSaves){
             if(!pwx::platform::runNativeRemoteHostMenu(current))break;
             beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
-        }
-#endif
-        if(action==HomeAction::WifiTest){
-            if (!pwx::platform::runWifiPilot()) break;
-            beginWalkerMenu();
-            const auto resumed=osGetTime();
-            // Resume the normal walker. The native pedometer still counts
-            // steps while the diagnostic is open.
-            previous=resumed;
-            readSteps();
-            lastSample=resumed;
-            continue;
         }
 #endif
 #if PWX_WITH_HGSS_DEMO
         if(action==HomeAction::SaveManager){
             bool changed=false;
             error.clear();
+            pwx::platform::PickerMusic music(assets.musicPath(),audio.available()&&game->settings().volume!=0);
             if(local.busy()){
                 readSteps();
                 if(!save())return quitWithError("Cannot checkpoint the current walk.");
@@ -574,8 +480,10 @@ int main() {
                     consoleClear();
                     std::printf("A local transfer needs to resume.\nClose the game/emulator first.\n\nA: Resume  B: Keep pending\n");
                     if(confirm()){
-                        pwx::platform::showTransferProgress("Resuming your transfer...", "Checking the transfer journal and save.");
+                        const pwx::platform::TransferProgress progress("Resuming your transfer...", "Checking the transfer journal and save.");
+                        music.update(true);
                         changed=local.resume(error);
+                        music.update(false);
                     }
                 }else{
                     const auto checkpoint=game->checkpoint();
@@ -591,15 +499,19 @@ int main() {
                     }
                     if(!pwx::platform::runSaveSourcePicker([&](const std::string& path,
                         const std::vector<std::uint8_t>& bytes,std::string& notice){
-                        pwx::platform::showTransferProgress("Preparing your stroll journal...", "Checking the selected game save.");
-                        auto summary=local.previewReturn(bytes,*checkpoint,details,notice);
-                        if(!summary)return false;
+                        auto summary=[&]{
+                            const pwx::platform::TransferProgress progress("Preparing your stroll journal...", "Checking the selected game save.");
+                            music.update(true);
+                            return local.previewReturn(bytes,*checkpoint,details,notice);
+                        }();
+                        if(!summary){music.update(false);return false;}
                         consoleClear();
                         std::printf("Return to game\nClose the game/emulator first.\n\nWatts: %u    EXP: %u\nLevels gained: %u\nCaught Pokemon: %zu\n\nA: Return  B: Keep walking\n",
                             summary->wattsAdded,summary->xpAdded,summary->newLevel-summary->oldLevel,summary->captures.size());
-                        if(!confirm()){notice.clear();return false;}
-                        pwx::platform::showTransferProgress("Returning your Pokemon...", "Backing up and verifying the game save.");
+                        if(!confirm()){music.update(false);notice.clear();return false;}
+                        const pwx::platform::TransferProgress progress("Returning your Pokemon...", "Backing up and verifying the game save.");
                         changed=local.finish(path,bytes,*checkpoint,details,notice);
+                        music.update(false);
                         if(!changed&&local.returning()){error=notice;return true;}
                         return changed;
                     }))break;
@@ -631,7 +543,6 @@ int main() {
                 return true;
             };
             {
-                PickerMusic music(assets.musicPath(),audio.available()&&game->settings().volume!=0);
                 NativePickerChime chime(audio.available(),game->settings().volume);
                 pwx::platform::SaveSelection selection;
                 if(startup->unregistered())selection=[&](const std::string& path,
@@ -640,15 +551,16 @@ int main() {
                     const auto target=pwx::platform::chooseWalkEnhancements(enhancements,
                         PWX_WITH_WIFI_TEST!=0,[&](bool playing){music.update(playing);});
                     if(target==pwx::platform::WalkTarget::Back)return false;
-                    pwx::platform::showTransferProgress("Preparing your selection...", "Saving the current walker state.");
-                    music.update(false);
-                    readSteps();
-                    if(!save()){notice="Cannot checkpoint the walker.";return false;}
+                    {
+                        const pwx::platform::TransferProgress progress("Preparing your selection...", "Saving the current walker state.");
+                        readSteps();
+                        if(!save()){notice="Cannot checkpoint the walker.";return false;}
+                    }
 #if PWX_WITH_WIFI_TEST
                     if(target==pwx::platform::WalkTarget::Wireless)
                         return pwx::platform::sendNativeWalk(current,assets.current(),path,bytes,box,slot,route,notice,enhancements);
 #endif
-                    pwx::platform::showTransferProgress("Preparing your stroll...", "Creating and verifying a save backup.\nSaving your Pokemon to the walker.");
+                    const pwx::platform::TransferProgress progress("Preparing your stroll...", "Creating and verifying a save backup.\nSaving your Pokemon to the walker.");
                     pwx::platform::NativeWalkArt art;
                     changed=local.depart(path,bytes,{box,slot},route,pwx::platform::localSeconds(),
                         svcGetSystemTick(),startup->profile,[&](const pwx::Encounter& mon,
@@ -674,7 +586,7 @@ int main() {
 #endif
         const auto wattsBefore=game->walkState().watts;
         bool input=false;
-        const bool menuConsumesInput=menu.focused||menuWasFocused||noticeWasOpen||(keys&KEY_TOUCH);
+        const bool menuConsumesInput=noticeWasOpen;
         if(!menuConsumesInput)
             while (const auto button = controller.poll()) { game->press(*button); input=true; }
         const auto now = osGetTime();

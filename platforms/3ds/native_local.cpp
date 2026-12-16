@@ -1,3 +1,4 @@
+#include "native_save_name.hpp"
 #include "native_local.hpp"
 #include "pwx/hgss/routes.hpp"
 #include <algorithm>
@@ -40,12 +41,6 @@ std::optional<std::string> readPrivate(const std::string& path){
     return bytes;
 }
 bool committed(host::HgssPublication p){return p==host::HgssPublication::Committed||p==host::HgssPublication::AlreadyCommitted;}
-bool testSlot(const std::string& path){
-    if(path.size()<5||path.back()<'1'||path.back()>'9')return false;
-    auto ext=path.substr(path.size()-5,4);
-    for(auto& c:ext)if(c>='A'&&c<='Z')c+=32;
-    return ext==".sav";
-}
 host::HgssRewards rewards(const WalkerCheckpoint& c,host::HgssRewards r,LocalWalkRules rules){
     r.steps=c.walk.totalSteps;r.watts=c.walk.watts;
     r.uncappedXp=rules.uncappedXp;
@@ -101,10 +96,10 @@ bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>
     const std::function<void(const Encounter&,const SessionEncounters&,unsigned,SelectedSessionArt&,SpriteView&)>& loadArt,
     std::string& error,const LocalWalkRules& rules){
     if(busy()||profileFilePresent(control())){error="A local walk is already pending.";return false;}
-    if(!testSlot(path)){error="Use a disposable .sav1-.sav9 copy.";return false;}
+    if(!nativeSaveSlot(path)){error="Choose a .sav or numbered .sav file.";return false;}
     auto preview=host::previewHgss(bytes.data(),bytes.size(),error);
     if(!preview)return false;
-    if(preview->language!=2){error="Local tests require an English save.";return false;}
+    if(preview->language!=2){error="Only English HGSS saves are supported.";return false;}
     auto stage=host::stageHgssDeparture(bytes.data(),bytes.size(),selected,courseId,error);
     const auto* course=hgss::course(courseId);
     if(!stage||!course)return false;
@@ -179,7 +174,7 @@ std::optional<host::HgssReturn> NativeLocal::previewReturn(const std::vector<std
 }
 bool NativeLocal::finish(const std::string& path,const std::vector<std::uint8_t>& bytes,
     const WalkerCheckpoint& checkpoint,const host::HgssRewards& details,std::string& error){
-    if(!active()||returning()||!testSlot(path)){error="Select a disposable matching .sav1-.sav9 file.";return false;}
+    if(!active()||returning()||!nativeSaveSlot(path)){error="Select the matching .sav or numbered .sav file.";return false;}
     auto d=host::inspectHgssDepartureJournal(*departure_,error);
     if(!d)return false;
     auto package=session(error);if(!package)return false;

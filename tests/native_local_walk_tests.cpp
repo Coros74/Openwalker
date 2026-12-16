@@ -7,8 +7,9 @@
 using namespace pwx;
 using namespace pwx::platform;
 int main(int argc,char** argv){
-    assert(argc==3);
-    const std::string root=argv[1], original=argv[2], save=root+"/Twilight.sav1";
+    assert(argc==4);
+    const std::string root=argv[1], original=argv[2], save=root+"/Twilight"+argv[3];
+    const std::string malformed=root+"/Twilight.sav12x";
     std::string error;
     auto initial=host::readHgssSaveFile(original,error);
     assert(initial);
@@ -16,7 +17,9 @@ int main(int argc,char** argv){
     LocalProfile idle;
     NativeLocal a(root);
     assert(a.read(error)&&!a.busy());
-    assert(!a.depart(original,*initial,{18,30},0,1337,80,idle,{},error));
+    {std::ofstream out(malformed,std::ios::binary);out.write(reinterpret_cast<const char*>(initial->data()),initial->size());}
+    assert(!a.depart(malformed,*initial,{18,30},0,1337,80,idle,{},error));
+    assert(!a.busy()&&host::readHgssSaveFile(malformed,error)==initial);
     const LocalWalkRules rules{true,true,true};
     if(!a.depart(save,*initial,{18,30},0,1337,81,idle,{},error,rules)){
         std::cerr<<error<<"\n";return 1;
@@ -56,6 +59,8 @@ int main(int argc,char** argv){
     auto outcome=host::stageHgssDeparture(preview->image.data(),preview->image.size(),preview->companion,0,error);
     auto originalCompanion=host::stageHgssDeparture(initial->data(),initial->size(),{18,30},0,error);
     assert(outcome&&originalCompanion&&outcome->companion.friendship>originalCompanion->companion.friendship);
+    assert(!b.finish(malformed,*staged,*checkpoint,details,error));
+    assert(b.active()&&host::readHgssSaveFile(malformed,error)==initial);
     assert(b.finish(save,*staged,*checkpoint,details,error));
     assert(!b.busy());
     assert(host::readHgssSaveFile(save,error)==preview->image);

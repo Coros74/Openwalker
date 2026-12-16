@@ -1,4 +1,5 @@
 #include "native_wireless.hpp"
+#include "wireless_board.hpp"
 #include "wifi_network.hpp"
 #include "pwx/transport/connection_pilot.hpp"
 #include <3ds.h>
@@ -27,6 +28,7 @@ public:
                 self.stop();
             }
         },this);
+        wireless_board::Graphics graphics;
         start();
         bool appOpen=true;
         while(aptMainLoop()){
@@ -35,20 +37,29 @@ public:
             if(keys&KEY_START){appOpen=false;break;}
             if((keys&KEY_B)&&(!task_||task_->mayLeave()))break;
             auto now=nowMs();
+            const auto stateId=task_?100:pilot_?static_cast<int>(pilot_->state()):-1;
+            const auto choices=options();
+            const bool same=stateId==lastState_&&choices==lastOptions_;
+            if(!same)selected_=0;
+            const auto offset=wireless_board::offsetFor(selected_);
+            const auto choice=same?wireless_board::input(keys,choices.size(),selected_,offset):-1;
+            const bool back=choice>=0&&std::size_t(choice)+1==choices.size()&&(!task_||task_->mayLeave());
+            if(back)break;
             if(task_){
+                const auto actions=task_->actions();
+                const auto action=choice>=0&&std::size_t(choice)<actions.size()?actions[choice].second:0;
                 pilot_->tick(now);
-                task_->tick(now,keys);
+                task_->tick(now,action);
             }else if(pilot_){
                 const auto before=pilot_->state();
                 if(before==PilotState::Browsing){
-                    if((keys&KEY_DUP)&&selected_)--selected_;
-                    if((keys&KEY_DDOWN)&&selected_+1<shown_.size())++selected_;
-                    if(keys&KEY_X){enterAddress();if(suspended_)break;now=nowMs();}
-                    else if((keys&KEY_A)&&selected_<shown_.size()){
-                        if(const auto e=endpointFor(shown_[selected_]))pilot_->connect(*e,now);
+                    if(choice>=0&&std::size_t(choice)==shown_.size()){
+                        enterAddress();if(suspended_)break;now=nowMs();
+                    }else if(choice>=0&&std::size_t(choice)<shown_.size()){
+                        if(const auto e=endpointFor(shown_[choice]))pilot_->connect(*e,now);
                     }
-                }else if(before==PilotState::Confirm&&(keys&KEY_A))pilot_->approve(now);
-                else if(before==PilotState::Error&&(keys&KEY_A))start();
+                }else if(before==PilotState::Confirm&&choice==0)pilot_->approve(now);
+                else if(before==PilotState::Error&&choice==0)start();
                 if(pilot_){
                     const auto state=pilot_->tick(now);
                     if(state==PilotState::Paired){
@@ -56,8 +67,8 @@ public:
                         if(!task_){stop();error_="Cannot start transfer. No new save changes made.";}
                     }else if(state==PilotState::Browsing)updateCandidates(now);
                 }
-            }else if(keys&KEY_A)start();
-            render();gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
+            }else if(choice==0)start();
+            render();
         }
         if(!aptMainLoop())appOpen=false;
         aptUnhook(&hook);stop();return appOpen;
@@ -67,7 +78,7 @@ private:
     ThreeDSWifi wifi_;std::unique_ptr<ConnectionPilot> pilot_;
     std::unique_ptr<NativeWirelessTask> task_;
     std::vector<Candidate> shown_;std::size_t selected_=0;
-    std::string error_,last_;bool suspended_=false,keyboard_=false;
+    std::string error_;std::vector<std::string> lastOptions_;int lastState_=-2;bool suspended_=false,keyboard_=false;
     void stop(){task_.reset();pilot_.reset();wifi_.close();shown_.clear();selected_=0;}
     void start(){
         stop();error_.clear();
@@ -79,48 +90,68 @@ private:
         else pilot_->startBrowse(a->ipv4,a->netmask,nowMs());
     }
     void enterAddress(){
-        stop();SwkbdState keyboard{};std::array<char,64> text{};
+        stop();consoleInit(GFX_BOTTOM,nullptr);SwkbdState keyboard{};std::array<char,64> text{};
         swkbdInit(&keyboard,SWKBD_TYPE_WESTERN,2,21);
         swkbdSetHintText(&keyboard,"IPv4 address or IPv4:port");
         keyboard_=true;const auto button=swkbdInputText(&keyboard,text.data(),text.size());keyboard_=false;
+        wireless_board::Graphics::enable();
         if(suspended_)return;
         start();
         if(pilot_&&button==SWKBD_BUTTON_CONFIRM)pilot_->connect(text.data(),nowMs());
     }
     void updateCandidates(std::uint64_t now){
-        std::optional<Candidate> old;if(selected_<shown_.size())old=shown_[selected_];
         shown_=pilot_->candidates(now);
-        if(old){const auto it=std::find_if(shown_.begin(),shown_.end(),[&](const Candidate& c){return c.ipv4==old->ipv4&&c.beacon.id==old->beacon.id;});if(it!=shown_.end())selected_=it-shown_.begin();}
-        selected_=shown_.empty()?0:std::min(selected_,shown_.size()-1);
+    }
+    std::vector<std::string> options() const {
+        std::vector<std::string> rows;
+        if(task_){
+            for(const auto& action:task_->actions())rows.push_back(action.first);
+        }else if(!pilot_||pilot_->state()==PilotState::Error)rows.push_back("Retry");
+        else if(pilot_->state()==PilotState::Browsing){
+            for(const auto& c:shown_){
+                const auto e=endpointFor(c);
+                rows.push_back(c.beacon.deviceName.substr(0,10)+(e?" "+formatEndpoint(*e):""));
+            }
+            rows.push_back("Enter IP address");
+        }else if(pilot_->state()==PilotState::Confirm)rows.push_back("Codes match");
+        if(!task_||task_->mayLeave())rows.push_back("Disconnect / Back");
+        return rows;
     }
     void render(){
-        std::string frame="OpenWalker / ";
-        frame+=purpose_==ReceivePurpose::Walk?"Send Pokemon\n\n":"Receive walk results\n\n";
-        if(task_)frame+=task_->display();
-        else if(!pilot_)frame+=error_+"\n\nA: Retry\n";
+        std::string details,codeText;
+        if(task_)details=task_->display();
+        else if(!pilot_)details=error_;
         else{
-            const auto state=pilot_->state();frame+=pilot_->message()+"\n";
-            if(state==PilotState::Error)frame+="\nA: Retry\n";
+            const auto state=pilot_->state();details=pilot_->message();
             if(state==PilotState::ReceiveWaiting){
-                if(const auto endpoint=pilot_->receiverEndpoint())frame+="\nThis 3DS: "+formatEndpoint(*endpoint)+"\n";
-                frame+="Use direct IP if discovery fails.\n";
-            }else if(state==PilotState::Browsing){
-                frame+="\nUp/Down: Select  A: Connect\nX: Enter IP address\n\n";
-                const auto start=selected_>=5?selected_-4:0;
-                for(auto n=start;n<std::min(shown_.size(),start+5);++n){
-                    frame+=(n==selected_?"> ":"  ")+shown_[n].beacon.deviceName+"\n";
-                    if(const auto e=endpointFor(shown_[n]))frame+="  "+formatEndpoint(*e)+"\n";
-                }
+                if(const auto endpoint=pilot_->receiverEndpoint())details+="\nThis 3DS: "+formatEndpoint(*endpoint);
+                details+="\nUse direct IP if discovery fails.";
             }else if(state==PilotState::Confirm||state==PilotState::WaitingPeer){
                 if(const auto code=pilot_->pairingCode()){
-                    frame+="\nCompare all six digits on both screens.\n\n";
-                    frame+=formatPairingCode(*code)+"\n";
-                    if(state==PilotState::Confirm)frame+="\nA: Codes match\n";
+                    codeText=formatPairingCode(*code);
+                    details="Compare all six digits on both screens.\n\n"+details;
                 }
             }
         }
-        frame+="\nB: Disconnect/back  START: Exit\n";
-        if(frame!=last_){consoleClear();std::printf("%s",frame.c_str());last_=std::move(frame);}
+        const auto rows=options();
+        const auto stateId=task_?100:pilot_?static_cast<int>(pilot_->state()):-1;
+        if(stateId!=lastState_||rows!=lastOptions_){
+            const bool browsing=pilot_&&!task_&&pilot_->state()==PilotState::Browsing;
+            std::optional<std::string> previous;
+            if(browsing&&stateId==lastState_&&selected_<lastOptions_.size())previous=lastOptions_[selected_];
+            selected_=(task_&&!task_->actions().empty()&&task_->mayLeave())||
+                      (!task_&&pilot_&&pilot_->state()==PilotState::Confirm)?rows.size()-1:0;
+            if(previous){
+                const auto it=std::find(rows.begin(),rows.end(),*previous);
+                if(it!=rows.end())selected_=it-rows.begin();
+                else selected_=rows.size()-2; // disappeared: select direct IP, not a different peer
+            }
+        }
+        lastState_=stateId;lastOptions_=rows;
+        selected_=rows.empty()?0:std::min(selected_,rows.size()-1);
+        const auto sel=selected_;
+        wireless_board::paint(purpose_==ReceivePurpose::Walk?"Send Pokemon":"Receive walk results",
+            details,rows,sel,wireless_board::offsetFor(sel),codeText);
     }
 };
 }

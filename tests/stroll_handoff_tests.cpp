@@ -583,7 +583,7 @@ int main(int argc,char** argv){
         check(hg::readHgssSaveFile(fixture.string(),error)==before,"independent fixture untouched");
         check(hg::readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image),"no duplicated native write");
         // The player's copy can be moved between departure and return.
-        const auto moved=copy.parent_path()/"moved.sav1";
+        const auto moved=copy.parent_path()/"moved.sav12";
         fs::rename(copy,moved);
         auto offer=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{}});
         check(offer.has_value(),"walker signs settled results");

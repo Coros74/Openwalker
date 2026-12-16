@@ -27,7 +27,12 @@ def main():
             if slot == 3:
                 continue
             files[f"{slot+1:02}-Other.sav{slot or ''}"] = b"other slot"
-        files.update({"98-Invalid.sav0": b"no", "99-Invalid.sav10": b"no"})
+        extra = {"11-Zero.sav0": "0", "12-Ten.sAv10": "10", "13-Twelve.SAV12": "12",
+                 "14-Long.sav18446744073709551616": "#", "15-Padded.sav0012": "0012"}
+        invalid = ("94-Invalid.sav-1", "95-Invalid.sav１２", "96-Invalid.sav10.bak",
+                   "97-Invalid.sav10x", "98-Invalid.sav+", "99-Invalid.sav12 ")
+        files.update({name: b"numbered save" for name in extra})
+        files.update({name: b"no" for name in invalid})
         for name, data in files.items():
             (sdcard / name).write_bytes(data)
         result = subprocess.run([str(executable)], cwd=tmp, check=True,
@@ -39,7 +44,10 @@ def main():
             expected = ("00-Trial.SAV3" if slot == 3
                         else f"{slot+1:02}-Other.sav{slot or ''}")
             assert f"[S{slot}] {expected}" in output, f"Missing save slot: {slot}"
-        assert "98-Invalid.sav0" not in output and "99-Invalid.sav10" not in output
+        listing = subprocess.check_output([str(executable), "list"], cwd=tmp, text=True)
+        for name, slot in extra.items():
+            assert f"[S{slot}] {name[:24]}" in listing
+        assert "Invalid.sav" not in listing
         assert {f.name: f.read_bytes() for f in sdcard.iterdir()} == files
         config = sdcard / "3ds" / "OpenWalker"
         config.mkdir(parents=True)

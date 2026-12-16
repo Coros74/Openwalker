@@ -1,0 +1,67 @@
+#include "wireless_board.hpp"
+#include <cassert>
+#include <fstream>
+#include <vector>
+
+using namespace pwx::platform::wireless_board;
+namespace {
+std::vector<u8> top(400*240*3+2,0xce),bottom(320*240*3+2,0xce);
+std::vector<u32> events;
+std::size_t next=0;
+unsigned restores=0,draws=0;
+bool buffered=false;
+touchPosition point{};
+void prepare(std::initializer_list<u32> keys){events=keys;next=0;}
+}
+bool aptMainLoop(){return next<events.size();}
+void hidScanInput(){}
+u32 hidKeysDown(){return events[next++];}
+void hidTouchRead(touchPosition* out){*out=point;}
+void gfxFlushBuffers(){assert(buffered);}
+void gfxSwapBuffers(){++draws;}
+void gspWaitForVBlank(){}
+void gfxSetScreenFormat(int screen,int format){assert(screen==GFX_BOTTOM&&format==GSP_BGR8_OES);}
+void gfxSetDoubleBuffering(int screen,bool enabled){assert(screen==GFX_BOTTOM);buffered=enabled;}
+void* consoleInit(int screen,void*){assert(screen==GFX_BOTTOM);buffered=false;++restores;return nullptr;}
+u8* gfxGetFramebuffer(int screen,int,u16* h,u16* w){
+    assert(buffered);
+    *h=240;
+    if(screen==GFX_TOP){*w=400;return top.data()+1;}
+    assert(screen==GFX_BOTTOM);*w=320;return bottom.data()+1;
+}
+int main(int argc,char** argv){
+    const std::vector<std::string> menu{"Receive returned Pokemon","Resume interrupted departure","Resume authorized return","Back"};
+    prepare({KEY_DDOWN,KEY_DDOWN,KEY_A});
+    assert(choose("Wireless game saves","Choose an option.",menu)==2);
+    prepare({KEY_X,KEY_Y,KEY_TOUCH});point={20,firstRow+pitch+12};
+    assert(choose("Wireless game saves","Choose an option.",menu)==1);
+    prepare({KEY_TOUCH,KEY_B});point={5,10};
+    assert(choose("Wireless game saves","Choose an option.",menu)==-1);
+    prepare({KEY_START});
+    assert(choose("Wireless game saves","Choose an option.",menu)==-2);
+    prepare({KEY_A});
+    assert(choose("Confirm","Keep the game CLOSED.",{"Commit","Cancel"},true)==1);
+    prepare({KEY_DUP,KEY_A});
+    assert(choose("Confirm","Keep the game CLOSED.",{"Commit","Cancel"},true)==0);
+    const std::vector<std::string> many{"1","2","3","4","5","6","7","8"};
+    prepare({KEY_TOUCH,KEY_A});point={290,195};
+    assert(choose("Discover","Choose a receiver.",many)==4);
+    assert(restores==7&&!buffered&&draws>0);
+    {
+        Graphics graphics;
+        paint("Receive walk results","Compare all six digits on both screens.",{"Codes match","Disconnect / Back"},1,0,"123 456");
+        assert(top.front()==0xce&&top.back()==0xce&&bottom.front()==0xce&&bottom.back()==0xce);
+        if(argc==2){
+            for(auto pair:{std::pair{&top,400},std::pair{&bottom,320}}){
+                std::ofstream file(std::string(argv[1])+std::to_string(pair.second)+".ppm",std::ios::binary);
+                file<<"P6\n"<<pair.second<<" 240\n255\n";
+                for(int y=0;y<240;++y)for(int x=0;x<pair.second;++x){
+                    const auto px=pair.first->data()+1+3*(x*240+239-y);
+                    const char rgb[]={static_cast<char>(px[2]),static_cast<char>(px[1]),static_cast<char>(px[0])};
+                    file.write(rgb,3);
+                }
+            }
+        }
+    }
+    assert(restores==8&&!buffered);
+}

@@ -21,6 +21,7 @@ static constexpr std::array<u32,35> inputs(){
     return sequence;
 }
 static std::vector<u32> steps;
+static bool listOnly=false;
 static bool nested=false;
 static std::size_t step=0,frames=0;
 static std::array<u8,400*240*3> pixels;
@@ -57,6 +58,7 @@ void gfxSwapBuffers(){
         drawnBuffers|=1u<<front;
         ++graphicalFrames;
     }
+    if(listOnly)return;
     if(!nested&&step==20){
         // The comma in WELCOME, TRAINER must be a comma, not the fallback '?'.
         assert(glyph(',')==(Glyph{0,0,0,2,4}));
@@ -64,8 +66,12 @@ void gfxSwapBuffers(){
     if(doubleBuffered&&!nested&&(step==21||step==27)){
         // Native pixels and high contrast cursor are independent of the opaque art.
         const int x=step==21?8:44,y=step==21?39:72;
-        const auto pointer=((x+33)*240+239-(y-6))*3;
-        assert(bottom[front][pointer]==66&&bottom[front][pointer+1]==57&&bottom[front][pointer+2]==40);
+        const auto tip=((x+25)*240+239-(y-1))*3;
+        assert(bottom[front][tip]==27&&bottom[front][tip+1]==18&&bottom[front][tip+2]==83);
+        const auto fill=((x+27)*240+239-(y-3))*3;
+        assert(bottom[front][fill]==49&&bottom[front][fill+1]==37&&bottom[front][fill+2]==220);
+        const auto spriteCorner=((x+33)*240+239-(y+1))*3;
+        assert(bottom[front][spriteCorner]==0&&bottom[front][spriteCorner+1]==0&&bottom[front][spriteCorner+2]==255);
         const auto center=((x+10)*240+239-(y+10))*3;
         assert(bottom[front][center]==0&&bottom[front][center+1]==0&&bottom[front][center+2]==255);
         const auto topCenter=(70*240+239-95)*3;
@@ -134,7 +140,12 @@ int main(int argc,char** argv){
             assert(path==(nested?"sdmc:/saves/00-Trial.SAV3":"sdmc:/00-Trial.SAV3"));
             return true;
         };
-        if(mode=="select"){
+        if(mode=="list"){
+            listOnly=true;
+            steps.assign(32,KEY_DDOWN);
+            steps.push_back(KEY_START);
+            assert(!pwx::platform::runSaveManager());
+        }else if(mode=="select"){
             // The application config folder sorts first, then saves.
             steps={KEY_DDOWN,KEY_A,KEY_A,KEY_B,KEY_START};
             assert(!pwx::platform::runSaveManager());
@@ -155,8 +166,9 @@ int main(int argc,char** argv){
     using namespace pwx::platform::save_board;
     using pwx::Button;
     using pwx::platform::walkerDirection;
-    assert(walkerDirection(KEY_DUP)==Button::Left);
-    assert(walkerDirection(KEY_DDOWN)==Button::Right);
+    assert(!walkerDirection(KEY_DUP));
+    assert(!walkerDirection(KEY_DDOWN));
+    assert(walkerDirection(KEY_DDOWN,Button::Left)==Button::Left);
     assert(walkerDirection(KEY_DLEFT)==Button::Left);
     assert(walkerDirection(KEY_DRIGHT)==Button::Right);
     assert(walkerDirection(KEY_DLEFT|KEY_DUP)==Button::Left);

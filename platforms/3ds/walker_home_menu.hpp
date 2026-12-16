@@ -6,7 +6,7 @@
 
 namespace pwx::platform {
 
-enum class HomeAction { SaveManager, WirelessSaves, ImportPack, Case, WifiTest, Exit };
+enum class HomeAction { SaveManager, WirelessSaves, ImportPack, Case, Exit };
 
 struct HomeEntry {
     HomeAction action;
@@ -15,9 +15,8 @@ struct HomeEntry {
 struct HomeMenu {
     // Keep capabilities explicit so a session-only build never offers a
     // save-manager operation that it cannot perform.
-    std::array<HomeEntry,6> entries{};
+    std::array<HomeEntry,5> entries{};
     unsigned count=0, first=0, selected=0;
-    bool focused=false;
     static constexpr unsigned visible=3;
     explicit HomeMenu(bool saves,bool wifi) {
         auto add=[&](HomeAction action,std::string_view title,std::string_view hint){
@@ -27,7 +26,6 @@ struct HomeMenu {
         if(saves&&wifi)add(HomeAction::WirelessSaves,"Wireless Game Saves","Receive or resume a transfer.");
         add(HomeAction::ImportPack,"Import Asset Pack","Customize sprites and sounds.");
         add(HomeAction::Case,"Walker Case","Choose your walker style.");
-        if(wifi)add(HomeAction::WifiTest,"Wi-Fi Connection","Test a wireless connection.");
         add(HomeAction::Exit,"Exit OpenWalker","Save and close the app.");
     }
     unsigned maxFirst()const{return count>visible?count-visible:0;}
@@ -41,14 +39,8 @@ struct HomeMenu {
         if(selected<first)first=selected;
         if(selected>=first+visible)first=selected-visible+1;
     }
-    void focus(bool value){focused=value;}
     HomeAction action()const{return entries[selected].action;}
     std::optional<HomeAction> touch(int x,int y){
-        if(y>=216&&y<240){
-            if(x>=10&&x<154)focus(false);
-            else if(x>=160&&x<310)focus(true);
-            return {};
-        }
         if(x>=270&&x<314){
             if(y>=10&&y<52)scroll(-1);
             else if(y>=166&&y<208)scroll(1);
@@ -129,7 +121,7 @@ inline void drawHomeMenu(const save_board::Canvas& c,const HomeMenu& menu,std::s
         const auto& entry=menu.entries[index];
         const int y=10+static_cast<int>(n)*68;
         rounded(c,10,y,250,62,border);
-        rounded(c,13,y+3,244,56,menu.focused&&menu.selected==index?green:aqua);
+        rounded(c,13,y+3,244,56,menu.selected==index?green:aqua);
         rounded(c,17,y+7,236,48,whiteCard);
         title(c,23,y+13,entry.title,darkText);
         menuText(c,23,y+35,entry.hint,darkText);
@@ -141,10 +133,9 @@ inline void drawHomeMenu(const save_board::Canvas& c,const HomeMenu& menu,std::s
     const int handle=102*std::min(menu.count,HomeMenu::visible)/menu.count;
     const int y=58+(menu.maxFirst()?(102-handle)*menu.first/menu.maxFirst():0);
     rounded(c,285,y,13,handle,aqua);
-    rounded(c,10,216,144,21,menu.focused?border:green);
-    rounded(c,160,216,150,21,menu.focused?green:border);
-    menuText(c,61,219,"Walker",whiteCard);
-    menuText(c,221,219,"Menu",whiteCard);
+    rounded(c,10,214,302,24,border);
+    c.text(18,216,"UP/DOWN: MENU   Y: SELECT",2,whiteCard);
+    c.text(18,228,"LEFT/RIGHT  A: WALKER",2,whiteCard);
     if(!message.empty())notice(c,message);
 }
 }

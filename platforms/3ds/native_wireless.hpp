@@ -3,6 +3,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
+#include <utility>
 #include <cstdint>
 namespace pwx::platform {
 #if PWX_WITH_WIFI_TEST
@@ -13,6 +15,7 @@ struct NativeWirelessTask {
     virtual ~NativeWirelessTask()=default;
     virtual void tick(std::uint64_t now,std::uint32_t keys)=0;
     virtual std::string display() const=0;
+    virtual std::vector<std::pair<std::string,std::uint32_t>> actions() const {return {};}
     // B normally disconnects without unwinding any durable commitment.
     virtual bool mayLeave() const noexcept {return true;}
 };

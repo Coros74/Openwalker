@@ -1,3 +1,4 @@
+#include "native_save_name.hpp"
 #include "picker_species.hpp"
 #include "save_manager.hpp"
 #include "save_preview_board.hpp"
@@ -84,12 +85,6 @@ void rememberPickerDirectory(const std::string& folder) {
         std::fclose(file);
     }
 }
-std::optional<unsigned> saveNumber(std::string_view name) {
-    if(name.size()>4 && name.substr(name.size()-4)==".sav")return 0;
-    if(name.size()>5 && name.substr(name.size()-5,4)==".sav" &&
-       name.back()>='1' && name.back()<='9')return unsigned(name.back()-'0');
-    return std::nullopt;
-}
 std::size_t topRow(std::size_t selected) {return selected>=visibleRows?selected-visibleRows+1:0;}
 void moveChoice(std::size_t& selected,std::size_t count,u32 keys) {
     if(!count){selected=0;return;}
@@ -173,7 +168,7 @@ private:
             if(stat(path->c_str(),&info)!=0)continue;
             const bool isFolder=S_ISDIR(info.st_mode);
             auto order=lowercase(name);
-            if(!isFolder && !(S_ISREG(info.st_mode)&&saveNumber(order)))continue;
+            if(!isFolder && !(S_ISREG(info.st_mode)&&nativeSaveSlot(name)))continue;
             entries_.push_back({std::move(name),std::move(order),isFolder});
             if(entries_.size()==maxEntries){truncated_=true;break;}
         }
@@ -378,14 +373,14 @@ private:
     }
     static void boxCursor(const save_board::Canvas& board,int x,int y){
         constexpr std::array<std::string_view,11> arrow{{
-            "........###", ".......#W#.", "......#W#..",
-            ".....#W#...", "....#W#....", "####W#.....",
-            "#WWW#......", "#WW#.......", "#W#........",
-            "#W#........", "##........."}};
+            "........##.", ".......#RR#", "......#RRR#",
+            ".....#RRR#.", "#..##RRR#..", "####RRR#...",
+            "#RRRRR#....", "#RRRRR##...", "#RRRRRRR#..",
+            "#RRR######.", "#####......"}};
         for(int row=0;row<int(arrow.size());++row)
             for(int col=0;col<int(arrow[row].size());++col){
                 const char c=arrow[row][col];
-                if(c!='.')board.rect(x+col,y+row,1,1,c=='#'?save_board::Color{40,57,66}:save_board::Color{255,255,255});
+                if(c!='.')board.rect(x+col,y+row,1,1,c=='#'?save_board::Color{83,18,27}:save_board::Color{220,37,49});
             }
     }
     void renderBox(){
@@ -431,7 +426,7 @@ private:
             else if(const auto* p=slots_[slot_])menuText(board,253,63,display(hgssSpeciesName(p->species),7),ink);
             boxCursor(board,283,43);
         }else if(header_)boxCursor(board,160,8);
-        else boxCursor(board,gridX+int(slot_%6)*cellW+25,gridY+int(slot_/6)*cellH-6);
+        else boxCursor(board,gridX+int(slot_%6)*cellW+25,gridY+int(slot_/6)*cellH-11);
         boxCard(board,2,210,239,29,surface);
         const auto prompt=notice_.empty()?"Which Pokemon will you take?":display(notice_,28);
         menuText(board,9,217,prompt,ink);
@@ -486,7 +481,7 @@ private:
             board.rect(10,38,300,144,paper);
             if(selected_&&!preview_->nativeCompanionPresent&&preview_->nativeState<=1){
                 board.text(17,56,"CLOSE YOUR GAME FIRST.",2,ink);
-                board.text(17,78,"USE A DISPOSABLE SAVE COPY.",2,ink);
+                board.text(17,78,"CLOSE THE EMULATOR TOO.",2,ink);
                 board.text(17,100,"A VERIFIED BACKUP IS MADE",2,ink);
                 board.text(17,118,"BEFORE THE SAVE CHANGES.",2,ink);
                 if(!notice_.empty())board.text(17,149,display(notice_,44),1,{165,57,45});
@@ -579,12 +574,16 @@ private:
             for(auto n=topRow(entry_);n<std::min(entries_.size(),topRow(entry_)+visibleRows);++n){
                 const auto& item=entries_[n];
                 frame+=(n==entry_?"> ":"  ");
-                frame+=item.folder?"[Dir] ":"[S"+std::to_string(*saveNumber(item.order))+"] ";
+                if(item.folder)frame+="[Dir] ";
+                else{
+                    const auto slot=*nativeSaveSlot(item.name);
+                    frame+="[S"+(slot.empty()?std::string("0"):slot.size()<=4?std::string(slot):std::string("#"))+"] ";
+                }
                 frame+=display(item.name,30)+'\n';
             }
             if(entries_.empty()&&notice_.empty())frame+="No folders or saves here.\n";
             if(truncated_)frame+="Listing limited in this folder.\n";
-            frame+="\nUp/Down: Select   A: Open\nB: Parent/Back   X: SD root   Y: Reload\nS0: .sav   S1-S9: TWiLight save slot\n";
+            frame+="\nUp/Down: Select   A: Open\nB: Parent/Back   X: SD root   Y: Reload\nS0: .sav   S#: numbered save slot\n";
         }else if(page_==Page::Summary){
             frame+=display(filename_)+"\n";
             frame+=display(preview_->game+" / "+preview_->trainerName)+"\n";
