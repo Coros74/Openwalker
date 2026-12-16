@@ -1,5 +1,6 @@
 #include "native_remote_host.hpp"
 #include "native_wireless.hpp"
+#include "native_progress.hpp"
 #include "asset_art.hpp"
 #include "../common/system_clock.hpp"
 #include "pwx/host/native_departure.hpp"
@@ -49,6 +50,7 @@ public:
     void tick(std::uint64_t now,std::uint32_t keys) override{
         if(exchange_.state()==DepartureState::ReviewCommit){
             if(keys&KEY_A)exchange_.commitDeparture([&](const std::string& id,const std::string& hash){
+                showTransferProgress("Sending your Pokemon...", "Updating and verifying the game save.");
                 const auto result=commitNativeDeparture(store_,journalRoot(root_),id,hash,error_);
                 return result==HgssPublication::Committed||result==HgssPublication::AlreadyCommitted;
             },now);
@@ -81,6 +83,7 @@ public:
         if(state_==State::Complete||state_==State::Failed)return;
         if(state_==State::Review&&(keys&KEY_A)){
             if(!host_||!offer_){state_=State::Failed;return;}
+            showTransferProgress("Returning your Pokemon...", "Backing up and verifying the game save.");
             auto receipt=commitNativeReturn(*host_,*offer_,journalRoot(root_),root_+"/backup",review_?&*review_:nullptr,error_);
             if(!receipt||!channel_.queue(*receipt,now)){state_=State::Failed;return;}
             state_=State::Sending;
@@ -99,8 +102,10 @@ public:
         host_=*store.current();offer_=std::move(*msg);
         const auto t=std::time(nullptr);const auto* date=std::localtime(&t);
         NativeReturnDate day{};if(date){day.year=static_cast<unsigned>(date->tm_year+1900);day.month=static_cast<unsigned>(date->tm_mon+1);day.day=static_cast<unsigned>(date->tm_mday);}
-        if(!source_.empty())review_=reviewNativeReturn(*host_,*offer_,journalRoot(root_),source_,reviewed_,day,error_);
-        else error_="Resume only; no new save selected.";
+        if(!source_.empty()){
+            showTransferProgress("Preparing your stroll journal...", "Checking the selected game save.");
+            review_=reviewNativeReturn(*host_,*offer_,journalRoot(root_),source_,reviewed_,day,error_);
+        }else error_="Resume only; no new save selected.";
         state_=State::Review;
     }
     std::string display()const override{
@@ -182,6 +187,7 @@ bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const 
     const std::vector<std::uint8_t>& reviewed,unsigned box,unsigned slot,unsigned courseId,std::string& error){
     if(!disposable(source)){error="Choose a disposable .sav1-.sav9 copy.";return false;}
     if(!confirm("Send Pokemon using Wi-Fi.\n\nClose the game or emulator first.\nUse a disposable save copy for testing.\nA verified backup will be created."))return false;
+    showTransferProgress("Preparing your Pokemon...", "Creating and verifying a save backup.");
     if(!makeFolder(hostRoot(root))){error="Cannot open wireless journal directory.";return false;}
     // Preview the very same immutable image; the real staging function
     // reopens and revalidates it before reserving its backup and journal.

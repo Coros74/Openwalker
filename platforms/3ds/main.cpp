@@ -7,6 +7,7 @@
 #include "pwx/hgss/routes.hpp"
 #include "save_manager.hpp"
 #include "native_local.hpp"
+#include "native_progress.hpp"
 #endif
 #include "asset_import.hpp"
 #include "asset_music.hpp"
@@ -432,7 +433,10 @@ int main() {
                 if(!local.active()||local.returning()){
                     consoleClear();
                     std::printf("A local transfer needs to resume.\nClose the game/emulator first.\n\nA: Resume  B: Keep pending\n");
-                    if(confirm())changed=local.resume(error);
+                    if(confirm()){
+                        pwx::platform::showTransferProgress("Resuming your transfer...", "Checking the transfer journal and save.");
+                        changed=local.resume(error);
+                    }
                 }else{
                     const auto checkpoint=game->checkpoint();
                     if(!checkpoint){
@@ -447,12 +451,14 @@ int main() {
                     }
                     if(!pwx::platform::runSaveSourcePicker([&](const std::string& path,
                         const std::vector<std::uint8_t>& bytes,std::string& notice){
+                        pwx::platform::showTransferProgress("Preparing your stroll journal...", "Checking the selected game save.");
                         auto summary=local.previewReturn(bytes,*checkpoint,details,notice);
                         if(!summary)return false;
                         consoleClear();
                         std::printf("Return to game\nClose the game/emulator first.\n\nWatts: %u    EXP: %u\nLevels gained: %u\nCaught Pokemon: %zu\n\nA: Return  B: Keep walking\n",
                             summary->wattsAdded,summary->xpAdded,summary->newLevel-summary->oldLevel,summary->captures.size());
                         if(!confirm()){notice.clear();return false;}
+                        pwx::platform::showTransferProgress("Returning your Pokemon...", "Backing up and verifying the game save.");
                         changed=local.finish(path,bytes,*checkpoint,details,notice);
                         if(!changed&&local.returning()){error=notice;return true;}
                         return changed;
@@ -482,6 +488,7 @@ int main() {
                 pwx::platform::SaveSelection selection;
                 if(startup->unregistered())selection=[&](const std::string& path,
                     const std::vector<std::uint8_t>& bytes,unsigned box,unsigned slot,unsigned route,std::string& notice){
+                    pwx::platform::showTransferProgress("Preparing your selection...", "Saving the current walker state.");
                     music.update(false);
                     readSteps();
                     if(!save()){notice="Cannot checkpoint the walker.";return false;}
@@ -496,6 +503,7 @@ int main() {
                     }
                     if(!aptMainLoop())return false;
 #endif
+                    pwx::platform::showTransferProgress("Preparing your stroll...", "Creating and verifying a save backup.\nSaving your Pokemon to the walker.");
                     pwx::platform::NativeWalkArt art;
                     changed=local.depart(path,bytes,{box,slot},route,pwx::platform::localSeconds(),
                         svcGetSystemTick(),startup->profile,[&](const pwx::Encounter& mon,
