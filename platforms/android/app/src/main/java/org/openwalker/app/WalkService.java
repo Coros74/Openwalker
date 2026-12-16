@@ -35,15 +35,22 @@ public final class WalkService extends Service implements SensorEventListener {
         }
         if (running) return START_NOT_STICKY;
         int wireless=WifiWalkActivity.state(this);
-        if(wireless==WifiWalkActivity.FROZEN||wireless==WifiWalkActivity.DAMAGED){
+        if(wireless!=WifiWalkActivity.IDLE&&wireless!=WifiWalkActivity.ACTIVE){
             status="Wireless transfer pending";stopSelf();return START_NOT_STICKY;
         }
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
-            if(journal.pending()||journal.phase().equals("complete")){
+            if(!WalkLifecycle.canTrack(journal.phase(),wireless)){
                 status="Local transfer pending or finished";stopSelf();return START_NOT_STICKY;
             }
             if(journal.walking())journal.activateMarker();
+            if(journal.phase().equals("complete")){
+                // A completed local receipt can coexist with a current
+                // wireless walk. Clear only the old local active marker.
+                if(!NativeWalker.finishLocalWalk(journal.id()))
+                    throw new java.io.IOException("Another linked walk is active.");
+                journal.clearMarker();
+            }
         }catch(Exception e){status="Local walk unavailable";stopSelf();return START_NOT_STICKY;}
         if (Build.VERSION.SDK_INT >= 29 &&
                 checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {

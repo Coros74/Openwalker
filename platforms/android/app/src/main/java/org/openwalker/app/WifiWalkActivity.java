@@ -21,7 +21,8 @@ import java.util.Arrays;
 /** Foreground-only authenticated walker transfers, separate from the diagnostic. */
 public final class WifiWalkActivity extends Activity {
     static final String RETURN="remote_return", RESULTS="remote_results";
-    static final int IDLE=0, PREPARED=1, ACTIVE=2, FROZEN=3, DAMAGED=4, RECOVERY=5;
+    static final int IDLE=WalkLifecycle.IDLE, PREPARED=WalkLifecycle.PREPARED, ACTIVE=WalkLifecycle.ACTIVE,
+        FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY;
     private static native int nativeState(String path);
     private static native long nativeStart(String path,boolean returning,String results,int ip,int mask,int broadcast,long now);
     private static native void nativeClose(long handle);

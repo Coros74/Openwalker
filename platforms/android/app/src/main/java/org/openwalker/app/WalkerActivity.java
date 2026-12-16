@@ -101,17 +101,18 @@ public final class WalkerActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         transferBusy=state!=null&&state.getBoolean("local_return_open");
+        int wireless=WifiWalkActivity.state(this);
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending()){openSaveHub();return;}
             if(journal.phase().equals("complete")){
                 if(!NativeWalker.finishLocalWalk(journal.id()))throw new java.io.IOException("Another linked walk is active.");
                 journal.clearMarker();
-                if(getIntent()==null||!getIntent().getBooleanExtra(OPEN_SETTINGS,false)){openSaveHub();return;}
+                boolean wantsSettings=getIntent()!=null&&getIntent().getBooleanExtra(OPEN_SETTINGS,false);
+                if(WalkLifecycle.hubAfterLocalCompletion(wireless,wantsSettings)){openSaveHub();return;}
             }
             if(journal.walking())journal.activateMarker();
         }catch(Exception e){fail(e.getMessage()==null?"Local walk unavailable.":e.getMessage());return;}
-        int wireless=WifiWalkActivity.state(this);
         if(wireless==WifiWalkActivity.FROZEN){showRemoteHold();return;}
         if(wireless==WifiWalkActivity.PREPARED||wireless==WifiWalkActivity.RECOVERY){openSaveHub();return;}
         if(wireless==WifiWalkActivity.DAMAGED){fail("Wireless transfer needs the Wi-Fi-enabled build and may need recovery. Original files are preserved.");return;}

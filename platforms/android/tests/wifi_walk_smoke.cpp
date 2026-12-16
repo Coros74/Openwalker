@@ -1,14 +1,40 @@
 // Linux host probe for the actual Android JNI transfer controller, without
 // emulator or hardware. Run wifi-walk-smoke.sh against a secure CMake build.
 #include "../app/src/main/cpp/wifi_walk_jni.cpp"
+#include "../app/src/main/cpp/walker_jni.cpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <thread>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
+// Use a real JNI function table around host-owned string/pixel fixtures:
+// exercise the exact launch and frame functions the Android Activity uses.
+std::string jniError;
+std::array<jint,kScreenWidth*kScreenHeight> drawn{};
+const char* JNICALL getString(JNIEnv*,jstring input,jboolean*){
+    return reinterpret_cast<const std::string*>(input)->c_str();
+}
+void JNICALL releaseString(JNIEnv*,jstring,const char*){}
+jstring JNICALL newString(JNIEnv*,const char* text){
+    jniError=text;
+    return reinterpret_cast<jstring>(&jniError);
+}
+jsize JNICALL arrayLength(JNIEnv*,jarray){return drawn.size();}
+void JNICALL setPixels(JNIEnv*,jintArray,jsize start,jsize count,const jint* data){
+    std::copy_n(data,count,drawn.begin()+start);
+}
+JNINativeInterface_ jniTable{};
+JNIEnv jni{&jniTable};
+void initJni(){
+    jniTable.GetStringUTFChars=getString;jniTable.ReleaseStringUTFChars=releaseString;
+    jniTable.NewStringUTF=newString;jniTable.GetArrayLength=arrayLength;
+    jniTable.SetIntArrayRegion=setPixels;
+}
 constexpr std::uint32_t ip=0x7f000001u,mask=0xff000000u;
 std::uint64_t now(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::steady_clock::now().time_since_epoch()).count());}
@@ -30,6 +56,20 @@ void pair(Flow& android,ConnectionPilot& host){
 }
 }
 int main(int argc,char** argv){
+    // Cold launch in a separate process, including the exact startup
+    // functions that reopen the immutable wireless journal and session.
+    if(argc==3&&std::string_view(argv[2])=="launch"){
+        initJni();
+        const std::string root=argv[1];
+        auto jRoot=reinterpret_cast<jstring>(const_cast<std::string*>(&root));
+        check(Java_org_openwalker_app_WifiWalkActivity_nativeState(&jni,nullptr,jRoot)==static_cast<jint>(State::Active),"cold startup sees verified active journal");
+        check(Java_org_openwalker_app_NativeWalker_launchWalker(&jni,nullptr,jRoot),"cold startup redirects");
+        auto err=Java_org_openwalker_app_NativeWalker_init(&jni,nullptr,jRoot);
+        if(err)std::cerr<<jniError<<'\n';
+        check(!err&&Java_org_openwalker_app_NativeWalker_remoteWalk(&jni,nullptr),"cold startup loads bound runtime");
+        check(Java_org_openwalker_app_NativeWalker_frame(&jni,nullptr,33,false,reinterpret_cast<jintArray>(&drawn)),"cold startup frame");
+        return 0;
+    }
     check(argc==2,"app-private root argument");
     const std::string root=argv[1];
     std::ifstream file("examples/custom-session.json");
@@ -78,6 +118,27 @@ int main(int argc,char** argv){
     send(false);
     auto saved=ow::wifi::inspect(root);
     check(saved.state==State::Active&&saved.record&&saved.record->offer.document==document,"resume exact session");
+    const auto child=fork();
+    check(child>=0,"spawn cold startup");
+    if(child==0){execl(argv[0],argv[0],root.c_str(),"launch",static_cast<char*>(nullptr));_exit(127);}
+    int coldStatus=0;
+    check(waitpid(child,&coldStatus,0)==child&&WIFEXITED(coldStatus)&&WEXITSTATUS(coldStatus)==0,"fresh process resumes the active walk");
+    initJni();
+    // This is the platform entry point missing from the previous network
+    // test. An already activated session has to load into the real walker,
+    // survive Activity/process restarts and retain its own profile.
+    auto jRoot=reinterpret_cast<jstring>(const_cast<std::string*>(&root));
+    for(unsigned attempt=0;attempt<3;++attempt){
+        runtime.reset();
+        check(Java_org_openwalker_app_NativeWalker_launchWalker(&jni,nullptr,jRoot),"active wireless walk opens");
+        auto err=Java_org_openwalker_app_NativeWalker_init(&jni,nullptr,jRoot);
+        if(err){std::cerr<<jniError<<'\n';}
+        check(!err,"actual native walker initialization");
+        check(Java_org_openwalker_app_NativeWalker_activeWalk(&jni,nullptr),"active bound walk");
+        check(Java_org_openwalker_app_NativeWalker_remoteWalk(&jni,nullptr),"remote walk profile");
+        check(Java_org_openwalker_app_NativeWalker_frame(&jni,nullptr,33,false,reinterpret_cast<jintArray>(&drawn)),"first frame");
+        check(runtime->save(),"save actual remote checkpoint");
+    }
     std::string error;
     auto session=parseWalkSession(document,error);
     check(bool(session),"parse adopted session");

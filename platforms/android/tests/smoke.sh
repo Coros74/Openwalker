@@ -16,6 +16,8 @@ javac -d "$tmp" "$src/java/org/openwalker/app/AssetArchive.java" "$test/AssetArc
 java -cp "$tmp" org.openwalker.app.AssetArchiveSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkerCaseStyle.java" "$test/WalkerCaseStyleSmoke.java"
 java -cp "$tmp" org.openwalker.app.WalkerCaseStyleSmoke
+javac -d "$tmp" "$src/java/org/openwalker/app/WalkLifecycle.java" "$test/WalkLifecycleSmoke.java"
+java -cp "$tmp" org.openwalker.app.WalkLifecycleSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/PickerChime.java" "$test/PickerChimeSmoke.java"
 java -cp "$tmp" org.openwalker.app.PickerChimeSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WaveLoop.java" "$test/WaveLoopSmoke.java"
