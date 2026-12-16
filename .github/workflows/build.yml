@@ -36,6 +36,7 @@ jobs:
             -lminizip -lpng -ljansson -lz -o build/native-asset-zip
           python3 tests/check_native_asset_zip.py build/native-asset-zip
           python3 tests/check_3ds_save_ui.py
+          python3 tests/check_3ds_walker_case.py
       - name: Verify native backup and publication plan on synthetic HGSS save
         run: |
           python3 tests/check_native_save_file.py build/pwx_save_file_tests

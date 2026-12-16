@@ -13,6 +13,7 @@ struct BoxedPokemon {
     unsigned species, level, form, gender;
     bool shiny, egg;
     std::string name;
+    unsigned heldItem=0;
 };
 struct InvalidSlot { BoxSlot position; std::string error; };
 struct RoutePreview { unsigned id, backgroundId; std::string name, description; };

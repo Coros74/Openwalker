@@ -16,6 +16,8 @@
 #include "../common/local_profile.hpp"
 #include "native_startup.hpp"
 #include "native_controller.hpp"
+#include "walker_case.hpp"
+#include "walker_case_menu.hpp"
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
@@ -207,35 +209,57 @@ void showWalkerControls() {
 #if PWX_WITH_HGSS_DEMO
     std::printf("Y: Manage Game Saves\n");
 #endif
-    std::printf("SELECT: Import asset pack (ZIP)\n");
+    std::printf("L: Walker case\nSELECT: Import asset pack (ZIP)\n");
     std::printf("\nLocal write tests: use a copy in .sav1-.sav9.\n");
 }
 
-void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake) {
-    // libctru's RGB8 framebuffer is column-major, bottom-to-top, BGR bytes.
-    // The 3DS top screen is 400x240 in landscape; gfxGetFramebuffer reports
-    // the rotated memory dimensions (240x400).
-    u16 rotatedWidth = 0, rotatedHeight = 0;
-    u8* pixels = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &rotatedWidth, &rotatedHeight);
-    if (!pixels) return;
-    const int width = rotatedHeight, height = rotatedWidth;
-    const int scale = std::min(width / pwx::kScreenWidth, height / pwx::kScreenHeight);
-    if (scale < 1) return;
-    const int x0 = (width - pwx::kScreenWidth * scale) / 2;
-    const int y0 = (height - pwx::kScreenHeight * scale) / 2;
-    for (int x = 0; x < width; ++x) {
-        for (int y = 0; y < height; ++y) {
-            pwx::RGB color{36, 44, 38};
-            if (x >= x0 && x < x0 + pwx::kScreenWidth * scale &&
-                y >= y0 && y < y0 + pwx::kScreenHeight * scale) {
-                color = pwx::lcdColor(screen.at((x - x0) / scale, (y - y0) / scale),contrast,awake);
-            }
-            const auto offset = static_cast<std::size_t>(x * height + (height - 1 - y)) * 3;
-            pixels[offset] = color.b;
-            pixels[offset+1] = color.g;
-            pixels[offset+2] = color.r;
+void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake,
+             pwx::platform::WalkerCase skin) {
+    // libctru uses a rotated, column-major top framebuffer with BGR bytes.
+    u16 rotatedWidth=0,rotatedHeight=0;
+    auto* pixels=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&rotatedWidth,&rotatedHeight);
+    pwx::platform::drawWalkerCase(pixels,rotatedHeight,rotatedWidth,screen,contrast,awake,skin);
+}
+
+enum class CaseMenuResult { Back, Saved, Failed, Exit };
+CaseMenuResult chooseWalkerCase(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake,
+                               const std::string& path,pwx::platform::WalkerCase& active) {
+    using namespace pwx::platform;
+    struct BottomGraphics {
+        BottomGraphics(){
+            gfxSetScreenFormat(GFX_BOTTOM,GSP_BGR8_OES);
+            gfxSetDoubleBuffering(GFX_BOTTOM,true);
         }
+        ~BottomGraphics(){consoleInit(GFX_BOTTOM,nullptr);}
+    } bottomGraphics;
+    CaseSelection selection{static_cast<unsigned>(active)};
+    while(aptMainLoop()){
+        hidScanInput();
+        const auto keys=hidKeysDown();
+        if(keys&KEY_START)return CaseMenuResult::Exit;
+        if(keys&KEY_B)return CaseMenuResult::Back;
+        if(keys&(KEY_DLEFT|KEY_DUP))selection.move(-1);
+        if(keys&(KEY_DRIGHT|KEY_DDOWN))selection.move(1);
+        auto touch=CaseTouch::None;
+        if(keys&KEY_TOUCH){
+            touchPosition point{};
+            hidTouchRead(&point);
+            touch=selection.touch(point.px,point.py);
+        }
+        if(touch==CaseTouch::Cancel)return CaseMenuResult::Back;
+        if((keys&KEY_A)||touch==CaseTouch::Apply){
+            const auto skin=static_cast<WalkerCase>(selection.option);
+            if(skin!=active&&!saveWalkerCase(path,skin))return CaseMenuResult::Failed;
+            active=skin;
+            return CaseMenuResult::Saved;
+        }
+        u16 h=0,w=0;
+        auto* pixels=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,&h,&w);
+        if(pixels)drawCaseMenu({pixels,w,h},selection.option,static_cast<unsigned>(active));
+        present(screen,contrast,awake,static_cast<WalkerCase>(selection.option));
+        gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
     }
+    return CaseMenuResult::Exit;
 }
 } // namespace
 
@@ -270,6 +294,8 @@ int main() {
     if(mkdir(folder,0777)!=0 && errno!=EEXIST)
         return quitWithError("Cannot create local walker folder.");
     const auto incoming=std::string(folder)+"/incoming-session.json";
+    const auto casePath=std::string(folder)+"/walker-case.cfg";
+    auto skin=pwx::platform::loadWalkerCase(casePath);
     pwx::platform::LocalProfile fresh;
     fresh.seed=pwx::platform::localSeconds();
     fresh.walker.rng=static_cast<std::uint32_t>(svcGetSystemTick());
@@ -390,9 +416,24 @@ int main() {
 #endif
     u64 previous=osGetTime(), lastSample=previous,lastSaved=previous;
     bool ok=true;
+    const auto drawWalker=[&]{
+        game->draw(screen);
+        if(startup->unregistered()&&game->awake()&&game->screen()==pwx::Screen::Home){
+            screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NOT LINKED"))/2,12,"NOT LINKED");
+            screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NO POKEMON"))/2,31,"NO POKEMON");
+        }
+    };
     while (aptMainLoop()) {
         controller.scan();
         if (controller.exitRequested()) break;
+        if(hidKeysDown()&KEY_L){
+            drawWalker();
+            const auto result=chooseWalkerCase(screen,game->settings().contrast,game->awake(),casePath,skin);
+            if(result==CaseMenuResult::Exit)break;
+            showWalkerControls();
+            if(result==CaseMenuResult::Failed)std::printf("\nCould not save walker case.\n");
+            previous=osGetTime();readSteps();lastSample=previous;continue;
+        }
         if(hidKeysDown()&KEY_SELECT){
             const auto result=pwx::platform::runAssetImport(folder,assets);
             if(result==pwx::platform::ImportExit::ExitApp)break;
@@ -549,12 +590,8 @@ int main() {
             if(!save()) { ok=false; break; }
             lastSaved=now;
         }
-        game->draw(screen);
-        if(startup->unregistered()&&game->awake()&&game->screen()==pwx::Screen::Home){
-            screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NOT LINKED"))/2,12,"NOT LINKED");
-            screen.text((pwx::kScreenWidth-pwx::Framebuffer::textWidth("NO POKEMON"))/2,31,"NO POKEMON");
-        }
-        present(screen,game->settings().contrast,game->awake());
+        drawWalker();
+        present(screen,game->settings().contrast,game->awake(),skin);
         gfxFlushBuffers();
         gfxSwapBuffers();
         gspWaitForVBlank();

@@ -155,6 +155,7 @@ Record boxed(const std::uint8_t* raw,BoxedPokemon& out,const char*& error) {
     out.shiny=(u16(raw)^u16(raw+2)^u16(d+0xc)^u16(d+0xe))<8;
     out.egg=(u32(d+0x38)&(std::uint32_t(1)<<30))!=0;
     out.name=lcdName(d+0x48,22,"SPECIES "+std::to_string(species));
+    out.heldItem=u16(d+0xa);
     return Record::Valid;
 }
 void quote(std::string& out,std::string_view value) {

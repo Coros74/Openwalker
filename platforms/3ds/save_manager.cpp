@@ -1,5 +1,6 @@
 #include "save_manager.hpp"
 #include "save_preview_board.hpp"
+#include "picker_font.hpp"
 #include "pwx/host/save_file.hpp"
 
 #include <3ds.h>
@@ -67,7 +68,7 @@ void appendWrapped(std::string& frame,std::string_view text,std::size_t lines) {
         while(!text.empty()&&text.front()==' ')text.remove_prefix(1);
     }
 }
-constexpr int gridX=10, gridY=39, cellW=39, cellH=29, tileW=36, tileH=27;
+constexpr int gridX=8, gridY=39, cellW=36, cellH=34;
 class SaveManager {
 public:
     explicit SaveManager(const BoxPreviewArt& art,const SaveSelection& selected,SaveSource source={}):art_(art),selected_(selected),sourceCallback_(std::move(source)){}
@@ -277,18 +278,18 @@ private:
             }
             return;
         }
-        if(y>=5&&y<34){
-            if(x>=10&&x<52)input(KEY_L);
-            else if(x>=268&&x<310)input(KEY_R);
+        if(y>=4&&y<33){
+            if(x>=5&&x<43)input(KEY_L);
+            else if(x>=192&&x<230)input(KEY_R);
             return;
         }
-        if(y>=192&&y<235){
-            if(x>=10&&x<110){if(!back())done_=true;}
-            else if(x>=249&&x<310)input(KEY_A);
+        if(y>=210){
+            if(x>=243){if(!back())done_=true;}
             return;
         }
+        if(x>=245&&x<303&&y>=53&&y<91){input(KEY_A);return;}
         const int dx=x-gridX,dy=y-gridY;
-        if(dx<0||dy<0||dx>=6*cellW||dy>=5*cellH||dx%cellW>=tileW||dy%cellH>=tileH)return;
+        if(dx<0||dy<0||dx>=6*cellW||dy>=5*cellH)return;
         const auto selected=std::size_t(dy/cellH*6+dx/cellW);
         slot_=selected;notice_.clear();
     }
@@ -301,48 +302,69 @@ private:
                 static_cast<std::uint8_t>(boxChannel(pixel&31))});
         }
     }
+    static void boxCard(const save_board::Canvas& board,int x,int y,int w,int h,
+                        save_board::Color fill){
+        board.rect(x+2,y,w-4,h,{221,235,234});
+        board.rect(x,y+2,w,h-4,{221,235,234});
+        board.rect(x+2,y+2,w-4,h-4,{62,85,88});
+        board.rect(x+5,y+5,w-10,h-10,fill);
+    }
+    static void boxCursor(const save_board::Canvas& board,int x,int y){
+        // Original pixel-art glove, drawn separately from the selected sprite.
+        constexpr std::array<std::string_view,10> glove{{
+            ".......###...", "......#WWW#..", ".....#WWWW##.",
+            "....#WWWWWWW#", "...#WWWWWWWS#", "..#WWWWWSSS#.",
+            ".#WWW#SSS##..", "#WW#..###....", "#W#..........", ".#..........."}};
+        for(int row=0;row<int(glove.size());++row)
+            for(int col=0;col<int(glove[row].size());++col){
+                const char c=glove[row][col];
+                if(c!='.')board.rect(x+col,y+row,1,1,c=='#'?save_board::Color{51,72,82}:
+                    c=='S'?save_board::Color{190,208,225}:save_board::Color{255,255,255});
+            }
+    }
     void renderBox(){
         using namespace save_board;
-        constexpr Color teal{63,162,148},lightTeal{93,182,160},blue{43,111,187},blueLight{74,152,215};
+        constexpr Color teal{33,145,149},lightTeal{60,170,172},blue{32,111,229},
+            blueLight{76,153,249},surface{247,249,248},shelf{151,160,166};
         u16 rows=0,cols=0;
         const auto pixels=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,&rows,&cols);
         if(!pixels || cols!=320 || rows!=240)return;
         Canvas board{pixels,cols,rows};
         board.rect(0,0,320,240,teal);
-        for(int y=0;y<240;y+=8)board.rect(0,y,320,3,lightTeal);
+        for(int y=0;y<240;y+=4)board.rect(0,y,320,1,lightTeal);
         const auto button=[&](int x,int y,int w,int h,std::string_view label){
-            board.rect(x+2,y+2,w,h,navy);
-            board.rect(x,y,w,h,blue);
-            board.rect(x+2,y+2,w-4,4,blueLight);
-            board.text(x+(w-int(label.size())*8)/2,y+(h-10)/2,label,2,white);
+            boxCard(board,x,y,w,h,blue);
+            board.rect(x+5,y+5,w-10,3,blueLight);
+            if(label=="<"||label==">"){
+                // Solid arrow pictograms like the original box navigation.
+                const int cx=x+w/2,cy=y+h/2;
+                for(int dx=0;dx<10;++dx){
+                    const int half=dx*7/9;
+                    board.rect(label=="<"?cx-5+dx:cx+4-dx,cy-half,1,2*half+1,white);
+                }
+            }else menuText(board,x+(w-int(label.size())*menuAdvance)/2,y+(h-14)/2,label,white);
         };
-        button(10,5,42,29,"<");
-        button(268,5,42,29,">");
-        board.rect(59,5,202,29,blue);
-        board.rect(61,7,198,25,paper);
-        board.text(102,15,"PC BOX "+std::to_string(box_)+" / 18",2,ink);
-        board.rect(8,37,235,147,paper);
-        board.rect(245,38,65,146,gold);
-        board.rect(248,41,59,140,blue);
-        board.text(255,50,"SELECT",2,white);
-        board.text(257,77,"SLOT",2,white);
-        board.text(263,96,std::to_string(slot_+1),2,white);
+        button(5,4,38,29,"<");
+        button(192,4,38,29,">");
+        boxCard(board,42,4,151,29,surface);
+        const auto title="BOX "+std::to_string(box_);
+        menuText(board,117-int(title.size())*menuAdvance/2,12,title,ink);
+        boxCard(board,2,34,228,176,surface);
+        boxCard(board,230,35,88,175,blue);
+        button(245,53,58,38,"TAKE");
+        boxCard(board,245,105,58,33,shelf);
+        boxCard(board,245,151,58,33,shelf);
         for(std::size_t n=0;n<slots_.size();++n){
             const int x=gridX+int(n%6)*cellW,y=gridY+int(n/6)*cellH;
-            if(n==slot_){
-                board.rect(x,y,tileW,tileH,{213,92,65});
-                board.rect(x+1,y+1,tileW-2,tileH-2,paper);
-            }
-            if(hasArt_[n]){
-                // Square, nearest-neighbor 24px output fits the grid
-                // without covering the selection outline.
-                drawBoxIcon(board,boxArt_[n],x+6,y+1,24);
-            }else if(const auto* p=slots_[n])
-                board.text(x+2,y+8,p->egg?"EGG":"#"+std::to_string(p->species),2,ink);
+            if(hasArt_[n]) drawBoxIcon(board,boxArt_[n],x+2,y+1,kBoxIconSize);
+            else if(const auto* p=slots_[n])
+                menuText(board,x+2,y+9,p->egg?"EGG":"#"+std::to_string(p->species),ink);
         }
-        button(10,192,100,43,"BACK");
-        button(249,192,61,43,"CHOOSE");
-        board.text(118,209,"A / TOUCH",2,navy);
+        boxCursor(board,gridX+int(slot_%6)*cellW+1,gridY+int(slot_/6)*cellH-5);
+        boxCard(board,2,210,239,29,surface);
+        const auto prompt=notice_.empty()?"Which Pokemon will you take?":display(notice_,28);
+        menuText(board,9,217,prompt,ink);
+        button(242,210,76,29,"CANCEL");
     }
     void renderRoutePanel(){
         using namespace save_board;
@@ -413,23 +435,20 @@ private:
         board.text(20,14,"OPENWALKER",3,white);
         board.text(280,19,selected_||sourceCallback_?"SAVE TEST":"READ ONLY",2,gold);
         if(page_==Page::Box){
-            constexpr Color pcField{100,155,144},pcLine{122,171,161};
-            board.rect(0,48,400,192,pcField);
-            for(int y=48;y<240;y+=6)board.rect(0,y,400,1,pcLine);
-            if(hasArt_[slot_]){
-                drawBoxIcon(board,boxArt_[slot_],61,87,64);
-            }
-            if(const auto* p=slots_[slot_])board.text(26,154,display(p->name,20),2,white);
-            board.rect(201,68,177,105,deep);
-            for(int y=71;y<172;y+=25)board.rect(204,y,171,21,paper);
-            board.text(212,76,"BOX "+std::to_string(box_)+"  SLOT "+std::to_string(slot_+1),2,ink);
+            constexpr Color pcField{103,161,147},pcLine{123,179,162},surface{249,250,249};
+            board.rect(0,0,400,240,pcField);
+            for(int y=0;y<240;y+=4)board.rect(0,y,400,1,pcLine);
+            if(hasArt_[slot_])drawBoxIcon(board,boxArt_[slot_],48,81,64);
             const auto* p=slots_[slot_];
-            board.text(212,101,p?(p->egg?"EGG":"LEVEL "+std::to_string(p->level)):"EMPTY SLOT",2,ink);
-            board.text(212,126,p?"SPECIES "+std::to_string(p->species):"NO POKEMON",2,ink);
-            board.text(212,151,p&&p->shiny?"SHINY":selected_?"SELECT":"READ ONLY",2,ink);
-            board.rect(13,193,374,33,gold);
-            board.rect(16,196,368,27,paper);
-            board.text(22,205,notice_.empty()?"WHICH POKEMON WILL YOU TAKE?":display(notice_,43),2,ink);
+            boxCard(board,157,55,218,29,surface);
+            boxCard(board,157,87,218,29,surface);
+            boxCard(board,157,119,218,48,surface);
+            menuText(board,170,62,p?display(p->name,18):"Empty slot",ink);
+            if(p&&!p->egg)menuText(board,312,62,"Lv. "+std::to_string(p->level),ink);
+            menuText(board,170,94,p?(p->egg?"Egg":"Species #"+std::to_string(p->species)):"No Pokemon",ink);
+            board.rect(162,124,208,17,{181,204,207});
+            menuText(board,170,125,"Item",ink);
+            menuText(board,170,147,p?(p->heldItem?"#"+std::to_string(p->heldItem):"None"):"-",ink);
         }else{
             board.rect(23,67,354,133,gold);
             board.rect(26,70,348,127,paper);

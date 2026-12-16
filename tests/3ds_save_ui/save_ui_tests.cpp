@@ -27,7 +27,7 @@ static BottomFrame shownBeforeDraw;
 static bool doubleBuffered=false;
 static unsigned front=0,graphicalFrames=0,drawnBuffers=0;
 static unsigned switches=0,restores=0,flushes=0,vblanks=0,clears=0;
-void hidTouchRead(touchPosition* pos){*pos=nested?touchPosition{50,211}:step==24?touchPosition{270,211}:touchPosition{65,75};}
+void hidTouchRead(touchPosition* pos){*pos=nested?touchPosition{275,222}:step==24?touchPosition{270,70}:touchPosition{65,75};}
 void gfxSetDoubleBuffering(int screen,bool enabled){
     assert(screen==GFX_BOTTOM&&enabled);
     doubleBuffered=enabled;
@@ -59,14 +59,10 @@ void gfxSwapBuffers(){
         assert(glyph(',')==(Glyph{0,0,0,2,4}));
     }
     if(doubleBuffered&&!nested&&(step==21||step==23)){
-        // An opaque 32x24 sprite must leave every edge of its frame intact.
-        const int x=step==21?10:49,y=step==21?39:68;
-        auto check=[&](int px,int py){
-            const auto i=(px*240+239-py)*3;
-            assert(bottom[front][i]==65&&bottom[front][i+1]==92&&bottom[front][i+2]==213);
-        };
-        for(int dx=0;dx<36;++dx){check(x+dx,y);check(x+dx,y+26);}
-        for(int dy=0;dy<27;++dy){check(x,y+dy);check(x+35,y+dy);}
+        // Native pixels and high contrast cursor are independent of the opaque art.
+        const int x=step==21?8:44,y=step==21?39:73;
+        const auto glove=( (x+7)*240+239-(y-4) )*3;
+        assert(bottom[front][glove]==82&&bottom[front][glove+1]==72&&bottom[front][glove+2]==51);
         const auto center=((x+10)*240+239-(y+10))*3;
         assert(bottom[front][center]==0&&bottom[front][center+1]==0&&bottom[front][center+2]==255);
         const auto topCenter=(70*240+239-95)*3;
