@@ -181,8 +181,8 @@ jobs:
           if-no-files-found: error
   nintendo_3ds:
     runs-on: ubuntu-24.04
-    # Pin the known-good native toolchain image; do not silently change compiler versions.
-    container: docker.io/devkitpro/devkitarm@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
+    # Content-addressed Docker Hub cache; the digest is the verified official devkitPro image.
+    container: mirror.gcr.io/devkitpro/devkitarm@sha256:15b79ce75822c289538d8153da5fa7aafe5e6adc32ad8a575a197beca0f0761b
     steps:
       - uses: actions/checkout@v4
       - name: Install native ZIP reader
