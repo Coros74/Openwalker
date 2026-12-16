@@ -1032,12 +1032,23 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         break;
     case Screen::ReturnPending:
         centered(out,5,connectSelection_==0?"LOCAL SAVE":"SEND TO DEVICE");
-        if(returnDestination()==ReturnDestination::LocalSave && localReturnAvailable_) {
-            centered(out,27,"CONFIRM RETURN");centered(out,39,"CLOSE THE GAME");
-        } else {
-            centered(out,27,returnDestination()?"RETURN UNAVAILABLE":"NO LINKED WALK");
-            if(returnDestination())centered(out,39,"NO RETURN ADAPTER");
-        }
+        if(const auto destination=returnDestination()) {
+            if(*destination==ReturnDestination::LocalSave) {
+                if(localReturnAvailable_) {
+                    centered(out,27,"CONFIRM RETURN");centered(out,39,"CLOSE THE GAME");
+                } else if(remoteReturnAvailable_) {
+                    centered(out,27,"POKEMON NOT LOCAL");centered(out,39,"SEND TO DEVICE");
+                } else {
+                    centered(out,27,"RETURN UNAVAILABLE");centered(out,39,"NO RETURN ADAPTER");
+                }
+            } else if(remoteReturnAvailable_) {
+                centered(out,27,"CONNECT TO HOST");centered(out,39,"PLEASE WAIT");
+            } else if(localReturnAvailable_) {
+                centered(out,27,"POKEMON IS LOCAL");centered(out,39,"USE LOCAL SAVE");
+            } else {
+                centered(out,27,"RETURN UNAVAILABLE");centered(out,39,"NO RETURN ADAPTER");
+            }
+        } else centered(out,27,"NO LINKED WALK");
         centered(out,56,"BACK");
         break;
     case Screen::Pending:

@@ -171,6 +171,7 @@ struct Runtime {
         if(!game->restore(profile.walker)) return "Invalid walker profile.";
         game->setAudioOutput(&audio);
         game->localReturnAvailable(local&&session&&session->transfer().has_value());
+        game->remoteReturnAvailable(remote&&session&&session->transfer().has_value());
         if(canImportDemoArt()){
             demoArt({},true); // identify the test companion without corrupting saved session bytes
             std::ifstream imported(base+".demo-art.txt",std::ios::binary);

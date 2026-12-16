@@ -116,6 +116,25 @@ int main(int argc,char** argv) {
           "remote return exposes a distinct intent");
     walker->draw(remoteReturn);
     check(localReturn.pixels()!=remoteReturn.pixels(),"portable LCD displays the different destinations");
+    const auto containsLine=[](const Framebuffer& frame,int y,std::string_view text){
+        Framebuffer expected;
+        expected.text((kScreenWidth-Framebuffer::textWidth(text))/2,y,text);
+        for(int row=y;row<y+5;++row)for(int x=0;x<kScreenWidth;++x)
+            if(frame.at(x,row)!=expected.at(x,row))return false;
+        return true;
+    };
+    walker->remoteReturnAvailable(true);
+    walker->draw(remoteReturn);
+    check(containsLine(remoteReturn,27,"CONNECT TO HOST")&&containsLine(remoteReturn,39,"PLEASE WAIT"),
+          "supported wireless return does not flash unsupported adapter error");
+    walker->press(Button::Left);walker->press(Button::Left);walker->press(Button::Confirm);
+    check(walker->returnDestination()==ReturnDestination::LocalSave,"local intent remains presentation only");
+    walker->draw(localReturn);
+    check(containsLine(localReturn,27,"POKEMON NOT LOCAL")&&containsLine(localReturn,39,"SEND TO DEVICE"),
+          "remote walk explains why local return cannot proceed");
+    walker->press(Button::Left);walker->press(Button::Right);walker->press(Button::Confirm);
+    check(walker->returnDestination()==ReturnDestination::AnotherDevice,"wireless return still available");
+
     walker->tick(kInputDisplayMs);
     check(!walker->returnDestination() && walker->walkingPokemon(),"sleep hides pending request without editing walk");
     check(walker->restore(*checkpoint) && !walker->returnDestination() && walker->screen()==Screen::Home,

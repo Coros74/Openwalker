@@ -419,6 +419,7 @@ int main() {
         allowed=allowed&&!local.busy();
 #endif
         game->setReceiveAvailable(allowed);
+        game->remoteReturnAvailable(remoteActive());
     };
     setReceiveAvailable();
 #endif
