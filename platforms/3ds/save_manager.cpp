@@ -184,7 +184,7 @@ private:
         switch(page_) {
             case Page::Review:page_=Page::Course;break;
             case Page::Course:page_=Page::Box;break;
-            case Page::Box:page_=Page::Summary;break;
+            case Page::Box:return false; // Cancel selection and return directly to the walker.
             case Page::Summary:preview_.reset();page_=Page::Browser;refresh(filename_);break;
             case Page::Browser:{
                 if(folder_==sdRoot)return false;
@@ -265,7 +265,7 @@ private:
         const int x=touch.px,y=touch.py;
         if(page_!=Page::Box){
             if(y>=192&&y<235){
-                if(x>=10&&x<110)back();
+                if(x>=10&&x<110){if(!back())done_=true;}
                 else if(x>=210&&x<310)input(KEY_A);
             }else if(page_==Page::Course){
                 if(y<35&&x<53)input(KEY_DUP);
@@ -283,7 +283,7 @@ private:
             return;
         }
         if(y>=192&&y<235){
-            if(x>=10&&x<110)back();
+            if(x>=10&&x<110){if(!back())done_=true;}
             else if(x>=249&&x<310)input(KEY_A);
             return;
         }
@@ -322,13 +322,13 @@ private:
             const int x=gridX+int(n%6)*cellW,y=gridY+int(n/6)*cellH;
             if(n==slot_){
                 board.rect(x,y,tileW,tileH,{213,92,65});
-                board.rect(x+2,y+2,tileW-4,tileH-4,paper);
+                board.rect(x+1,y+1,tileW-2,tileH-2,paper);
             }
             if(hasArt_[n]){
                 constexpr std::array<Color,4> palette{{paper,{190,205,173},{112,146,122},ink}};
                 for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
                     const auto shade=static_cast<unsigned>(boxArt_[n][sy*kSmallWidth+sx]);
-                    if(shade<palette.size())board.rect(x+2+sx,y+sy,1,1,palette[shade]);
+                    if(shade<palette.size())board.rect(x+2+sx,y+1+sy,1,1,palette[shade]);
                 }
             }else if(const auto* p=slots_[n])
                 board.text(x+2,y+8,p->egg?"EGG":"#"+std::to_string(p->species),2,ink);
@@ -494,5 +494,9 @@ private:
 };
 }
 bool runSaveSourcePicker(const SaveSource& source){return SaveManager{{},{},source}.run({});}
-bool runSaveManager(const BoxPreviewArt& art,const std::function<void(bool)>& music,const SaveSelection& selected){return SaveManager{art,selected}.run(music);}
+bool runSaveManager(const BoxPreviewArt& art,const std::function<void(bool)>& music,const SaveSelection& selected){
+    const bool keepRunning=SaveManager{art,selected}.run(music);
+    if(music)music(false);
+    return keepRunning;
+}
 }

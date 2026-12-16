@@ -6,15 +6,18 @@
 #include <cassert>
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <vector>
 static constexpr std::array<u32,28> inputs(){
     std::array<u32,28> sequence{};
     for(unsigned i=1;i<=9;++i)sequence[i]=KEY_DDOWN;
     for(unsigned i=10;i<=18;++i)sequence[i]=KEY_DUP;
-    const u32 rest[]{KEY_A,KEY_A,KEY_DDOWN,KEY_TOUCH,KEY_TOUCH,KEY_A,KEY_B,KEY_B,KEY_START};
+    const u32 rest[]{KEY_A,KEY_A,KEY_DDOWN,KEY_TOUCH,KEY_TOUCH,KEY_A,KEY_B,KEY_B,KEY_B};
     for(unsigned i=0;i<9;++i)sequence[19+i]=rest[i];
     return sequence;
 }
-static constexpr auto steps=inputs();
+static std::vector<u32> steps;
+static bool nested=false;
 static std::size_t step=0,frames=0;
 static std::array<u8,400*240*3> pixels;
 using BottomFrame=std::array<u8,320*240*3>;
@@ -23,7 +26,7 @@ static BottomFrame shownBeforeDraw;
 static bool doubleBuffered=false;
 static unsigned front=0,graphicalFrames=0,drawnBuffers=0;
 static unsigned switches=0,restores=0,flushes=0,vblanks=0,clears=0;
-void hidTouchRead(touchPosition* pos){*pos=step==24?touchPosition{270,211}:touchPosition{65,75};}
+void hidTouchRead(touchPosition* pos){*pos=nested?touchPosition{50,211}:step==24?touchPosition{270,211}:touchPosition{65,75};}
 void gfxSetDoubleBuffering(int screen,bool enabled){
     assert(screen==GFX_BOTTOM&&enabled);
     doubleBuffered=enabled;
@@ -50,7 +53,21 @@ void gfxSwapBuffers(){
         drawnBuffers|=1u<<front;
         ++graphicalFrames;
     }
-    if(step==25){
+    if(!nested&&step==20){
+        // The comma in WELCOME, TRAINER must be a comma, not the fallback '?'.
+        assert(glyph(',')==(Glyph{0,0,0,2,4}));
+    }
+    if(doubleBuffered&&!nested&&(step==21||step==23)){
+        // An opaque 32x24 sprite must leave every edge of its frame intact.
+        const int x=step==21?10:49,y=step==21?39:68;
+        auto check=[&](int px,int py){
+            const auto i=(px*240+239-py)*3;
+            assert(bottom[front][i]==65&&bottom[front][i+1]==92&&bottom[front][i+2]==213);
+        };
+        for(int dx=0;dx<36;++dx){check(x+dx,y);check(x+dx,y+26);}
+        for(int dy=0;dy<27;++dy){check(x,y+dy);check(x+35,y+dy);}
+    }
+    if(!nested&&step==25){
         std::array<u8,400*240*3> expected{};
         Canvas top{expected.data(),400,240};
         top.text(39,147,"Magnemite  LV 7",2,ink);
@@ -73,7 +90,7 @@ void gspWaitForVBlank(){++vblanks;}
 void consoleClear(){++clears;}
 u8* gfxGetFramebuffer(int screen,int,u16* h,u16* w){*h=240;*w=screen==GFX_BOTTOM?320:400;return screen==GFX_BOTTOM?bottom[front^unsigned(doubleBuffered)].data():pixels.data();}
 namespace pwx::host{
-std::optional<std::vector<std::uint8_t>> readHgssSaveFile(const std::string& path,std::string&){assert(path=="sdmc:/00-Trial.SAV3");return std::vector<std::uint8_t>(kHgssSaveSize);}
+std::optional<std::vector<std::uint8_t>> readHgssSaveFile(const std::string& path,std::string&){assert(path==(nested?"sdmc:/saves/00-Trial.SAV3":"sdmc:/00-Trial.SAV3"));return std::vector<std::uint8_t>(kHgssSaveSize);}
 std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::string&){
  SavePreview p;p.game="SoulSilver";p.trainerName="Isaac";p.nativeState=2;p.unlockedRoutes={1};p.routes.push_back({1,1,"Refreshing Field","A test field."});
  p.pokemon.push_back({{1,1},25,5,0,0,false,false,"Pikachu"});p.pokemon.push_back({{1,8},81,7,0,0,false,false,"Magnemite"});return p;
@@ -96,11 +113,25 @@ int main(){
         assert(p.species==25||p.species==81);++artLookups;
         pixels.fill(pwx::Shade::Ink);return true;
     };
-    assert(!pwx::platform::runSaveManager(art));
+    const auto original=inputs();
+    steps.assign(original.begin(),original.end());
+    bool musicPlaying=false;
+    unsigned musicStarts=0;
+    auto music=[&](bool playing){if(playing&&!musicPlaying)++musicStarts;musicPlaying=playing;};
+    assert(pwx::platform::runSaveManager(art,music));
+    assert(musicStarts==1&&!musicPlaying);
     assert(artLookups==2);
     assert(switches==1&&restores==1);
     assert(graphicalFrames>=2&&drawnBuffers==3&&!doubleBuffered);
     assert(std::any_of(bottom[front].begin(),bottom[front].end(),[](auto x){return x!=0;}));
     assert(step==steps.size()&&frames==steps.size()-1);
     assert(std::any_of(pixels.begin(),pixels.end(),[](auto x){return x!=0;}));
+    // Start in a nested directory; one touch on BACK from boxes returns to
+    // the walker, rather than requiring repeated parent-folder navigation.
+    std::filesystem::create_directory("sdmc:/saves");
+    std::filesystem::copy_file("sdmc:/00-Trial.SAV3","sdmc:/saves/00-Trial.SAV3");
+    nested=true;step=0;steps={KEY_A,KEY_A,KEY_A,KEY_TOUCH};
+    assert(pwx::platform::runSaveManager(art,music));
+    assert(step==steps.size()&&!doubleBuffered&&!musicPlaying&&musicStarts==2);
+    std::filesystem::remove_all("sdmc:/saves");
 }
