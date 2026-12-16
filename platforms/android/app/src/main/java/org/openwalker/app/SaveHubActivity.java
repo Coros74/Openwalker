@@ -240,13 +240,13 @@ public final class SaveHubActivity extends Activity {
         boolean canLocal=wifi==WifiWalkActivity.IDLE;
         boolean wireless=WifiTestActivity.available();
         boolean pendingHost=wireless&&WifiHost.pending(this);
-        card("Local stroll",canLocal&&!pendingHost?"Choose a HeartGold or SoulSilver save on this device.":
+        card("Local Stroll",canLocal&&!pendingHost?"Choose a HeartGold or SoulSilver save on this device.":
             "Finish or recover the pending transfer first.",canLocal&&!pendingHost,()->chooseSave(false));
-        card("Send Pokémon",wireless?"Choose a Pokémon to walk on another device. This device keeps the game save.":
+        card("Send to Walker",wireless?"Choose a Pokémon to walk on another device. This device keeps the game save.":
             "This build does not support Wi-Fi transfers.",wireless&&canLocal&&!pendingHost,()->chooseSave(true));
-        card("Receive walk results","Return a Pokémon and its rewards to a game save on this device.",
+        card("Receive Walk Results","Return a Pokémon and its rewards to a game save on this device.",
             wireless&&canLocal,this::reviewReturnSource);
-        card("Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);
+        card("Transfer Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);
         if(wifi==WifiWalkActivity.IDLE)card("Open walker","Open the walker without starting a new local stroll.",true,this::openWalker);
         body.addView(label("Close the game or emulator before sending or returning a Pokémon. Your original save is backed up before departure.",13));
     }
@@ -278,7 +278,7 @@ public final class SaveHubActivity extends Activity {
         body.addView(button("Cancel",false,this::onBackPressed));
     }
     private void reviewReturnSource(){
-        returnPrompt(Page.RETURN_SOURCE,"Receive walk results",
+        returnPrompt(Page.RETURN_SOURCE,"Receive Walk Results",
             "Close your game or emulator and choose the same save used to send the Pokémon. You’ll review the results before anything is written.",
             "Choose game save",()->openFile(OPEN_RETURN_SAVE));
     }

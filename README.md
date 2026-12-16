@@ -110,7 +110,7 @@ still need testing. Use only the intended `000400000F47A100` homebrew title
 ID (and check for existing title-ID collisions before installing).
  Left/Right or the Circle Pad moves the upper walker, and A confirms (hold A to wake an idle display). Up/Down moves the lower menu highlight; Y or a tap opens an entry. START exits. The top screen renders the same virtual LCD at integer scale. The 3DS reads the system pedometer, starting at zero credited steps on its first launch, and retains its baseline across restarts. Physical hardware testing is still needed. Open **Walker Case** in the lower menu to preview and choose the Poké Ball, Great Ball, Ultra Ball, or Master Ball case. Tap a skin or use the D-pad to preview it. Tap Apply (or press **A**) to remember it, or Cancel (or **B**) to leave it unchanged; only the shell changes, not the LCD.
 
-For game saves, choose **Local Stroll** to walk on the 3DS, **Send Pokemon** to start a stroll on another device, or **Receive Walk Results** to bring a remote stroll back to its game save. Choose the action before browsing for the save. Use **Transfer Recovery** to resume an interrupted operation. To finish a local stroll, use **Connect** in the upper walker screen.
+For game saves, choose **Local Stroll** to walk on the 3DS, **Send to Walker** to start a stroll on another device, or **Receive Walk Results** to bring a remote stroll back to its game save. Choose the action before browsing for the save. Use **Transfer Recovery** to resume an interrupted operation. To finish a local stroll, use **Connect** in the upper walker screen.
 
 
 ### Local walker data

@@ -60,7 +60,7 @@ use an English raw HGSS save with a `.sav` or numbered `.sav` extension.
 Close the game/emulator before selecting the source or confirming a write.
 
 - In the Android walker, open Connect and receive a Pokémon from a game.
-- On 3DS, choose **Send Pokémon**, then select the game save, Pokémon and
+- On 3DS, choose **Send to Walker**, then select the game save, Pokémon and
   route. Choose **Start** on the review panel, select your optional
   enhancements, and continue to Wi-Fi.
   Choose the receiver via discovery or enter its IP. Confirm all six
@@ -80,18 +80,18 @@ Close the game/emulator before selecting the source or confirming a write.
 ## Android host, 3DS walker
 
 Use the signed Android Wi-Fi-enabled test build. On Android, open Save & transfer
-and choose **Send Pokémon**; select its writable HGSS save, a Pokémon and a route.
+and choose **Send to Walker**; select its writable HGSS save, a Pokémon and a route.
 The game save stays on Android. On the unlinked 3DS walker, choose **Connect →
 Receive Pokémon**. Select the receiver on Android, compare all six pairing
 digits, approve the offered Pokémon on the 3DS, then confirm the save write on
 Android. The 3DS activates the Pokémon only after the verified departure.
 
-When returning, close the Android emulator, choose **Receive walk results** in
+When returning, close the Android emulator, choose **Receive Walk Results** in
 Android Save & transfer and select the correct game save. On 3DS choose
 **Connect → Return Pokémon → Send to device**. Compare the six digits, send the
 results, review and confirm on Android. The 3DS retains frozen results until it
 verifies the authenticated receipt. Use **Transfer Recovery** on 3DS or
-**Recovery** on Android for interrupted connections. Never delete either
+**Transfer Recovery** on Android for interrupted connections. Never delete either
 device's journals to resolve a pending transfer.
 
 These are hardware test instructions, not a published production release.

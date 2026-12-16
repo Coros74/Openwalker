@@ -86,16 +86,16 @@ public final class WifiWalkActivity extends Activity {
             return insets;
         });
         scroll.setBackgroundColor(0xffedf4f8);scroll.addView(shell);
-        String titleText=hosting?(returning?"Receive walk results":"Send Pokémon"):
-            returning?"Return to your game":"Receive a walking Pokémon";
+        String titleText=hosting?(returning?"Receive Walk Results":"Send to Walker"):
+            returning?"Return Pokémon":"Receive Pokémon";
         TextView title=label(titleText);title.setTextSize(24);title.setTypeface(Typeface.DEFAULT_BOLD);
         shell.addView(title);
         String help=hosting?(returning?
             "On the walker, select Connect and return to another device. Keep the game closed until the return finishes.":
             "On the other device, open Connect and choose Receive Pokémon. Your game save stays on this device."):
             returning?
-            "On the game device, close the game or emulator and choose Receive walk results. Both devices must be on the same Wi-Fi.":
-            "On the game device, choose Send Pokémon over the same Wi-Fi. The game save stays on that device.";
+            "On the game device, close the game or emulator and choose Receive Walk Results. Both devices must be on the same Wi-Fi.":
+            "On the game device, choose Send to Walker over the same Wi-Fi. The game save stays on that device.";
         shell.addView(label(help));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);shell.addView(body);
         setContentView(scroll);

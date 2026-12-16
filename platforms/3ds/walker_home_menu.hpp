@@ -24,7 +24,7 @@ struct HomeMenu {
         };
         if(saves)add(HomeAction::LocalStroll,"Local Stroll","Walk with a Pokemon on this 3DS.");
         if(saves&&wifi){
-            add(HomeAction::SendPokemon,"Send Pokemon","Send to a walker over Wi-Fi.");
+            add(HomeAction::SendPokemon,"Send to Walker","Send to a walker over Wi-Fi.");
             add(HomeAction::ReceiveResults,"Receive Walk Results","Return rewards to a local save.");
         }
         if(saves||wifi)add(HomeAction::Recovery,"Transfer Recovery","Resume an interrupted transfer.");
