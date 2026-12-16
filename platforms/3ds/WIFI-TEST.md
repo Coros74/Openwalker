@@ -15,7 +15,7 @@ when the test closes. This is not a walk transfer.
    sender and enter the receiver's displayed **IPv4:port**. Enter only
    the number, dots, and optional colon/port. The 3DS keyboard closes
    the discovery socket while it is open.
-4. Compare all eight groups of the pairing code on both screens. Confirm
+4. Compare all six digits of the pairing code on both screens. Confirm
    only if they all match. Press **A** to confirm on 3DS. If the codes
    differ, press **B** to cancel. Both devices must confirm.
 5. If the 3DS cannot send broadcast packets, it waits for discovery

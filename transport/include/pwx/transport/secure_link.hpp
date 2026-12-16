@@ -6,8 +6,9 @@
 #include <string>
 
 namespace pwx::transport {
-// One fresh TLS 1.3 channel per transfer. Compare the entire RFC 9266
-// binding on the two screens before either device approves.
+// One fresh TLS 1.3 channel per transfer. Compare a six-digit short
+// authentication string derived from the channel binding and committed nonces.
+// PairingCode retains the full digest internally; only six digits are displayed.
 using PairingCode=std::array<std::uint8_t,32>;
 std::string formatPairingCode(const PairingCode& code);
 enum class PairSide { Sender, Receiver };

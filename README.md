@@ -108,7 +108,7 @@ game keys or official sprites are required. The unsigned homebrew package
 requires suitable custom firmware; installation and launch on real hardware
 still need testing. Use only the intended `000400000F47A100` homebrew title
 ID (and check for existing title-ID collisions before installing).
- D-pad or Circle Pad navigates, A confirms (hold A to wake an idle display), START exits. The top screen renders the same virtual LCD at integer scale. The 3DS reads the system pedometer, starting at zero credited steps on its first launch, and retains its baseline across restarts. Physical hardware testing is still needed.
+ D-pad or Circle Pad navigates (D-pad Up also acts as Right; Down as Left in walker mode), A confirms (hold A to wake an idle display), START exits. The top screen renders the same virtual LCD at integer scale. The 3DS reads the system pedometer, starting at zero credited steps on its first launch, and retains its baseline across restarts. Physical hardware testing is still needed.
 
 ### Local walker data
 

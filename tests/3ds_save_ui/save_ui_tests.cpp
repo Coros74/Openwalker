@@ -1,6 +1,7 @@
 #include <3ds.h>
 #include "save_manager.hpp"
 #include "native_progress.hpp"
+#include "native_controller.hpp"
 #include "save_preview_board.hpp"
 #include "pwx/host/save_file.hpp"
 #include <cassert>
@@ -98,6 +99,15 @@ std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::stri
 }
 int main(){
     using namespace pwx::platform::save_board;
+    using pwx::Button;
+    using pwx::platform::walkerDirection;
+    assert(walkerDirection(KEY_DUP)==Button::Right);
+    assert(walkerDirection(KEY_DDOWN)==Button::Left);
+    assert(walkerDirection(KEY_DLEFT)==Button::Left);
+    assert(walkerDirection(KEY_DRIGHT)==Button::Right);
+    assert(walkerDirection(KEY_DLEFT|KEY_DUP)==Button::Left);
+    assert(walkerDirection(KEY_A,Button::Right)==Button::Right);
+    assert(!walkerDirection(KEY_A));
     pwx::platform::showTransferProgress("Preparing your stroll...", "Creating a verified backup.");
     assert(clears==1&&flushes==1&&vblanks==1); // feedback reaches LCD before SD write
     std::array<u8,14> guarded{};

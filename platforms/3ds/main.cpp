@@ -15,6 +15,7 @@
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
 #include "native_startup.hpp"
+#include "native_controller.hpp"
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
@@ -176,9 +177,8 @@ public:
         circlePosition stick{};
         hidCircleRead(&stick);
         const auto analog = axis_.update(stick.dx, 70, 35);
-        if (keys & KEY_DLEFT) events_[count_++] = pwx::Button::Left;
-        else if (keys & KEY_DRIGHT) events_[count_++] = pwx::Button::Right;
-        else if (analog) events_[count_++] = *analog;
+        if (const auto direction=pwx::platform::walkerDirection(keys,analog))
+            events_[count_++] = *direction;
         if (keys & KEY_A) events_[count_++] = pwx::Button::Confirm;
     }
     std::optional<pwx::Button> poll() override {
@@ -197,7 +197,7 @@ private:
 
 void showWalkerControls() {
     consoleClear();
-    std::printf("OpenWalker\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n");
+    std::printf("OpenWalker\n\nD-pad/Circle Pad: Left/Right\nD-pad Up = Right, Down = Left\nA: Confirm\nSTART: Exit\n");
 #if PWX_WITH_WIFI_TEST
     std::printf("X: Wi-Fi connection test\n");
 #if PWX_WITH_HGSS_DEMO

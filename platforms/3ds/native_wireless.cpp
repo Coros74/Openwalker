@@ -113,10 +113,9 @@ private:
                 }
             }else if(state==PilotState::Confirm||state==PilotState::WaitingPeer){
                 if(const auto code=pilot_->pairingCode()){
-                    const auto full=formatPairingCode(*code);const auto mid=full.find(' ',full.size()/2-1);
-                    frame+="\nCompare ALL eight groups on both screens.\n\n";
-                    frame+=mid==std::string::npos?full+"\n":full.substr(0,mid)+"\n"+full.substr(mid+1)+"\n";
-                    if(state==PilotState::Confirm)frame+="\nA: All groups match\n";
+                    frame+="\nCompare all six digits on both screens.\n\n";
+                    frame+=formatPairingCode(*code)+"\n";
+                    if(state==PilotState::Confirm)frame+="\nA: Codes match\n";
                 }
             }
         }

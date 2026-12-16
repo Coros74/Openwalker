@@ -21,7 +21,7 @@ int main(){
     auto encoded=encodeBeacon(b);
     check(encoded.has_value(),"encode valid beacon");
     check((*encoded)[0]=='O' && (*encoded)[3]=='D' &&
-          (*encoded)[4]==1 && (*encoded)[5]==1 &&
+          (*encoded)[4]==2 && (*encoded)[5]==1 &&
           (*encoded)[6]==0x12 && (*encoded)[7]==0x34 &&
           (*encoded)[8]==1 && (*encoded)[24]==14,"canonical byte layout");
     auto decoded=decodeBeacon(encoded->data(),encoded->size());
@@ -33,7 +33,7 @@ int main(){
     auto malformed=*encoded;
     malformed.push_back(0);
     check(!decodeBeacon(malformed.data(),malformed.size()),"reject trailing bytes");
-    malformed=*encoded;malformed[4]=2;
+    malformed=*encoded;malformed[4]=1;
     check(!decodeBeacon(malformed.data(),malformed.size()),"reject incompatible version");
     malformed=*encoded;malformed[5]=255;
     check(!decodeBeacon(malformed.data(),malformed.size()),"reject invalid purpose");

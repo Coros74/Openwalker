@@ -1,4 +1,5 @@
 #include "pwx/transport/secure_link.hpp"
+#include "pairing_sas.hpp"
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/pk.h>
@@ -7,18 +8,64 @@
 #include <mbedtls/build_info.h>
 static_assert(MBEDTLS_VERSION_NUMBER==0x04010200,"Verify and review TLS dependency upgrades first");
 #include <vector>
+#include <cstdio>
 
 namespace pwx::transport {
+namespace detail {
+// Binding a commitment to the exact TLS channel, role and purpose prevents
+// forwarding a commitment across two different TLS sessions. Both sides must
+// finish exchanging commitments before either sends its random nonce.
+PairSide opposite(PairSide side){return side==PairSide::Sender?PairSide::Receiver:PairSide::Sender;}
+SasFrame sasFrame(SasKind kind,ReceivePurpose purpose,PairSide side,const PairingCode& value){
+    SasFrame frame{{'O','W','S','2',static_cast<std::uint8_t>(kind),
+                    static_cast<std::uint8_t>(purpose),static_cast<std::uint8_t>(side==PairSide::Sender?1:2)}};
+    std::copy(value.begin(),value.end(),frame.begin()+7);
+    return frame;
+}
+bool sasValue(const SasFrame& frame,SasKind kind,ReceivePurpose purpose,PairSide side,PairingCode& out){
+    const auto expected=sasFrame(kind,purpose,side,{});
+    if(!std::equal(expected.begin(),expected.begin()+7,frame.begin()))return false;
+    std::copy(frame.begin()+7,frame.end(),out.begin());return true;
+}
+static bool sha256(const std::uint8_t* input,std::size_t size,PairingCode& out){
+    std::size_t written=0;
+    return psa_hash_compute(PSA_ALG_SHA_256,input,size,out.data(),out.size(),&written)==PSA_SUCCESS
+        && written==out.size();
+}
+bool commitment(const PairingCode& binding,ReceivePurpose purpose,PairSide side,const PairingCode& nonce,PairingCode& out){
+    const auto frame=sasFrame(SasKind::Commitment,purpose,side,nonce);
+    std::array<std::uint8_t,71> transcript{};
+    std::copy(frame.begin(),frame.end(),transcript.begin());
+    std::copy(binding.begin(),binding.end(),transcript.begin()+frame.size());
+    return sha256(transcript.data(),transcript.size(),out);
+}
+bool verifyReveal(const SasFrame& frame,const PairingCode& binding,ReceivePurpose purpose,PairSide side,
+                  const PairingCode& peerCommit,PairingCode& peerNonce){
+    PairingCode expected{};
+    return sasValue(frame,SasKind::Reveal,purpose,side,peerNonce)&&
+        commitment(binding,purpose,side,peerNonce,expected)&&expected==peerCommit;
+}
+bool comparison(const PairingCode& binding,ReceivePurpose purpose,const PairingCode& sender,
+                const PairingCode& receiver,PairingCode& out){
+    std::array<std::uint8_t,102> transcript{{'O','W','S','2','C',static_cast<std::uint8_t>(purpose)}};
+    std::copy(binding.begin(),binding.end(),transcript.begin()+6);
+    std::copy(sender.begin(),sender.end(),transcript.begin()+38);
+    std::copy(receiver.begin(),receiver.end(),transcript.begin()+70);
+    return sha256(transcript.data(),transcript.size(),out);
+}
+}
+using namespace detail;
 namespace {
 constexpr std::uint64_t kHandshakeMs=30000,kConfirmMs=120000;
 constexpr char exporterLabel[]="EXPORTER-Channel-Binding"; // RFC 9266
 constexpr std::array<int,2> suites{{MBEDTLS_TLS1_3_AES_128_GCM_SHA256,0}};
-constexpr std::array<std::uint8_t,4> magic{{'O','W','P','1'}};
+constexpr std::array<std::uint8_t,4> magic{{'O','W','P','2'}};
 using Approval=std::array<std::uint8_t,6>;
 Approval approval(ReceivePurpose purpose,PairSide side){
     return {{magic[0],magic[1],magic[2],magic[3],static_cast<std::uint8_t>(purpose),
              static_cast<std::uint8_t>(side==PairSide::Sender?1:2)}};
 }
+enum class SasStage { Tls, Commit, Reveal };
 bool retry(int rc){return rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE;}
 bool validPurpose(ReceivePurpose purpose){
     return purpose==ReceivePurpose::Walk||purpose==ReceivePurpose::Return||purpose==ReceivePurpose::TrainerExchange||purpose==ReceivePurpose::Diagnostic;
@@ -40,13 +87,14 @@ int recvBio(void* opaque,unsigned char* bytes,size_t count){
 }
 }
 std::string formatPairingCode(const PairingCode& code){
-    constexpr char hex[]="0123456789ABCDEF";
-    std::string out;out.reserve(71);
-    for(std::size_t i=0;i<code.size();++i){
-        if(i && i%4==0)out+=' ';
-        out+=hex[code[i]>>4];out+=hex[code[i]&15];
-    }
-    return out;
+    // A full 64-bit prefix reduced to six decimal digits has negligible
+    // modulo bias. The commitment protocol, not truncation, limits guessing.
+    std::uint64_t value=0;
+    for(std::size_t i=0;i<8;++i)value=(value<<8)|code[i];
+    const unsigned digits=static_cast<unsigned>(value%1000000);
+    char formatted[8]{};
+    std::snprintf(formatted,sizeof(formatted),"%03u %03u",digits/1000,digits%1000);
+    return formatted;
 }
 struct SecureLink::Impl {
     LanTcp& stream;
@@ -61,6 +109,10 @@ struct SecureLink::Impl {
     mbedtls_svc_key_id_t key=MBEDTLS_SVC_KEY_ID_INIT;
     bool keyCreated=false;
     std::optional<PairingCode> pairing;
+    SasStage sasStage=SasStage::Tls;
+    PairingCode binding{},nonce{},peerCommit{};
+    SasFrame sasOutgoing{},sasIncoming{};
+    std::size_t sasSent=0,sasReceived=0;
     Approval outgoing{},incoming{};
     std::size_t sent=0,received=0;
     std::vector<std::uint8_t> payload;
@@ -77,6 +129,7 @@ struct SecureLink::Impl {
     }
     PairStatus finish(PairStatus state){
         stream.close();pairing.reset();payload.clear();writeOffset=0;
+        binding.fill(0);nonce.fill(0);peerCommit.fill(0);sasOutgoing.fill(0);sasIncoming.fill(0);
         return status=state;
     }
     bool certificate(){
@@ -161,14 +214,45 @@ PairStatus SecureLink::tick(std::uint64_t now){
     auto& i=*impl_;
     if(i.status==PairStatus::Handshake){
         if(now<i.phaseStart || now-i.phaseStart>=kHandshakeMs)return i.finish(PairStatus::TimedOut);
-        const auto rc=mbedtls_ssl_handshake(&i.ssl);
-        if(retry(rc))return i.status;
-        if(rc!=0 || mbedtls_ssl_get_version_number(&i.ssl)!=MBEDTLS_SSL_VERSION_TLS1_3)
-            return i.finish(PairStatus::Error);
-        PairingCode code{};
-        if(mbedtls_ssl_export_keying_material(&i.ssl,code.data(),code.size(),
-            exporterLabel,sizeof(exporterLabel)-1,nullptr,0,1)!=0)return i.finish(PairStatus::Error);
-        i.pairing=code;i.phaseStart=now;i.status=PairStatus::AwaitingUser;
+        if(i.sasStage==SasStage::Tls){
+            const auto rc=mbedtls_ssl_handshake(&i.ssl);
+            if(retry(rc))return i.status;
+            if(rc!=0 || mbedtls_ssl_get_version_number(&i.ssl)!=MBEDTLS_SSL_VERSION_TLS1_3)
+                return i.finish(PairStatus::Error);
+            PairingCode localCommit{};
+            if(mbedtls_ssl_export_keying_material(&i.ssl,i.binding.data(),i.binding.size(),
+                exporterLabel,sizeof(exporterLabel)-1,nullptr,0,1)!=0 ||
+                psa_generate_random(i.nonce.data(),i.nonce.size())!=PSA_SUCCESS ||
+                !commitment(i.binding,i.purpose,i.side,i.nonce,localCommit))return i.finish(PairStatus::Error);
+            i.sasOutgoing=sasFrame(SasKind::Commitment,i.purpose,i.side,localCommit);
+            i.sasStage=SasStage::Commit;
+        }
+        if(i.sasSent<i.sasOutgoing.size()){
+            const auto rc=mbedtls_ssl_write(&i.ssl,i.sasOutgoing.data()+i.sasSent,i.sasOutgoing.size()-i.sasSent);
+            if(rc>0)i.sasSent+=static_cast<std::size_t>(rc);
+            else if(!retry(rc))return i.finish(PairStatus::Error);
+            if(i.sasSent<i.sasOutgoing.size())return i.status;
+        }
+        if(i.sasReceived<i.sasIncoming.size()){
+            const auto rc=mbedtls_ssl_read(&i.ssl,i.sasIncoming.data()+i.sasReceived,i.sasIncoming.size()-i.sasReceived);
+            if(rc>0)i.sasReceived+=static_cast<std::size_t>(rc);
+            else if(!retry(rc))return i.finish(PairStatus::Error);
+            if(i.sasReceived<i.sasIncoming.size())return i.status;
+        }
+        const auto peerSide=opposite(i.side);
+        if(i.sasStage==SasStage::Commit){
+            if(!sasValue(i.sasIncoming,SasKind::Commitment,i.purpose,peerSide,i.peerCommit))return i.finish(PairStatus::Error);
+            i.sasOutgoing=sasFrame(SasKind::Reveal,i.purpose,i.side,i.nonce);
+            i.sasIncoming.fill(0);i.sasSent=i.sasReceived=0;
+            i.sasStage=SasStage::Reveal;return i.status;
+        }
+        PairingCode peerNonce{},digest{};
+        if(!verifyReveal(i.sasIncoming,i.binding,i.purpose,peerSide,i.peerCommit,peerNonce)||
+           !comparison(i.binding,i.purpose,i.side==PairSide::Sender?i.nonce:peerNonce,
+               i.side==PairSide::Receiver?i.nonce:peerNonce,digest))return i.finish(PairStatus::Error);
+        i.binding.fill(0);i.nonce.fill(0);i.peerCommit.fill(0);
+        i.sasIncoming.fill(0);i.sasOutgoing.fill(0);
+        i.pairing=digest;i.phaseStart=now;i.status=PairStatus::AwaitingUser;
     }else if(i.status==PairStatus::AwaitingUser || i.status==PairStatus::AwaitingPeer){
         if(now<i.phaseStart || now-i.phaseStart>=kConfirmMs)return i.finish(PairStatus::TimedOut);
         if(i.status==PairStatus::AwaitingUser)return i.status; // never process app data yet

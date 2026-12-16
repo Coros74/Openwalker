@@ -7,8 +7,8 @@ namespace pwx::transport {
 namespace {
 constexpr std::uint16_t kQueryPort=45874;
 constexpr std::size_t kQueryHeader=21;
-constexpr std::array<std::uint8_t,4> queryMagic{{'O','W','Q','1'}};
-constexpr std::array<std::uint8_t,4> queryReply{{'O','W','R','1'}};
+constexpr std::array<std::uint8_t,4> queryMagic{{'O','W','Q','2'}};
+constexpr std::array<std::uint8_t,4> queryReply{{'O','W','R','2'}};
 constexpr std::uint64_t kFindMs=120000,kTestMs=15000;
 constexpr std::array<std::uint8_t,7> probe{{'O','W','T','E','S','T','1'}};
 constexpr std::array<std::uint8_t,5> reply{{'O','W','O','K','1'}};
@@ -303,11 +303,11 @@ PilotState ConnectionPilot::tick(std::uint64_t now){
             if(i.state==PilotState::Paired){
                 i.message="Secure connection lost. Reconnect to resume.";return i.state=PilotState::Error;
             }
-            if(i.state!=PilotState::Error)return i.finish(PilotState::Error,"Secure pairing or connection failed. Retry.");
+            if(i.state!=PilotState::Error)return i.finish(PilotState::Error,"Secure pairing failed. Check both devices use the same OpenWalker version, then retry.");
             return i.state;
         }
         if(secure==PairStatus::AwaitingUser){
-            i.state=PilotState::Confirm;i.message="Compare ALL code groups on both devices. Approve only if identical.";
+            i.state=PilotState::Confirm;i.message="Compare the six-digit code on both devices. Approve only if identical.";
         }else if(secure==PairStatus::AwaitingPeer){
             i.state=PilotState::WaitingPeer;i.message="Waiting for confirmation on the other device...";
         }else if(secure==PairStatus::Paired){
