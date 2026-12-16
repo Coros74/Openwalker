@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.method.DigitsKeyListener;
+import android.view.Gravity;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -22,6 +23,7 @@ import java.util.Arrays;
 
 /** Foreground-only authenticated walker transfers, separate from the diagnostic. */
 public final class WifiWalkActivity extends Activity {
+    private static final int INK=0xff29323a, LINE=0xff404d56, WHITE=0xfffafbfd;
     static final String RETURN="remote_return", RESULTS="remote_results", HOST="game_device", TARGET="return_save";
     static final int IDLE=WalkLifecycle.IDLE, PREPARED=WalkLifecycle.PREPARED, ACTIVE=WalkLifecycle.ACTIVE,
         FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY;
@@ -85,10 +87,13 @@ public final class WifiWalkActivity extends Activity {
             }
             return insets;
         });
-        scroll.setBackgroundColor(0xffedf4f8);scroll.addView(shell);
+        scroll.setFillViewport(true);
+        scroll.setBackground(new SavePickerBackdrop(getResources().getDisplayMetrics().density,false));
+        scroll.addView(shell);
         String titleText=hosting?(returning?"Receive Walk Results":"Send to Walker"):
             returning?"Return Pokémon":"Receive Pokémon";
-        TextView title=label(titleText);title.setTextSize(24);title.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView title=label(titleText);title.setTextSize(20);title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
         shell.addView(title);
         String help=hosting?(returning?
             "On the walker, select Connect and return to another device. Keep the game closed until the return finishes.":
@@ -98,7 +103,7 @@ public final class WifiWalkActivity extends Activity {
             "On the game device, choose Send to Walker over the same Wi-Fi. The game save stays on that device.";
         shell.addView(label(help));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);shell.addView(body);
-        setContentView(scroll);
+        setContentView(scroll);shell.requestApplyInsets();
     }
 
     @Override protected void onResume(){
@@ -252,13 +257,13 @@ public final class WifiWalkActivity extends Activity {
                 final String endpoint=data[i+1];
                 if(!endpoint.isEmpty())body.addView(button(data[i]+"\n"+endpoint,()->connect(endpoint)));
             }
-            body.addView(button("Enter IP manually",this::manual));break;
+            body.addView(button("Enter IP manually",false,this::manual));break;
         case "5": case "6":
             body.addView(label("Compare all six digits on both devices. Cancel if they differ."));
             String pairingCode=data[3];
             TextView code=label(pairingCode);
             code.setTypeface(Typeface.MONOSPACE);
-            code.setTextSize(32);
+            code.setTextSize(32);code.setGravity(Gravity.CENTER);
             body.addView(code);
             if("5".equals(phase)&&pairingCode.matches("[0-9]{3} [0-9]{3}"))
                 body.addView(button("Codes match",this::accept));
@@ -278,7 +283,7 @@ public final class WifiWalkActivity extends Activity {
             if(hosting)body.addView(label("Keep the game closed. The save will be verified before sending the confirmation."));
             body.addView(button(action,()->{if(shown==data)accept();}));
             if(hosting&&!returning&&!irreversible)
-                body.addView(button("Cancel departure on both devices",()->{if(shown==data)cancelHostDeparture();}));
+                body.addView(button("Cancel departure on both devices",false,()->{if(shown==data)cancelHostDeparture();}));
             break;
         case "12":
             body.addView(label(hosting?(returning?"Your Pokémon and rewards were saved. The return has been verified.":
@@ -292,7 +297,7 @@ public final class WifiWalkActivity extends Activity {
             body.addView(button("Reconnect",this::start));break;
         default: break;
         }
-        body.addView(button("Back",this::done));
+        body.addView(button("Back",false,this::done));
     }
     private void manual(){
         EditText field=new EditText(this);field.setSingleLine(true);
@@ -307,15 +312,28 @@ public final class WifiWalkActivity extends Activity {
     }
     private int dp(int size){return Math.round(size*getResources().getDisplayMetrics().density);}
     private TextView label(String text){
-        TextView view=new TextView(this);view.setText(text);view.setTextColor(0xff29323a);view.setTextSize(16);view.setPadding(0,dp(6),0,dp(6));return view;
+        TextView view=new TextView(this);view.setText(text);view.setTextColor(INK);view.setTextSize(16);
+        view.setBackground(panel(WHITE,LINE));
+        view.setPadding(dp(12),dp(9),dp(12),dp(9));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.bottomMargin=dp(7);view.setLayoutParams(params);return view;
+    }
+    private GradientDrawable panel(int color,int edge){
+        GradientDrawable face=new GradientDrawable();face.setColor(color);
+        face.setCornerRadius(dp(6));face.setStroke(dp(2),edge);return face;
     }
     private Button button(String text,Runnable action){
+        return button(text,true,action);
+    }
+    private Button button(String text,boolean primary,Runnable action){
         Button button=new Button(this);button.setAllCaps(false);button.setText(text);
-        button.setTextColor(0xff164974);
-        GradientDrawable face=new GradientDrawable();face.setColor(0xffdceee9);
-        face.setStroke(dp(1),0xff90aeb7);face.setCornerRadius(dp(8));
+        button.setTextColor(primary?WHITE:INK);button.setTextSize(15);
+        GradientDrawable face=primary?new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xff449ae7,0xff246fba,0xff1d5292}):panel(WHITE,LINE);
+        if(primary){face.setCornerRadius(dp(6));face.setStroke(dp(2),0xff23476d);}
+        button.setBackgroundTintList(null);
         button.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x33164974),face,null));
+            android.content.res.ColorStateList.valueOf(0x33ffffff),face,null));
         button.setMinHeight(dp(48));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.setMargins(0,dp(6),0,0);button.setLayoutParams(params);
