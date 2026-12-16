@@ -3,18 +3,21 @@
 #include "native_progress.hpp"
 #include "native_controller.hpp"
 #include "save_preview_board.hpp"
+#include "picker_font.hpp"
+#include "picker_species.hpp"
 #include "pwx/host/save_file.hpp"
 #include <cassert>
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <vector>
-static constexpr std::array<u32,28> inputs(){
-    std::array<u32,28> sequence{};
+static constexpr std::array<u32,35> inputs(){
+    std::array<u32,35> sequence{};
     for(unsigned i=1;i<=9;++i)sequence[i]=KEY_DDOWN;
     for(unsigned i=10;i<=18;++i)sequence[i]=KEY_DUP;
-    const u32 rest[]{KEY_A,KEY_A,KEY_DDOWN,KEY_TOUCH,KEY_TOUCH,KEY_A,KEY_B,KEY_B,KEY_B};
-    for(unsigned i=0;i<9;++i)sequence[19+i]=rest[i];
+    const u32 rest[]{KEY_A,KEY_A,KEY_DUP,KEY_DRIGHT,KEY_DLEFT,KEY_DDOWN,
+        KEY_DDOWN,KEY_TOUCH,KEY_TOUCH,KEY_TOUCH,KEY_A,KEY_A,KEY_A,KEY_B,KEY_B,KEY_B};
+    for(unsigned i=0;i<std::size(rest);++i)sequence[19+i]=rest[i];
     return sequence;
 }
 static std::vector<u32> steps;
@@ -27,7 +30,7 @@ static BottomFrame shownBeforeDraw;
 static bool doubleBuffered=false;
 static unsigned front=0,graphicalFrames=0,drawnBuffers=0;
 static unsigned switches=0,restores=0,flushes=0,vblanks=0,clears=0;
-void hidTouchRead(touchPosition* pos){*pos=nested?touchPosition{275,222}:step==24?touchPosition{270,70}:touchPosition{65,75};}
+void hidTouchRead(touchPosition* pos){*pos=nested?touchPosition{275,222}:step==28?touchPosition{270,165}:step==29?touchPosition{280,210}:touchPosition{65,75};}
 void gfxSetDoubleBuffering(int screen,bool enabled){
     assert(screen==GFX_BOTTOM&&enabled);
     doubleBuffered=enabled;
@@ -58,17 +61,41 @@ void gfxSwapBuffers(){
         // The comma in WELCOME, TRAINER must be a comma, not the fallback '?'.
         assert(glyph(',')==(Glyph{0,0,0,2,4}));
     }
-    if(doubleBuffered&&!nested&&(step==21||step==23)){
+    if(doubleBuffered&&!nested&&(step==21||step==27)){
         // Native pixels and high contrast cursor are independent of the opaque art.
-        const int x=step==21?8:44,y=step==21?39:73;
-        const auto glove=( (x+7)*240+239-(y-4) )*3;
-        assert(bottom[front][glove]==82&&bottom[front][glove+1]==72&&bottom[front][glove+2]==51);
+        const int x=step==21?8:44,y=step==21?39:72;
+        const auto pointer=((x+33)*240+239-(y-6))*3;
+        assert(bottom[front][pointer]==66&&bottom[front][pointer+1]==57&&bottom[front][pointer+2]==40);
         const auto center=((x+10)*240+239-(y+10))*3;
         assert(bottom[front][center]==0&&bottom[front][center+1]==0&&bottom[front][center+2]==255);
         const auto topCenter=(70*240+239-95)*3;
         assert(pixels[topCenter]==0&&pixels[topCenter+1]==0&&pixels[topCenter+2]==255);
+        // Slot 30 remains inside the frame: an opaque last row ends at y203,
+        // the next row is still the white interior, and the outline survives.
+        const auto lastPixel=(205*240+239-203)*3;
+        const auto interior=(205*240+239-204)*3;
+        const auto outline=(205*240+239-205)*3;
+        assert(bottom[front][lastPixel]==0&&bottom[front][lastPixel+1]==0&&bottom[front][lastPixel+2]==255);
+        assert(bottom[front][interior]==248&&bottom[front][interior+1]==249&&bottom[front][interior+2]==247);
+        assert(bottom[front][outline]==88&&bottom[front][outline+1]==85&&bottom[front][outline+2]==62);
+        // Nickname and species have distinct, verified text in separate cards.
+        std::array<u8,400*240*3> expected{};
+        Canvas top{expected.data(),400,240};
+        menuText(top,170,62,step==21?"Sparky":"Magnemite",ink);
+        menuText(top,170,94,step==21?"Pikachu":"Magnemite",ink);
+        for(std::size_t i=0;i<expected.size();++i)if(expected[i])assert(expected[i]==pixels[i]);
     }
-    if(!nested&&step==25){
+    if(!nested&&(step==28||step==30)){
+        std::array<u8,320*240*3> expected{};
+        Canvas lower{expected.data(),320,240};
+        menuText(lower,9,217,"Is this Pokemon OK?",ink);
+        for(std::size_t i=0;i<expected.size();++i)if(expected[i])assert(expected[i]==bottom[front][i]);
+        const auto placed=(270*240+239-70)*3;
+        assert(bottom[front][placed]==0&&bottom[front][placed+1]==0&&bottom[front][placed+2]==153);
+        const auto yesBorder=(245*240+239-151)*3;
+        assert(bottom[front][yesBorder]==51&&bottom[front][yesBorder+1]==52&&bottom[front][yesBorder+2]==213);
+    }
+    if(!nested&&step==32){
         std::array<u8,400*240*3> expected{};
         Canvas top{expected.data(),400,240};
         top.text(39,147,"Magnemite  LV 7",2,ink);
@@ -94,7 +121,7 @@ namespace pwx::host{
 std::optional<std::vector<std::uint8_t>> readHgssSaveFile(const std::string& path,std::string&){assert(path==(nested?"sdmc:/saves/00-Trial.SAV3":"sdmc:/00-Trial.SAV3"));return std::vector<std::uint8_t>(kHgssSaveSize);}
 std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::string&){
  SavePreview p;p.game="SoulSilver";p.trainerName="Isaac";p.nativeState=2;p.unlockedRoutes={1};p.routes.push_back({1,1,"Refreshing Field","A test field."});
- p.pokemon.push_back({{1,1},25,5,0,0,false,false,"Pikachu"});p.pokemon.push_back({{1,8},81,7,0,0,false,false,"Magnemite"});return p;
+ p.pokemon.push_back({{1,1},25,5,0,0,false,false,"Sparky"});p.pokemon.push_back({{1,8},81,7,0,0,false,false,"Magnemite"});p.pokemon.push_back({{1,30},148,30,0,0,false,false,"Bluey"});return p;
 }
 }
 int main(){
@@ -120,7 +147,7 @@ int main(){
     }
     unsigned artLookups=0;
     auto art=[&](const pwx::Encounter& p,pwx::platform::BoxPreviewPixels& pixels){
-        assert(p.species==25||p.species==81);++artLookups;
+        assert(p.species==25||p.species==81||p.species==148);++artLookups;
         pixels.fill(pwx::platform::boxPixel(255,0,0));return true;
     };
     const auto original=inputs();
@@ -128,9 +155,11 @@ int main(){
     bool musicPlaying=false;
     unsigned musicStarts=0;
     auto music=[&](bool playing){if(playing&&!musicPlaying)++musicStarts;musicPlaying=playing;};
-    assert(pwx::platform::runSaveManager(art,music));
+    unsigned cues=0;
+    assert(pwx::platform::runSaveManager(art,music,{},[&]{++cues;}));
+    assert(cues==11);
     assert(musicStarts==1&&!musicPlaying);
-    assert(artLookups==2);
+    assert(artLookups==6);
     assert(switches==1&&restores==1);
     assert(graphicalFrames>=2&&drawnBuffers==3&&!doubleBuffered);
     assert(std::any_of(bottom[front].begin(),bottom[front].end(),[](auto x){return x!=0;}));

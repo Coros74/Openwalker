@@ -6,6 +6,7 @@
 #if PWX_WITH_HGSS_DEMO
 #include "pwx/hgss/routes.hpp"
 #include "save_manager.hpp"
+#include "picker_chime.hpp"
 #include "native_local.hpp"
 #include "native_progress.hpp"
 #endif
@@ -103,6 +104,49 @@ private:
     std::array<ndspWaveBuf,2> buffers_{};
 };
 #if PWX_WITH_HGSS_DEMO
+class NativePickerChime {
+public:
+    NativePickerChime(bool audioAvailable,unsigned volume) {
+        using namespace pwx::platform;
+        const auto gain=pickerChimeGain(volume);
+        if(!audioAvailable||gain==0)return;
+        samples_=static_cast<std::int16_t*>(linearAlloc(kPickerChimeFrames*sizeof(std::int16_t)));
+        if(!samples_)return;
+        synthesizePickerChime(samples_);
+        DSP_FlushDataCache(samples_,kPickerChimeFrames*sizeof(std::int16_t));
+        ndspChnReset(channel);
+        ndspChnSetFormat(channel,NDSP_FORMAT_MONO_PCM16);
+        ndspChnSetRate(channel,static_cast<float>(kPickerChimeRate));
+        float mix[12]={gain,gain};ndspChnSetMix(channel,mix);
+    }
+    ~NativePickerChime(){
+        if(!samples_)return;
+        ndspChnWaveBufClear(channel);
+        linearFree(samples_);
+    }
+    NativePickerChime(const NativePickerChime&)=delete;
+    NativePickerChime& operator=(const NativePickerChime&)=delete;
+
+    void select() noexcept {
+        if(!samples_)return;
+        // Keep the same one-voice retrigger behavior as Android. The PCM
+        // never changes after initialization; reuse only available descriptors.
+        ndspChnWaveBufClear(channel);
+        for(auto& buffer:buffers_){
+            if(buffer.status!=NDSP_WBUF_FREE&&buffer.status!=NDSP_WBUF_DONE)continue;
+            buffer={};
+            buffer.data_vaddr=samples_;
+            buffer.nsamples=pwx::platform::kPickerChimeFrames;
+            ndspChnWaveBufAdd(channel,&buffer);
+            return;
+        }
+    }
+private:
+    static constexpr int channel=2;
+    std::int16_t* samples_=nullptr;
+    std::array<ndspWaveBuf,2> buffers_{};
+};
+
 class PickerMusic {
 public:
     PickerMusic(std::string path,bool enabled):path_(std::move(path)),enabled_(enabled){}
@@ -533,6 +577,7 @@ int main() {
             };
             {
                 PickerMusic music(assets.musicPath(),audio.available()&&game->settings().volume!=0);
+                NativePickerChime chime(audio.available(),game->settings().volume);
                 pwx::platform::SaveSelection selection;
                 if(startup->unregistered())selection=[&](const std::string& path,
                     const std::vector<std::uint8_t>& bytes,unsigned box,unsigned slot,unsigned route,std::string& notice){
@@ -563,7 +608,7 @@ int main() {
                     if(!changed&&local.busy()){error=notice;return true;}
                     return changed;
                 };
-                if (!pwx::platform::runSaveManager(boxArt,[&](bool playing){music.update(playing);},selection)) break;
+                if (!pwx::platform::runSaveManager(boxArt,[&](bool playing){music.update(playing);},selection,[&]{chime.select();})) break;
             }
             if(changed&&!reloadWalker())return quitWithError(error.c_str());
             showWalkerControls();

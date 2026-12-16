@@ -9,5 +9,5 @@ using SaveSelection=std::function<bool(const std::string&,const std::vector<std:
 using SaveSource=std::function<bool(const std::string&,const std::vector<std::uint8_t>&,std::string&)>;
 bool runSaveSourcePicker(const SaveSource& source);
 // False indicates that START or the system ended the application.
-bool runSaveManager(const BoxPreviewArt& art={},const std::function<void(bool)>& music={},const SaveSelection& selected={});
+bool runSaveManager(const BoxPreviewArt& art={},const std::function<void(bool)>& music={},const SaveSelection& selected={},const std::function<void()>& cue={});
 }
