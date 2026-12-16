@@ -17,7 +17,8 @@ int main(int argc,char** argv){
     NativeLocal a(root);
     assert(a.read(error)&&!a.busy());
     assert(!a.depart(original,*initial,{18,30},0,1337,80,idle,{},error));
-    if(!a.depart(save,*initial,{18,30},0,1337,81,idle,{},error)){
+    const LocalWalkRules rules{true,true,true};
+    if(!a.depart(save,*initial,{18,30},0,1337,81,idle,{},error,rules)){
         std::cerr<<error<<"\n";return 1;
     }
     assert(a.active());
@@ -29,11 +30,16 @@ int main(int argc,char** argv){
     assert(host::readHgssSaveFile(save,error)==staged);
     auto session=b.session(error);
     assert(session&&session->view().walkingPokemon&&session->view().companion.species!=0);
+    assert(session->view().noSleep&&session->localRules().uncappedXp&&session->localRules().walkingFriendship);
+    // The same local enhancement document cannot enter the generic receiver path.
+    assert(!parseWalkSession(session->document(),error));
     ProfileStore store(b.profilePath());
     LocalProfile profile;
     assert(store.load(profile)==LoadProfile::Loaded);
     WalkerGame walker(session->view());
     assert(walker.restore(profile.walker));
+    walker.tick(120000,false);
+    assert(walker.awake());
     walker.addSteps(1800);
     auto checkpoint=walker.checkpoint();
     assert(checkpoint);
@@ -43,6 +49,13 @@ int main(int argc,char** argv){
     assert(!b.previewReturn(*initial,*checkpoint,details,error));
     auto preview=b.previewReturn(*staged,*checkpoint,details,error);
     assert(preview&&preview->xpAdded&&preview->wattsAdded);
+    assert(preview->xpAdded==1800);
+    auto before=host::previewHgss(initial->data(),initial->size(),error);
+    auto returned=host::previewHgss(preview->image.data(),preview->image.size(),error);
+    assert(before&&returned);
+    auto outcome=host::stageHgssDeparture(preview->image.data(),preview->image.size(),preview->companion,0,error);
+    auto originalCompanion=host::stageHgssDeparture(initial->data(),initial->size(),{18,30},0,error);
+    assert(outcome&&originalCompanion&&outcome->companion.friendship>originalCompanion->companion.friendship);
     assert(b.finish(save,*staged,*checkpoint,details,error));
     assert(!b.busy());
     assert(host::readHgssSaveFile(save,error)==preview->image);

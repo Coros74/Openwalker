@@ -14,7 +14,7 @@ public:
     bool depart(const std::string&,const std::vector<std::uint8_t>&,host::BoxSlot,unsigned,
         std::uint32_t seed,std::uint64_t nonce,const LocalProfile&,
         const std::function<void(const Encounter&,const SessionEncounters&,unsigned,SelectedSessionArt&,SpriteView&)>&,
-        std::string&);
+        std::string&,const LocalWalkRules& rules={});
     bool resume(std::string&);
     bool finish(const std::string&,const std::vector<std::uint8_t>&,const WalkerCheckpoint&,
         const host::HgssRewards&,std::string&);

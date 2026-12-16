@@ -41,6 +41,28 @@ def main():
             assert f"[S{slot}] {expected}" in output, f"Missing save slot: {slot}"
         assert "98-Invalid.sav0" not in output and "99-Invalid.sav10" not in output
         assert {f.name: f.read_bytes() for f in sdcard.iterdir()} == files
+        config = sdcard / "3ds" / "OpenWalker"
+        config.mkdir(parents=True)
+        saves = sdcard / "saves"
+        saves.mkdir()
+        (saves / "00-Trial.SAV3").write_bytes(b"nested save")
+        preference = config / "last-save-directory.cfg"
+
+        def picker(mode):
+            subprocess.run([str(executable), mode], cwd=tmp, check=True,
+                           text=True, capture_output=True)
+
+        picker("select")
+        assert preference.read_bytes() == b"sdmc:/saves\n"
+        picker("browse")
+        assert preference.read_bytes() == b"sdmc:/saves\n"
+        picker("restore")  # fresh process, using the remote-source picker
+        (saves / "00-Trial.SAV3").unlink()
+        saves.rmdir()
+        picker("fallback")
+        preference.write_bytes(b"sdmc:/3ds/../\n")
+        picker("fallback")
+        print("Native picker: folder retention across launches, cancellation and missing-folder fallback passed.")
         print("Native read-only UI: save slots, selected Pokémon, route review, and drawing bounds passed.")
 
 

@@ -47,6 +47,43 @@ std::optional<std::string> pathFor(const std::string& folder,const std::string& 
     if(joined.size()>maxPath)return std::nullopt;
     return joined;
 }
+constexpr char pickerConfigDir[]="sdmc:/3ds/OpenWalker";
+constexpr char pickerDirectoryFile[]="sdmc:/3ds/OpenWalker/last-save-directory.cfg";
+std::string loadPickerDirectory() {
+    auto* file=std::fopen(pickerDirectoryFile,"rb");
+    if(!file)return sdRoot;
+    char bytes[maxPath+2];
+    const auto length=std::fread(bytes,1,sizeof(bytes),file);
+    const bool complete=std::feof(file)&&!std::ferror(file);
+    std::fclose(file);
+    if(!complete||length<=1||bytes[length-1]!='\n')return sdRoot;
+    std::string folder(bytes,length-1);
+    if(folder.compare(0,sizeof(sdRoot)-1,sdRoot)!=0||
+       folder.find_first_of(std::string_view("\\:\0\r\n",5),sizeof(sdRoot)-1)!=std::string::npos)
+        return sdRoot;
+    if(folder!=sdRoot){
+        std::size_t start=sizeof(sdRoot)-1;
+        while(start<=folder.size()){
+            const auto end=folder.find('/',start);
+            const auto name=folder.substr(start,end-start);
+            if(name.empty()||name=="."||name=="..")return sdRoot;
+            if(end==std::string::npos)break;
+            start=end+1;
+        }
+    }
+    return folder;
+}
+void rememberPickerDirectory(const std::string& folder) {
+    if(folder.find_first_of("\r\n")!=std::string::npos)return;
+    // This is a best-effort preference, not part of the save transaction.
+    // A truncated record lacks its final newline and is ignored on next open.
+    mkdir(pickerConfigDir,0777);
+    if(auto* file=std::fopen(pickerDirectoryFile,"wb")){
+        if(std::fwrite(folder.data(),1,folder.size(),file)==folder.size())
+            std::fputc('\n',file);
+        std::fclose(file);
+    }
+}
 std::optional<unsigned> saveNumber(std::string_view name) {
     if(name.size()>4 && name.substr(name.size()-4)==".sav")return 0;
     if(name.size()>5 && name.substr(name.size()-5,4)==".sav" &&
@@ -75,7 +112,8 @@ public:
     explicit SaveManager(const BoxPreviewArt& art,const SaveSelection& selected,SaveSource source={},const std::function<void()>& cue={}):art_(art),selected_(selected),cue_(cue),sourceCallback_(std::move(source)){}
     ~SaveManager(){setBoxDisplay(false);}
     bool run(const std::function<void(bool)>& music){
-        refresh();
+        folder_=loadPickerDirectory();
+        if(!refresh()&&folder_!=sdRoot){folder_=sdRoot;refresh();}
         while(aptMainLoop()){
             hidScanInput();
             const auto keys=hidKeysDown();
@@ -117,10 +155,10 @@ private:
     unsigned box_=1;
     bool truncated_=false;
 
-    void refresh(const std::string& regain={}) {
+    bool refresh(const std::string& regain={}) {
         entries_.clear();entry_=0;truncated_=false;notice_.clear();
         DIR* dir=opendir(folder_.c_str());
-        if(!dir){notice_="Could not open this folder.";return;}
+        if(!dir){notice_="Could not open this folder.";return false;}
         std::size_t scanned=0;
         int failure=0;
         while(scanned<maxScanned){
@@ -150,6 +188,7 @@ private:
             return item.name==regain;
         });
         if(old!=entries_.end())entry_=static_cast<std::size_t>(old-entries_.begin());
+        return true;
     }
     void openSave(const std::string& name,const std::string& path) {
         std::string error;
@@ -157,6 +196,7 @@ private:
         if(!bytes){notice_=error.empty()?"Could not read the save.":error;return;}
         preview_=host::previewHgss(bytes->data(),bytes->size(),error);
         if(!preview_){notice_=error.empty()?"Not a supported HGSS save.":error;return;}
+        rememberPickerDirectory(folder_);
         filename_=name;source_=path;reviewed_=std::move(*bytes);notice_.clear();
         courses_.clear();
         for(std::size_t n=0;n<preview_->routes.size();++n){

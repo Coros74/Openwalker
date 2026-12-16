@@ -19,6 +19,8 @@ struct WalkTransferBinding {
 
 // Owned, immutable, validated content for one walk. A view borrows this
 // object's storage; keep it alive for the entire WalkerGame lifetime.
+struct LocalWalkRules {bool noSleep=false,uncappedXp=false,walkingFriendship=false;};
+
 class WalkSession {
 public:
     WalkSession(const WalkSession&)=delete;
@@ -30,9 +32,10 @@ public:
     std::uint64_t fingerprint() const noexcept { return fingerprint_; }
     std::string_view document() const noexcept { return document_; }
     const std::optional<WalkTransferBinding>& transfer() const noexcept { return transfer_; }
+    LocalWalkRules localRules() const noexcept { return localRules_; }
 private:
     WalkSession()=default;
-    friend std::unique_ptr<WalkSession> parseWalkSession(std::string_view,std::string&);
+    friend std::unique_ptr<WalkSession> parseWalkSession(std::string_view,std::string&,bool);
     using Large=std::array<Shade,kPokemonWidth*kPokemonHeight>;
     using Small=std::array<Shade,kSmallWidth*kSmallHeight>;
     struct Art {
@@ -44,6 +47,7 @@ private:
     std::uint64_t fingerprint_=0;
     std::optional<WalkTransferBinding> transfer_;
     bool hasCompanion_=false,hasRouteArt_=false,noSleep_=false;
+    LocalWalkRules localRules_{};
     Encounter companion_{};
     std::uint8_t friendship_=70;
     Art companionArt_;
@@ -59,7 +63,7 @@ private:
 // The walker accepts directly selected encounter entries, not a generation
 // or a route table ID that it must look up. JSON is an interchange boundary,
 // not the game's internal state representation.
-std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error);
+std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error,bool trustedLocal=false);
 // Serialize a settled checkpoint tied to an activated session. The caller
 // must retain the profile until an authenticated host commit receipt is
 // verified. Result bytes are NOT authentication or a save-write command.

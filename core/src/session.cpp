@@ -249,7 +249,7 @@ std::unique_ptr<SoundTheme> parseSoundTheme(std::string_view json,std::string& e
     }
     return theme;
 }
-std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error) {
+std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string& error,bool trustedLocal) {
     error.clear();
     const auto fail=[&](const char* why)->std::unique_ptr<WalkSession>{error=why;return {};};
     if(json.empty() || json.size()>kMaxSessionBytes) return fail("session file size outside limit");
@@ -323,6 +323,23 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
         if(!noSleep || noSleep->kind!=Json::Kind::Boolean || !noSleep->number)
             return fail("invalid activated no-sleep rule");
         session->noSleep_=true;
+    }
+    if(const auto* rules=root.at("local_walk_rules")){
+        std::uint32_t schema=0;
+        if(!trustedLocal||session->transfer_||!session->hasCompanion_||
+           rules->kind!=Json::Kind::Object||rules->obj.size()!=4||
+           !number(rules->at("schema"),schema)||schema!=1)
+            return fail("invalid local walk rules");
+        const auto flag=[&](const char* key,bool& out){
+            const auto* node=rules->at(key);
+            if(!node||node->kind!=Json::Kind::Boolean)return false;
+            out=node->number!=0;return true;
+        };
+        auto& local=session->localRules_;
+        if(!flag("no_sleep",local.noSleep)||!flag("uncapped_xp",local.uncappedXp)||
+           !flag("walking_friendship",local.walkingFriendship))
+            return fail("invalid local enhancement flag");
+        session->noSleep_=local.noSleep;
     }
     session->document_=std::string(json);
     std::uint64_t h=UINT64_C(14695981039346656037);

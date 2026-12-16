@@ -37,7 +37,10 @@ jobs:
           python3 tests/check_native_asset_zip.py build/native-asset-zip
           python3 tests/check_3ds_save_ui.py
           python3 tests/check_3ds_walker_case.py
+          g++ -std=c++17 -Wall -Wextra -Werror -Itests/3ds_save_ui -Icore/include -Iplatforms/3ds tests/3ds_save_ui/walk_enhancement_tests.cpp -o build/3ds-enhancements
+          build/3ds-enhancements
           python3 tests/check_3ds_picker_chime.py
+          python3 tests/check_3ds_walker_home_menu.py
       - name: Verify native backup and publication plan on synthetic HGSS save
         run: |
           python3 tests/check_native_save_file.py build/pwx_save_file_tests
@@ -178,7 +181,8 @@ jobs:
           if-no-files-found: error
   nintendo_3ds:
     runs-on: ubuntu-24.04
-    container: devkitpro/devkitarm:latest
+    # Pin the known-good native toolchain image; do not silently change compiler versions.
+    container: docker.io/devkitpro/devkitarm@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
     steps:
       - uses: actions/checkout@v4
       - name: Install native ZIP reader

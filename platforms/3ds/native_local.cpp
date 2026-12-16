@@ -46,8 +46,22 @@ bool testSlot(const std::string& path){
     for(auto& c:ext)if(c>='A'&&c<='Z')c+=32;
     return ext==".sav";
 }
-host::HgssRewards rewards(const WalkerCheckpoint& c,host::HgssRewards r){
+host::HgssRewards rewards(const WalkerCheckpoint& c,host::HgssRewards r,LocalWalkRules rules){
     r.steps=c.walk.totalSteps;r.watts=c.walk.watts;
+    r.uncappedXp=rules.uncappedXp;
+    r.friendshipRolls.reset();
+    if(rules.walkingFriendship){
+        // Fixed per-walk seeds keep preview, commit and retries identical.
+        // Mix each trial index independently so longer walks retain earlier rolls.
+        unsigned rolls=0;
+        for(unsigned i=0;i<r.steps/128;++i){
+            auto mixed=r.encounterSeed+0x9e3779b9u*(i+1);
+            mixed=(mixed^(mixed>>16))*0x85ebca6bu;
+            mixed=(mixed^(mixed>>13))*0xc2b2ae35u;
+            rolls+=(mixed^(mixed>>16))&1u;
+        }
+        r.friendshipRolls=rolls;
+    }
     for(auto item:c.items)if(item)r.items.push_back(item);
     for(auto item:c.peer.gifts)if(item)r.friendGifts.push_back(item);
     for(auto slot:c.captures)if(slot!=kEmptyCapture)r.captures.push_back(slot);
@@ -73,12 +87,19 @@ std::string NativeLocal::profilePath() const{return journal()+"/"+departure_->id
 std::unique_ptr<WalkSession> NativeLocal::session(std::string& error) const{
     auto doc=readPrivate(profilePath()+".session.json");
     if(!doc){error="Local walk package unreadable; saves preserved.";return {};}
-    return parseWalkSession(*doc,error);
+    auto result=parseWalkSession(*doc,error,true);
+    if(!result)return {};
+    LocalProfile profile;
+    ProfileStore profileStore(profilePath());
+    if(profileStore.load(profile)!=LoadProfile::Loaded||profile.sessionFingerprint!=result->fingerprint()){
+        error="Local walk package differs from its checkpoint; saves preserved.";return {};
+    }
+    return result;
 }
 bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>& bytes,host::BoxSlot selected,
     unsigned courseId,std::uint32_t seed,std::uint64_t nonce,const LocalProfile& previous,
     const std::function<void(const Encounter&,const SessionEncounters&,unsigned,SelectedSessionArt&,SpriteView&)>& loadArt,
-    std::string& error){
+    std::string& error,const LocalWalkRules& rules){
     if(busy()||profileFilePresent(control())){error="A local walk is already pending.";return false;}
     if(!testSlot(path)){error="Use a disposable .sav1-.sav9 copy.";return false;}
     auto preview=host::previewHgss(bytes.data(),bytes.size(),error);
@@ -97,9 +118,15 @@ bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>
     SelectedSessionArt sprites{};
     SpriteView route=placeholderBackground(course->backgroundId);
     if(loadArt)loadArt(mon,picks,course->backgroundId,sprites,route);
-    const auto doc=makeSelectedSessionJson("hgss",std::to_string(courseId),preview->trainerName,mon,
+    auto doc=makeSelectedSessionJson("hgss",std::to_string(courseId),preview->trainerName,mon,
         static_cast<std::uint8_t>(c.friendship),course->route(),picks,route,&sprites);
-    auto parsed=parseWalkSession(doc,error);
+    if(rules.noSleep||rules.uncappedXp||rules.walkingFriendship){
+        const auto jsonBool=[](bool flag){return flag?"true":"false";};
+        doc.insert(doc.size()-1,std::string(",\"local_walk_rules\":{\"schema\":1,\"no_sleep\":")+
+            jsonBool(rules.noSleep)+",\"uncapped_xp\":"+jsonBool(rules.uncappedXp)+
+            ",\"walking_friendship\":"+jsonBool(rules.walkingFriendship)+"}");
+    }
+    auto parsed=parseWalkSession(doc,error,true);
     if(!parsed)return false;
     if(!ensureDir(journal())){error="Cannot create local transaction folder.";return false;}
     char id[33]{};
@@ -140,11 +167,6 @@ bool NativeLocal::resume(std::string& error){
         return true;
     }
     if(!session(error))return false;
-    LocalProfile starting;
-    ProfileStore store(profilePath());
-    if(store.load(starting)!=LoadProfile::Loaded){
-        error="Initial checkpoint unavailable; save was not written.";return false;
-    }
     return committed(host::publishHgssTransaction(*departure_,error));
 }
 std::optional<host::HgssReturn> NativeLocal::previewReturn(const std::vector<std::uint8_t>& bytes,
@@ -152,16 +174,18 @@ std::optional<host::HgssReturn> NativeLocal::previewReturn(const std::vector<std
     if(!active()||returning()){error="No eligible active local walk.";return std::nullopt;}
     auto d=host::inspectHgssDepartureJournal(*departure_,error);
     if(!d)return std::nullopt;
-    return host::stageHgssReturn(bytes.data(),bytes.size(),d->binding,rewards(checkpoint,details),error);
+    auto package=session(error);if(!package)return std::nullopt;
+    return host::stageHgssReturn(bytes.data(),bytes.size(),d->binding,rewards(checkpoint,details,package->localRules()),error);
 }
 bool NativeLocal::finish(const std::string& path,const std::vector<std::uint8_t>& bytes,
     const WalkerCheckpoint& checkpoint,const host::HgssRewards& details,std::string& error){
     if(!active()||returning()||!testSlot(path)){error="Select a disposable matching .sav1-.sav9 file.";return false;}
     auto d=host::inspectHgssDepartureJournal(*departure_,error);
     if(!d)return false;
+    auto package=session(error);if(!package)return false;
     host::HgssTransaction tx{returnId(),path,journal()};
     if(!host::prepareHgssTransaction(tx,root_+"/backup",bytes,
-        host::HgssReturnRecipe{d->binding,rewards(checkpoint,details)},error))return false;
+        host::HgssReturnRecipe{d->binding,rewards(checkpoint,details,package->localRules())},error))return false;
     return resume(error);
 }
 }

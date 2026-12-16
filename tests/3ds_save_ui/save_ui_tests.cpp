@@ -124,7 +124,34 @@ std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::stri
  p.pokemon.push_back({{1,1},25,5,0,0,false,false,"Sparky"});p.pokemon.push_back({{1,8},81,7,0,0,false,false,"Magnemite"});p.pokemon.push_back({{1,30},148,30,0,0,false,false,"Bluey"});return p;
 }
 }
-int main(){
+int main(int argc,char** argv){
+    if(argc==2){
+        const std::string mode=argv[1];
+        nested=mode=="select"||mode=="restore";
+        unsigned chosen=0;
+        auto accept=[&](const std::string& path,const std::vector<std::uint8_t>&,std::string&){
+            ++chosen;
+            assert(path==(nested?"sdmc:/saves/00-Trial.SAV3":"sdmc:/00-Trial.SAV3"));
+            return true;
+        };
+        if(mode=="select"){
+            // The application config folder sorts first, then saves.
+            steps={KEY_DDOWN,KEY_A,KEY_A,KEY_B,KEY_START};
+            assert(!pwx::platform::runSaveManager());
+        }else if(mode=="browse"){
+            // Jump back to root without opening any save and quit.
+            steps={KEY_X,KEY_START};
+            assert(!pwx::platform::runSaveManager());
+        }else{
+            steps=mode=="restore"?std::vector<u32>{KEY_A,KEY_A}:
+                std::vector<u32>{KEY_DDOWN,KEY_A,KEY_A};
+            assert(pwx::platform::runSaveSourcePicker(accept));
+            assert(chosen==1);
+        }
+        assert(step==steps.size());
+        return 0;
+    }
+
     using namespace pwx::platform::save_board;
     using pwx::Button;
     using pwx::platform::walkerDirection;

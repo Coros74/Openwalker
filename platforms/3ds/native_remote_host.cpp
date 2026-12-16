@@ -184,7 +184,7 @@ bool resumeDeparture(const std::string& root){
 }
 }
 bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const std::string& source,
-    const std::vector<std::uint8_t>& reviewed,unsigned box,unsigned slot,unsigned courseId,std::string& error){
+    const std::vector<std::uint8_t>& reviewed,unsigned box,unsigned slot,unsigned courseId,std::string& error,const LocalWalkRules& rules){
     if(!disposable(source)){error="Choose a disposable .sav1-.sav9 copy.";return false;}
     if(!confirm("Send Pokemon using Wi-Fi.\n\nClose the game or emulator first.\nUse a disposable save copy for testing.\nA verified backup will be created."))return false;
     showTransferProgress("Preparing your Pokemon...", "Creating and verifying a save backup.");
@@ -200,6 +200,7 @@ bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const 
     const auto entries=hgss::selectEncounters(*course,seed,static_cast<std::uint8_t>(c.type1),static_cast<std::uint8_t>(c.type2));
     NativeWalkArt art;art.load(assets.sprites,assets.routes,course->backgroundId,mon,entries);
     NativeDepartureOptions options;options.selected={box,slot};options.course=courseId;options.encounterSeed=seed;options.routeArt=art.route();options.creatureArt=art.selected();
+    options.noSleep=rules.noSleep;options.uncappedXp=rules.uncappedXp;options.walkingFriendship=rules.walkingFriendship;
     staged.reset();
     const auto dep=prepareNativeDeparture(source,journalRoot(root),root+"/backup",reviewed,options,error);
     if(!dep)return false;
