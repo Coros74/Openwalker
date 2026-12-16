@@ -109,6 +109,41 @@ with tempfile.TemporaryDirectory() as temp:
     manifest["entries"][1]["large"] = ["../different.png", "base.png"]
     install([("manifest.json", json.dumps(manifest))] + files[1:], False)
     assert art() == "3 0 1 255"
+    def box():
+        return subprocess.check_output([str(cli), "box", str(base)], text=True).strip()
+
+    # Preserve existing monochrome art and route backgrounds when installing
+    # a box-only pack; resolve the exact form and both imported color frames.
+    assert box() == "-1 -1"
+    boxes = {"schema": 1, "species_namespace": "national", "entries": [
+        {"species": 1, "box": ["red.png", "red.png"]},
+        {"species": 1, "form": 1, "box": ["green.rgba", "transparent.png"]}
+    ]}
+    color_files = [
+        ("manifest.json", json.dumps(boxes)),
+        ("red.png", png(32,32,(255,0,0,255))),
+        ("green.rgba", ("00ff00ff"*32+"\n")*32),
+        ("transparent.png", png(32,32,(0,0,255,0)))
+    ]
+    assert install(color_files) == "0 0 0 0"
+    assert box() == f"{0x8000 | (31<<5)} 0"
+    assert art() == "3 0 1 255" and inspect() == checkpoint
+    # OWA3 reload retains all assets, including exact color/opacity.
+    install([(names[0], icon)])
+    assert box() == f"{0x8000 | (31<<5)} 0"
+    for name, invalid in [("green.rgba", "zz"*4096), ("red.png", png(32,24,(255,0,0,255)))]:
+        install([(n, invalid if n==name else d) for n,d in color_files], False)
+        assert box() == f"{0x8000 | (31<<5)} 0"
+    boxes["entries"].append(boxes["entries"][1])
+    install([("manifest.json",json.dumps(boxes))]+color_files[1:], False)
+    boxes["entries"].pop()
+    assert box() == f"{0x8000 | (31<<5)} 0"
+    # Legacy OWA2 slot can still be reopened before a new color pack is imported.
+    legacy = directory / "legacy"
+    legacy_fields=struct.pack("<4sIIIII",b"OWA2",1,len(icon),0,0,0)
+    legacy.with_suffix(".1").write_bytes(legacy_fields+struct.pack("<I",zlib.crc32(icon,zlib.crc32(legacy_fields)))+icon)
+    assert subprocess.check_output([str(cli),"inspect",str(legacy)],text=True).startswith("1 0 ")
+    assert subprocess.check_output([str(cli),"box",str(legacy)],text=True).strip()=="-1 -1"
     def wav(loop_end):
         def chunk(name, data):
             return name + struct.pack("<I", len(data)) + data + bytes(len(data) % 2)

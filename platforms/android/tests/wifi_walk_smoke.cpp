@@ -49,7 +49,7 @@ void pair(Flow& android,ConnectionPilot& host){
         host.tick(now());android.tick(now());
         check(android.phase!=9&&host.state()!=PilotState::Error,"real TLS pairing remains healthy");
         if(host.state()!=PilotState::Confirm||android.phase!=5)return false;
-        check(host.pairingCode()&&host.pairingCode()==android.pilot.pairingCode(),"matching eight code groups");
+        check(host.pairingCode()&&host.pairingCode()==android.pilot.pairingCode(),"matching committed pairing codes");
         check(host.approve(now()),"external game device approves");
         android.approve(now());return true;
     },"both devices displayed codes");

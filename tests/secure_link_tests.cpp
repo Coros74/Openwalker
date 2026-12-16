@@ -1,4 +1,5 @@
 #include "pwx/transport/secure_link.hpp"
+#include "../transport/src/pairing_sas.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -60,8 +61,34 @@ int main(){
     check(!first.sender.queueWrite(&probe,1),"handshake has no game data access");
     first.waitHandshake();
     auto code=first.sender.code(),other=first.receiver.code();
-    check(code&&other&&*code==*other,"same standard exporter on both TLS endpoints");
-    check(formatPairingCode(*code).size()==71,"display full 256-bit code");
+    check(code&&other&&*code==*other,"same committed channel digest on both TLS endpoints");
+    // TLS was initialized above. Verify the exact production commitment
+    // parser, including a malicious changed reveal, wrong message ordering,
+    // cross-channel replay, role reflection, wrong purpose and old version.
+    {
+        using namespace pwx::transport::detail;
+        PairingCode binding{},nonce{},committed{},peerNonce{},differentBinding{};
+        binding.fill(0x12);nonce.fill(0x34);differentBinding.fill(0x56);
+        check(commitment(binding,ReceivePurpose::Walk,PairSide::Sender,nonce,committed),"commit nonce");
+        auto frame=sasFrame(SasKind::Reveal,ReceivePurpose::Walk,PairSide::Sender,nonce);
+        check(verifyReveal(frame,binding,ReceivePurpose::Walk,PairSide::Sender,committed,peerNonce)&&
+              peerNonce==nonce,"valid reveal");
+        auto changed=frame;changed.back()^=1;
+        check(!verifyReveal(changed,binding,ReceivePurpose::Walk,PairSide::Sender,committed,peerNonce),"changed nonce rejected");
+        check(!verifyReveal(frame,differentBinding,ReceivePurpose::Walk,PairSide::Sender,committed,peerNonce),"relayed commitment rejected");
+        check(!verifyReveal(frame,binding,ReceivePurpose::Return,PairSide::Sender,committed,peerNonce),"wrong purpose rejected");
+        check(!verifyReveal(frame,binding,ReceivePurpose::Walk,PairSide::Receiver,committed,peerNonce),"reflected role rejected");
+        check(!sasValue(frame,SasKind::Commitment,ReceivePurpose::Walk,PairSide::Sender,peerNonce),"premature reveal rejected");
+        changed=frame;changed[3]='1';
+        check(!verifyReveal(changed,binding,ReceivePurpose::Walk,PairSide::Sender,committed,peerNonce),"incompatible version rejected");
+    }
+    const auto displayed=formatPairingCode(*code);
+    check(displayed.size()==7&&displayed[3]==' '&&std::all_of(displayed.begin(),displayed.end(),
+        [](char c){return c==' '||(c>='0'&&c<='9');}),"display six decimal digits");
+    PairingCode known{};known[7]=42;
+    check(formatPairingCode(known)=="000 042","preserve leading zeroes");
+    known[5]=15;known[6]=66;known[7]=64; // 1000000
+    check(formatPairingCode(known)=="000 000","decimal wrap");
     check(!first.sender.queueWrite(&probe,1)&&first.sender.read(&byte,1).status==IoStatus::Error,
           "no data before user approval");
     check(first.sender.approve(*other,now()),"sender local comparison");
@@ -101,12 +128,13 @@ int main(){
     mismatch.receiver.cancel();
 
     Pair role(ReceivePurpose::Walk,ReceivePurpose::Return);
-    role.waitHandshake();
-    auto roleSender=role.sender.code(),roleReceiver=role.receiver.code();
-    check(roleSender && roleReceiver && role.sender.approve(*roleReceiver,now())&&role.receiver.approve(*roleSender,now()),
-          "both compare genuine code, but purpose mismatch");
-    check(!role.waitPaired()&&!role.sender.queueWrite(&probe,1)&&!role.receiver.queueWrite(&probe,1),
-          "mismatched roles cannot use channel");
+    const auto roleDeadline=now()+5000;
+    while(now()<roleDeadline && role.sender.status()!=PairStatus::Error && role.receiver.status()!=PairStatus::Error){
+        role.tick();std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check((role.sender.status()==PairStatus::Error||role.receiver.status()==PairStatus::Error)&&
+          !role.sender.code()&&!role.receiver.code()&&!role.sender.queueWrite(&probe,1)&&
+          !role.receiver.queueWrite(&probe,1),"mismatched purpose rejected before code display");
     role.sender.cancel();role.receiver.cancel();
 
     Pair expired;
@@ -114,5 +142,5 @@ int main(){
     expired.sender.tick(now()+120001);
     check(expired.sender.status()==PairStatus::TimedOut&&!expired.sender.queueWrite(&probe,1),"confirmation timeout closes socket");
     expired.receiver.cancel();
-    std::cout<<"TLS 1.3, matching exporter, both approvals, role checks, replay/cancel/timeout and encrypted synthetic data passed.\n";
+    std::cout<<"TLS 1.3, matching committed SAS, both approvals, role checks, replay/cancel/timeout and encrypted synthetic data passed.\n";
 }

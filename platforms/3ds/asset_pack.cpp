@@ -68,10 +68,10 @@ bool readDoc(unzFile zip,std::uint64_t size,std::size_t limit,std::string& doc) 
     return n==size&&tail==0&&closed==UNZ_OK;
 }
 bool validDoc(const NativeAssetPack& pack,std::string& error) {
-    if(pack.icons.empty()&&pack.sounds.empty()&&pack.sprites.empty()&&pack.routes.empty()){
+    if(pack.icons.empty()&&pack.sounds.empty()&&pack.sprites.empty()&&pack.routes.empty()&&pack.boxes.empty()){
         error="No supported walker assets in this ZIP.";return false;
     }
-    if(!validateNativeCatalogs(pack.sprites,pack.routes)){error="Invalid walker art catalog.";return false;}
+    if(!validateNativeCatalogs(pack.sprites,pack.routes,pack.boxes)){error="Invalid walker art catalog.";return false;}
     if(!pack.icons.empty()&&!parseUiTheme(pack.icons,error)){
         error="Invalid icon theme: "+error;return false;
     }
@@ -84,8 +84,8 @@ struct Position {unz_file_pos position{};std::uint64_t size=0;};
 struct Components {
     bool music=false;
 };
-constexpr std::size_t legacyHeader=20,headerSize=28,maxStored=headerSize+kMaxUiThemeBytes+
-    kMaxSoundThemeBytes+kNativeSpriteCatalogLimit+kNativeRouteCatalogLimit;
+constexpr std::size_t legacyHeader=20,oldHeader=28,headerSize=32,maxStored=headerSize+kMaxUiThemeBytes+
+    kMaxSoundThemeBytes+kNativeSpriteCatalogLimit+kNativeRouteCatalogLimit+kNativeBoxCatalogLimit;
 void appendU32(std::string& value,std::uint32_t field){
     for(unsigned i=0;i<4;++i)value+=static_cast<char>((field>>(i*8))&255);
 }
@@ -98,9 +98,9 @@ std::uint32_t getU32(const std::string& value,std::size_t off) {
 std::uint32_t checksum(std::string_view value,std::uint32_t seed=0) {
     return crc32(seed,reinterpret_cast<const Bytef*>(value.data()),static_cast<uInt>(value.size()));
 }
-using Documents=std::array<std::string_view,4>;
+using Documents=std::array<std::string_view,5>;
 std::string encodeHeader(const Documents& documents,std::uint32_t generation){
-    std::string bytes="OWA2";
+    std::string bytes="OWA3";
     appendU32(bytes,generation);
     for(const auto doc:documents)appendU32(bytes,static_cast<std::uint32_t>(doc.size()));
     auto crc=checksum(bytes);
@@ -116,21 +116,23 @@ bool readSlot(const std::string& path,NativeAssetPack& pack,std::uint32_t& gener
     if(!file.stream)return false;
     std::string header(legacyHeader,'\0');
     if(std::fread(header.data(),1,legacyHeader,file.stream)!=legacyHeader)return false;
-    const auto newFormat=header.compare(0,4,"OWA2")==0;
-    if(!newFormat&&header.compare(0,4,"OWA1"))return false;
-    if(newFormat){
-        header.resize(headerSize);
-        if(std::fread(header.data()+legacyHeader,1,headerSize-legacyHeader,file.stream)!=headerSize-legacyHeader)return false;
+    const bool colorFormat=header.compare(0,4,"OWA3")==0;
+    const bool artFormat=colorFormat||header.compare(0,4,"OWA2")==0;
+    if(!artFormat&&header.compare(0,4,"OWA1"))return false;
+    if(artFormat){
+        const auto extra=(colorFormat?headerSize:oldHeader)-legacyHeader;
+        header.resize(legacyHeader+extra);
+        if(std::fread(header.data()+legacyHeader,1,extra,file.stream)!=extra)return false;
     }
     const auto gen=getU32(header,4);
-    const std::array<std::size_t,4> sizes{{getU32(header,8),getU32(header,12),
-        newFormat?getU32(header,16):0,newFormat?getU32(header,20):0}};
+    const std::array<std::size_t,5> sizes{{getU32(header,8),getU32(header,12),
+        artFormat?getU32(header,16):0,artFormat?getU32(header,20):0,colorFormat?getU32(header,24):0}};
     if(!gen||sizes[0]>kMaxUiThemeBytes||sizes[1]>kMaxSoundThemeBytes||
-       sizes[2]>kNativeSpriteCatalogLimit||sizes[3]>kNativeRouteCatalogLimit||
-       header.size()+sizes[0]+sizes[1]+sizes[2]+sizes[3]!=static_cast<std::size_t>(info.st_size))return false;
+       sizes[2]>kNativeSpriteCatalogLimit||sizes[3]>kNativeRouteCatalogLimit||sizes[4]>kNativeBoxCatalogLimit||
+       header.size()+sizes[0]+sizes[1]+sizes[2]+sizes[3]+sizes[4]!=static_cast<std::size_t>(info.st_size))return false;
     auto crc=checksum(std::string_view(header).substr(0,header.size()-4));
     NativeAssetPack result{};
-    std::array<std::string*,4> doc{{&result.icons,&result.sounds,&result.sprites,&result.routes}};
+    std::array<std::string*,5> doc{{&result.icons,&result.sounds,&result.sprites,&result.routes,&result.boxes}};
     for(unsigned i=0;i<doc.size();++i){
         doc[i]->resize(sizes[i]);
         if(sizes[i]&&std::fread(doc[i]->data(),1,sizes[i],file.stream)!=sizes[i])return false;
@@ -240,8 +242,9 @@ bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::strin
     std::string manifest;
     if(present("manifest.json")){
         if(!read("manifest.json",1024*1024,manifest))return fail("Sprite manifest is corrupt or too large.");
-        if(!compileNativeSprites(manifest,read,result.sprites,error))return false;
-        if(result.sprites.empty())result.ignoredArt=true;
+        if(!compileNativeSprites(manifest,read,result.sprites,error)||
+           !compileNativeBoxes(manifest,read,result.boxes,error))return false;
+        if(result.sprites.empty()&&result.boxes.empty())result.ignoredArt=true;
     }
     if(present("route-backgrounds.json")){
         if(!read("route-backgrounds.json",1024*1024,manifest))return fail("Route manifest is corrupt or too large.");
@@ -278,7 +281,7 @@ bool readNativeAssetZip(const std::string& path,NativeAssetPack& pack,std::strin
         result.ignoredMusic=!result.stagedMusic;
     }
     if((!result.stagedMusic||!result.icons.empty()||!result.sounds.empty()||
-        !result.sprites.empty()||!result.routes.empty())&&!validDoc(result,error)){
+        !result.sprites.empty()||!result.routes.empty()||!result.boxes.empty())&&!validDoc(result,error)){
         if(parts.music)error="Picker music needs a 16-bit PCM WAV.";
         std::remove(waveStage.c_str());return false;
     }
@@ -305,7 +308,7 @@ bool NativeAssetStore::install(const NativeAssetPack& pack,std::string& error) {
         return newer.empty()?older:newer;
     };
     const Documents docs{{prefer(pack.icons,active_.icons),prefer(pack.sounds,active_.sounds),
-        prefer(pack.sprites,active_.sprites),prefer(pack.routes,active_.routes)}};
+        prefer(pack.sprites,active_.sprites),prefer(pack.routes,active_.routes),prefer(pack.boxes,active_.boxes)}};
     const auto target=1-slot_;
     const auto next=generation_+1;
     const auto header=encodeHeader(docs,next);
@@ -320,7 +323,7 @@ bool NativeAssetStore::install(const NativeAssetPack& pack,std::string& error) {
     NativeAssetPack verified;
     std::uint32_t generation=0;
     if(!ok||!readSlot(path,verified,generation)||generation!=next||
-       verified.icons!=docs[0]||verified.sounds!=docs[1]||verified.sprites!=docs[2]||verified.routes!=docs[3]){
+       verified.icons!=docs[0]||verified.sounds!=docs[1]||verified.sprites!=docs[2]||verified.routes!=docs[3]||verified.boxes!=docs[4]){
         error="Could not verify asset settings on SD.";return false;
     }
     active_=std::move(verified);slot_=target;generation_=next;

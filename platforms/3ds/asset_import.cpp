@@ -105,7 +105,7 @@ private:
         NativeAssetPack pack;
         std::string error;
         const auto path=store_.musicPath(),stage=path+".tmp";
-        const auto hasAssets=[&]{return !pack.icons.empty()||!pack.sounds.empty()||!pack.sprites.empty()||!pack.routes.empty();};
+        const auto hasAssets=[&]{return !pack.icons.empty()||!pack.sounds.empty()||!pack.sprites.empty()||!pack.routes.empty()||!pack.boxes.empty();};
         if(!readNativeAssetZip(pending_,pack,error,stage)||(hasAssets()&&!store_.install(pack,error))){
             std::remove(stage.c_str());
             notice_=error;pending_.clear();previous_.clear();return;
@@ -122,6 +122,7 @@ private:
         if(!pack.icons.empty())add("icons");
         if(!pack.sounds.empty())add("sounds");
         if(!pack.sprites.empty())add("Pokemon sprites");
+        if(!pack.boxes.empty())add("color PC box icons");
         if(!pack.routes.empty())add("route backgrounds");
         if(music)add("picker music");
         notice_+=".";

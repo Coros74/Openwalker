@@ -1,6 +1,7 @@
 #include <3ds.h>
 #include "save_manager.hpp"
 #include "native_progress.hpp"
+#include "native_controller.hpp"
 #include "save_preview_board.hpp"
 #include "pwx/host/save_file.hpp"
 #include <cassert>
@@ -66,6 +67,10 @@ void gfxSwapBuffers(){
         };
         for(int dx=0;dx<36;++dx){check(x+dx,y);check(x+dx,y+26);}
         for(int dy=0;dy<27;++dy){check(x,y+dy);check(x+35,y+dy);}
+        const auto center=((x+10)*240+239-(y+10))*3;
+        assert(bottom[front][center]==0&&bottom[front][center+1]==0&&bottom[front][center+2]==255);
+        const auto topCenter=(70*240+239-95)*3;
+        assert(pixels[topCenter]==0&&pixels[topCenter+1]==0&&pixels[topCenter+2]==255);
     }
     if(!nested&&step==25){
         std::array<u8,400*240*3> expected{};
@@ -98,6 +103,15 @@ std::optional<SavePreview> previewHgss(const std::uint8_t*,std::size_t,std::stri
 }
 int main(){
     using namespace pwx::platform::save_board;
+    using pwx::Button;
+    using pwx::platform::walkerDirection;
+    assert(walkerDirection(KEY_DUP)==Button::Left);
+    assert(walkerDirection(KEY_DDOWN)==Button::Right);
+    assert(walkerDirection(KEY_DLEFT)==Button::Left);
+    assert(walkerDirection(KEY_DRIGHT)==Button::Right);
+    assert(walkerDirection(KEY_DLEFT|KEY_DUP)==Button::Left);
+    assert(walkerDirection(KEY_A,Button::Right)==Button::Right);
+    assert(!walkerDirection(KEY_A));
     pwx::platform::showTransferProgress("Preparing your stroll...", "Creating a verified backup.");
     assert(clears==1&&flushes==1&&vblanks==1); // feedback reaches LCD before SD write
     std::array<u8,14> guarded{};
@@ -111,7 +125,7 @@ int main(){
     unsigned artLookups=0;
     auto art=[&](const pwx::Encounter& p,pwx::platform::BoxPreviewPixels& pixels){
         assert(p.species==25||p.species==81);++artLookups;
-        pixels.fill(pwx::Shade::Ink);return true;
+        pixels.fill(pwx::platform::boxPixel(255,0,0));return true;
     };
     const auto original=inputs();
     steps.assign(original.begin(),original.end());

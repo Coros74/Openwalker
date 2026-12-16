@@ -5,7 +5,7 @@
 namespace pwx::transport {
 namespace {
 constexpr std::array<std::uint8_t,4> magic{{'O','W','L','D'}};
-constexpr std::uint8_t version=1;
+constexpr std::uint8_t version=2;
 bool validPurpose(ReceivePurpose purpose) {
     return purpose==ReceivePurpose::Walk || purpose==ReceivePurpose::Return ||
            purpose==ReceivePurpose::TrainerExchange || purpose==ReceivePurpose::Diagnostic;

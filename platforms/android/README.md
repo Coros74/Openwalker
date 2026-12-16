@@ -267,7 +267,7 @@ certificate and uploads a signed test artifact, not a public release.
 Select **Wi-Fi connection test** on the save hub or from the walker gear menu.
 Use **Receive test** on one device and **Send test** on the other. Prefer
 discovery; if it doesn't find the receiver, enter the exact receiver address
-(including its displayed port). Compare all eight pairing-code groups on
+(including its displayed port). Compare all six pairing-code digits on
 both devices before confirming. Either side can cancel. No game, trainer, or
 save data is used. Leaving the screen closes the diagnostic. The test APK
 includes the Mbed TLS and TF-PSA-Crypto license notices under

@@ -8,7 +8,7 @@ namespace pwx::platform {
 #if PWX_WITH_WIFI_TEST
 // All wireless operations use the same authenticated connection screen. The
 // transaction object must not outlive the paired link. No game data is sent
-// until the human approves the entire pairing code on both devices.
+// until the human approves the six-digit pairing code on both devices.
 struct NativeWirelessTask {
     virtual ~NativeWirelessTask()=default;
     virtual void tick(std::uint64_t now,std::uint32_t keys)=0;

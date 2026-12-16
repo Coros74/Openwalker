@@ -292,6 +292,15 @@ private:
         const auto selected=std::size_t(dy/cellH*6+dx/cellW);
         slot_=selected;notice_.clear();
     }
+    void drawBoxIcon(const save_board::Canvas& board,const BoxPreviewPixels& icon,int x,int y,int size){
+        for(int dy=0;dy<size;++dy)for(int dx=0;dx<size;++dx){
+            const auto pixel=icon[(dy*kBoxIconSize/size)*kBoxIconSize+dx*kBoxIconSize/size];
+            if(pixel&0x8000)board.rect(x+dx,y+dy,1,1,{
+                static_cast<std::uint8_t>(boxChannel((pixel>>10)&31)),
+                static_cast<std::uint8_t>(boxChannel((pixel>>5)&31)),
+                static_cast<std::uint8_t>(boxChannel(pixel&31))});
+        }
+    }
     void renderBox(){
         using namespace save_board;
         constexpr Color teal{63,162,148},lightTeal{93,182,160},blue{43,111,187},blueLight{74,152,215};
@@ -325,11 +334,9 @@ private:
                 board.rect(x+1,y+1,tileW-2,tileH-2,paper);
             }
             if(hasArt_[n]){
-                constexpr std::array<Color,4> palette{{paper,{190,205,173},{112,146,122},ink}};
-                for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
-                    const auto shade=static_cast<unsigned>(boxArt_[n][sy*kSmallWidth+sx]);
-                    if(shade<palette.size())board.rect(x+2+sx,y+1+sy,1,1,palette[shade]);
-                }
+                // Square, nearest-neighbor 24px output fits the grid
+                // without covering the selection outline.
+                drawBoxIcon(board,boxArt_[n],x+6,y+1,24);
             }else if(const auto* p=slots_[n])
                 board.text(x+2,y+8,p->egg?"EGG":"#"+std::to_string(p->species),2,ink);
         }
@@ -410,11 +417,7 @@ private:
             board.rect(0,48,400,192,pcField);
             for(int y=48;y<240;y+=6)board.rect(0,y,400,1,pcLine);
             if(hasArt_[slot_]){
-                constexpr std::array<Color,4> palette{{pcField,{190,205,173},{112,146,122},ink}};
-                for(int sy=0;sy<kSmallHeight;++sy)for(int sx=0;sx<kSmallWidth;++sx){
-                    const auto shade=static_cast<unsigned>(boxArt_[slot_][sy*kSmallWidth+sx]);
-                    if(shade!=0&&shade<palette.size())board.rect(61+sx*2,97+sy*2,2,2,palette[shade]);
-                }
+                drawBoxIcon(board,boxArt_[slot_],61,87,64);
             }
             if(const auto* p=slots_[slot_])board.text(26,154,display(p->name,20),2,white);
             board.rect(201,68,177,105,deep);

@@ -185,17 +185,14 @@ public final class WifiWalkActivity extends Activity {
             }
             body.addView(button("Enter IP manually",this::manual));break;
         case "5": case "6":
-            body.addView(label("Compare all eight groups on both devices. Back out if any group differs."));
-            String[] groups=data[3].split(" ");
-            StringBuilder formatted=new StringBuilder();
-            for(int i=0;i<groups.length;i++){
-                if(i>0)formatted.append(i%2==0?'\n':' ');
-                formatted.append(groups[i]);
-            }
-            TextView code=label(formatted.toString());code.setTypeface(Typeface.MONOSPACE);code.setTextSize(19);
+            body.addView(label("Compare all six digits on both devices. Cancel if they differ."));
+            String pairingCode=data[3];
+            TextView code=label(pairingCode);
+            code.setTypeface(Typeface.MONOSPACE);
+            code.setTextSize(32);
             body.addView(code);
-            if("5".equals(phase)&&groups.length==8)
-                body.addView(button("All eight groups match",this::accept));
+            if("5".equals(phase)&&pairingCode.matches("[0-9]{3} [0-9]{3}"))
+                body.addView(button("Codes match",this::accept));
             break;
         case "10":
             body.addView(label(returning?"Waiting for the game device to confirm and save the results.":

@@ -5,7 +5,7 @@
 
 namespace pwx::platform {
 struct NativeAssetPack {
-    std::string icons, sounds, sprites, routes;
+    std::string icons, sounds, sprites, routes, boxes;
     bool ignoredArt=false, ignoredMusic=false, stagedMusic=false;
 };
 // Read bounded native components directly, never unpacking paths to disk.

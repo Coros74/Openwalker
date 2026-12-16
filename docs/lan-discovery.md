@@ -50,7 +50,7 @@ Wire format (not a native struct dump):
 | Field | Length |
 | --- | --- |
 | ASCII magic OWLD | 4 |
-| discovery version 1 | 1 |
+| discovery version 2 | 1 |
 | purpose: 1 walk, 2 return, 3 trainer exchange, 4 diagnostic | 1 |
 | receiver's listening stream port, network byte order | 2 |
 | fresh opaque nonzero random receive-screen ID | 16 |
@@ -158,16 +158,26 @@ session tickets, legacy TLS, or shared PIN. The receiver generates its
 certificate with PSA and neither device trusts the unverified channel
 yet. Each endpoint derives the full 32-byte
 [RFC 9266 TLS exporter](https://www.rfc-editor.org/rfc/rfc9266), label
-`EXPORTER-Channel-Binding`, zero-length context. Show the entire code
-as eight groups of eight hexadecimal digits (the user must compare all
-groups on both devices, then explicitly confirm). The code is never
-used as a password/key and must never be automatically approved because
-a beacon looks familiar. A mismatch aborts; fresh connections have fresh
-codes. This is a single-use manually authenticated TLS channel, not a
-public CA trust relationship.
+`EXPORTER-Channel-Binding`, zero-length context. Pairing version 2 uses
+a fresh random 32-byte nonce on each side and a two-phase exchange over
+TLS. Each endpoint sends a SHA-256 commitment to its nonce, binding it to
+the exporter, protocol version, purpose and sender/receiver role. Only
+after exchanging commitments can either side reveal its nonce. Each
+verifies the other's commitment before displaying a code. The code is
+derived from SHA-256 of a distinct domain label, purpose, exporter, and
+both nonces (sender then receiver); reduce the first 64 bits modulo one
+million and display zero-padded as three digits, a space, three digits.
+This prevents adaptive code selection after learning the other nonce;
+a six-digit match gives approximately a one-in-a-million chance per
+properly committed impersonation attempt. Users must compare all six
+digits on both devices and explicitly confirm; mismatch or failure
+aborts, never automatically retries or approves. No PIN is used as a key.
+New pairing requires version 2 on both devices; old discovery beacons
+are ignored and there is no insecure fallback. This remains a single-use
+manually authenticated TLS channel, not public CA trust.
 
 Once each user approves, the two ends exchange only an encrypted six-byte
-confirmation: ASCII OWP1, receive purpose, sender/receiver role. Both
+confirmation: ASCII OWP2, receive purpose, sender/receiver role. Both
 confirmations must be complete, and purpose and opposite role must match,
 before the secure link permits queued, bounded application I/O. No
 trainer or game information is sent in the handshake. A timeout (30 s
@@ -212,12 +222,12 @@ or leaving the test also closes the sockets.
 - On 3DS, use a Wi-Fi-enabled test build, press X from the walker, then
   A to receive or Y to send. The receiver displays its actual IPv4:port.
   Sender uses Up/Down + A to pick a receiver, or X for manual IPv4 entry.
-  Compare every one of the eight pairing code groups on both devices
+  Compare all six pairing code digits on both devices
   before pressing A. B returns to the walker, START exits the app.
 - On Android, use a Wi-Fi-enabled test APK. Open Wi-Fi connection test
   from the app's menu/settings, choose Receive test or Send test, then
-  select the receiver or enter its displayed address. Compare every
-  code group and explicitly confirm on both devices. Back/cancel or
+  select the receiver or enter its displayed address. Compare all six
+  code digits and explicitly confirm on both devices. Back/cancel or
   leaving the test closes the connection.
 
 Both directions can be tested. Connect both devices to the same Wi-Fi

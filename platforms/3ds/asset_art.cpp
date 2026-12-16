@@ -52,7 +52,8 @@ void pngRead(png_structp p,png_bytep dest,png_size_t len){
 }
 void pngFail(png_structp p,png_const_charp){png_longjmp(p,1);}
 void pngWarn(png_structp,png_const_charp){}
-bool readPng(std::string_view raw,int w,int h,std::string& pixels) {
+using RgbaBuffer=std::array<png_byte,largeSize*4>;
+bool readPngRgba(std::string_view raw,int w,int h,RgbaBuffer& rgba) {
     // Allocate all C++ objects before setjmp; libpng never jumps over an
     // object's construction. Check IHDR before the decoder sees the image.
     if(raw.size()<33||png_sig_cmp(reinterpret_cast<const png_byte*>(raw.data()),0,8)||
@@ -61,7 +62,6 @@ bool readPng(std::string_view raw,int w,int h,std::string& pixels) {
         return byte(raw[p])*16777216u+byte(raw[p+1])*65536u+byte(raw[p+2])*256u+byte(raw[p+3]);
     };
     if(field(8)!=13||field(16)!=static_cast<unsigned>(w)||field(20)!=static_cast<unsigned>(h))return false;
-    std::array<png_byte,largeSize*4> rgba{};
     std::array<png_bytep,kPokemonHeight> rows{};
     FrameRead source{raw};
     auto* p=png_create_read_struct(PNG_LIBPNG_VER_STRING,nullptr,pngFail,pngWarn);
@@ -90,6 +90,11 @@ bool readPng(std::string_view raw,int w,int h,std::string& pixels) {
     for(int y=0;y<h;++y)rows[y]=rgba.data()+4*w*y;
     png_read_image(p,rows.data());png_read_end(p,info);
     png_destroy_read_struct(&p,&info,nullptr);
+    return true;
+}
+bool readPng(std::string_view raw,int w,int h,std::string& pixels) {
+    RgbaBuffer rgba{};
+    if(!readPngRgba(raw,w,h,rgba))return false;
     pixels.clear();pixels.reserve(w*h);
     for(int i=0;i<w*h;++i){
         const auto* c=rgba.data()+i*4;
@@ -122,6 +127,43 @@ bool frame(const ArchiveFrameReader& read,const json_t* j,int w,int h,std::strin
     if(is(path,".txt"))return read(path,8192,raw)&&readText(raw,w,h,pixels);
     if(is(path,".png"))return read(path,maxImage,raw)&&readPng(raw,w,h,pixels);
     return false;
+}
+int hexDigit(char c){
+    if(c>='0'&&c<='9')return c-'0';
+    if(c>='a'&&c<='f')return c-'a'+10;
+    if(c>='A'&&c<='F')return c-'A'+10;
+    return -1;
+}
+bool readRgbaText(std::string_view raw,RgbaBuffer& rgba){
+    for(unsigned y=0;y<kBoxIconSize;++y){
+        const auto end=raw.find('\n');
+        auto line=raw.substr(0,end);
+        if(!line.empty()&&line.back()=='\r')line.remove_suffix(1);
+        if(line.size()!=kBoxIconSize*8||(end==raw.npos&&y+1!=kBoxIconSize))return false;
+        for(unsigned x=0;x<kBoxIconSize*4;++x){
+            const auto a=hexDigit(line[x*2]),b=hexDigit(line[x*2+1]);
+            if(a<0||b<0)return false;
+            rgba[y*kBoxIconSize*4+x]=static_cast<png_byte>(a*16+b);
+        }
+        if(end==raw.npos)raw={};else raw.remove_prefix(end+1);
+    }
+    return raw.empty();
+}
+bool boxFrame(const ArchiveFrameReader& read,const json_t* j,std::string& pixels){
+    std::string_view path;std::string raw;
+    if(!label(j,path,240))return false;
+    RgbaBuffer rgba{};
+    if(is(path,".png")){
+        if(!read(path,maxImage,raw)||!readPngRgba(raw,kBoxIconSize,kBoxIconSize,rgba))return false;
+    }else if(is(path,".rgba")){
+        if(!read(path,16384,raw)||!readRgbaText(raw,rgba))return false;
+    }else return false;
+    pixels.clear();pixels.reserve(kBoxIconSize*kBoxIconSize*2);
+    for(unsigned i=0;i<kBoxIconSize*kBoxIconSize;++i){
+        const auto* c=rgba.data()+4*i;
+        add16(pixels,boxPixel(c[0],c[1],c[2],c[3]));
+    }
+    return true;
 }
 enum class Size:unsigned { Large=1,Small=2 };
 struct Selector{unsigned species,form,gender,shiny;};
@@ -229,7 +271,8 @@ bool compileNativeSprites(std::string_view manifest,const ArchiveFrameReader& re
             }
         }
     }
-    if(result.empty())return fail("No walker sprites in the manifest.");
+    // Box-only manifests may legitimately have no walker sprites.
+
     catalog=std::move(result);return true;
 }
 bool compileNativeRoutes(std::string_view manifest,const ArchiveFrameReader& read,
@@ -258,13 +301,94 @@ bool compileNativeRoutes(std::string_view manifest,const ArchiveFrameReader& rea
     // A descriptions-only pack is allowed but not installed as artwork.
     catalog=std::move(result);return true;
 }
-bool validateNativeCatalogs(std::string_view sprites,std::string_view routes) {
+namespace {
+constexpr std::size_t boxHeader=7,boxFrameBytes=kBoxIconSize*kBoxIconSize*2,boxRecord=boxHeader+2*boxFrameBytes;
+template<class Fn> bool visitBoxes(std::string_view boxes,Fn visit,bool checkPixels){
+    if(boxes.size()>kNativeBoxCatalogLimit||boxes.size()%boxRecord||boxes.size()/boxRecord>maxEntries)return false;
+    while(!boxes.empty()){
+        Selector key{u16(boxes,0),u16(boxes,2),u16(boxes,4),byte(boxes[6])};
+        if(key.shiny==255)key.shiny=wildcard;
+        if(!key.species||key.form>wildcard||key.gender>wildcard||(key.shiny>1&&key.shiny!=wildcard))return false;
+        const auto frames=boxes.substr(boxHeader,2*boxFrameBytes);
+        if(checkPixels)for(std::size_t offset=0;offset<frames.size();offset+=2){
+            const auto pixel=u16(frames,offset);
+            if(pixel&&!(pixel&0x8000))return false;
+        }
+        visit(key,frames);boxes.remove_prefix(boxRecord);
+    }
+    return true;
+}
+}
+bool compileNativeBoxes(std::string_view manifest,const ArchiveFrameReader& read,
+    std::string& catalog,std::string& error){
+    error.clear();
+    const auto fail=[&](const char* why){error=why;return false;};
+    auto doc=json(manifest);
+    if(!json_is_object(doc.get()))return fail("Invalid sprite manifest JSON.");
+    const auto* entries=json_object_get(doc.get(),"entries");
+    if(!entries&&json_is_object(json_object_get(doc.get(),"ui"))){catalog.clear();return true;}
+    unsigned schema=0;std::string_view space;
+    if(!number(doc.get(),"schema",schema,1)||schema!=1||
+       !label(json_object_get(doc.get(),"species_namespace"),space,80)||space!="national"||
+       !json_is_array(entries)||!json_array_size(entries)||json_array_size(entries)>maxEntries)
+        return fail("Expected a National Dex sprite manifest.");
+    std::string result,pixels;
+    std::set<std::tuple<unsigned,unsigned,unsigned,unsigned>> seen;
+    std::map<std::string,std::string> decoded;std::size_t decodedBytes=0;
+    for(std::size_t i=0;i<json_array_size(entries);++i){
+        const auto* entry=json_array_get(entries,i);
+        const auto* pair=json_object_get(entry,"box");
+        if(!pair)continue;
+        Selector key{0,wildcard,wildcard,wildcard};
+        if(!number(entry,"species",key.species,65535)||!key.species||
+           !number(entry,"form",key.form,255,true)||!number(entry,"gender",key.gender,255,true))
+            return fail("Invalid box icon selector.");
+        if(const auto* shiny=json_object_get(entry,"shiny")){
+            if(!json_is_boolean(shiny))return fail("Invalid box icon shiny selector.");
+            key.shiny=json_is_true(shiny)?1:0;
+        }
+        if(!json_is_array(pair)||json_array_size(pair)!=2||
+           !seen.emplace(key.species,key.form,key.gender,key.shiny).second)
+            return fail("Duplicate box icon selector or incomplete animation.");
+        if(result.size()+boxRecord>kNativeBoxCatalogLimit)return fail("Too much PC box artwork for the 3DS.");
+        add16(result,key.species);add16(result,key.form);add16(result,key.gender);
+        result+=key.shiny==wildcard?static_cast<char>(255):static_cast<char>(key.shiny);
+        for(unsigned n=0;n<2;++n){
+            const auto* frame=json_array_get(pair,n);std::string_view path;
+            if(!label(frame,path,240))return fail("Invalid box icon path.");
+            auto it=decoded.find(std::string(path));
+            if(it!=decoded.end()){result+=it->second;continue;}
+            if(!boxFrame(read,frame,pixels))return fail("Missing or invalid 32x32 color box icon (PNG or RGBA).");
+            result+=pixels;
+            if(decodedBytes+pixels.size()<512*1024){
+                decodedBytes+=pixels.size();decoded.emplace(std::string(path),pixels);
+            }
+        }
+    }
+    catalog=std::move(result);return true;
+}
+bool readNativeBoxIcon(std::string_view catalog,const Encounter& target,BoxPreviewPixels& pixels,unsigned frame){
+    if(frame>1)return false;
+    std::string_view best;int score=-1;bool tied=false;
+    if(!visitBoxes(catalog,[&](Selector key,std::string_view art){
+        if(key.species!=target.species||(key.form!=wildcard&&key.form!=target.form)||
+           (key.gender!=wildcard&&key.gender!=target.gender)||(key.shiny!=wildcard&&key.shiny!=target.shiny))return;
+        const int candidate=(key.form!=wildcard)+(key.gender!=wildcard)+(key.shiny!=wildcard);
+        if(candidate>score){score=candidate;best=art;tied=false;}
+        else if(candidate==score)tied=true;
+    },false)||best.empty()||tied)return false;
+    for(std::size_t i=0;i<pixels.size();++i)pixels[i]=static_cast<BoxPixel>(u16(best,frame*boxFrameBytes+2*i));
+    return true;
+}
+bool validateNativeCatalogs(std::string_view sprites,std::string_view routes,std::string_view boxes) {
     std::set<SelectTuple> entries;
     std::set<unsigned> backgrounds;
+    std::set<std::tuple<unsigned,unsigned,unsigned,unsigned>> icons;
     bool unique=true;
     return visitSprites(sprites,[&](Selector key,Size size,std::string_view){
         unique&=entries.emplace(key.species,key.form,key.gender,key.shiny,static_cast<unsigned>(size)).second;
-    },true)&&visitRoutes(routes,[&](unsigned id,std::string_view){unique&=backgrounds.insert(id).second;},true)&&unique;
+    },true)&&visitRoutes(routes,[&](unsigned id,std::string_view){unique&=backgrounds.insert(id).second;},true)&&
+        visitBoxes(boxes,[&](Selector key,std::string_view){unique&=icons.emplace(key.species,key.form,key.gender,key.shiny).second;},true)&&unique;
 }
 void NativeWalkArt::load(std::string_view sprites,std::string_view routes,std::uint32_t background,
     const Encounter& companion,const SessionEncounters& encounters){

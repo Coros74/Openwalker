@@ -17,9 +17,12 @@ sounds and all other categories untouched.
 
 An unregistered walker has no Pokémon or route yet. Imported art is
 available to the save picker and for future native walk departures; artwork
-for an activated session remains as selected by the sending host. The graphical PC box preview uses imported small walker sprites (or
-scaled large sprites when small ones are unavailable). Dedicated box icon
-art and route descriptions are not installed on 3DS yet. The Extractor's
+for an activated session remains as selected by the sending host. The graphical PC box preview prefers imported 32×32 full-color box icons
+(PNG or RGBA text; native DS palette colors and transparency), then falls
+back to small or scaled large monochrome walker sprites. Box-only packs
+preserve installed walker sprites, and vice versa. Re-import an existing
+Extractor ZIP containing box icons to enable them after updating. Route
+descriptions from custom packs are not installed on 3DS yet. The Extractor's
 16-bit PCM picker WAV is imported and streamed in the PC boxes, route
 picker and stroll preview, with its embedded loop start/end when present.
 It is silent in the walker, SD browser and welcome screen. MP3 is skipped

@@ -15,6 +15,7 @@
 #include "../common/system_clock.hpp"
 #include "../common/local_profile.hpp"
 #include "native_startup.hpp"
+#include "native_controller.hpp"
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
@@ -176,9 +177,8 @@ public:
         circlePosition stick{};
         hidCircleRead(&stick);
         const auto analog = axis_.update(stick.dx, 70, 35);
-        if (keys & KEY_DLEFT) events_[count_++] = pwx::Button::Left;
-        else if (keys & KEY_DRIGHT) events_[count_++] = pwx::Button::Right;
-        else if (analog) events_[count_++] = *analog;
+        if (const auto direction=pwx::platform::walkerDirection(keys,analog))
+            events_[count_++] = *direction;
         if (keys & KEY_A) events_[count_++] = pwx::Button::Confirm;
     }
     std::optional<pwx::Button> poll() override {
@@ -197,7 +197,7 @@ private:
 
 void showWalkerControls() {
     consoleClear();
-    std::printf("OpenWalker\n\nD-pad/Circle Pad: Left/Right\nA: Confirm\nSTART: Exit\n");
+    std::printf("OpenWalker\n\nD-pad/Circle Pad: Left/Right\nD-pad Up = Left, Down = Right\nA: Confirm\nSTART: Exit\n");
 #if PWX_WITH_WIFI_TEST
     std::printf("X: Wi-Fi connection test\n");
 #if PWX_WITH_HGSS_DEMO
@@ -472,15 +472,22 @@ int main() {
                 previous=osGetTime();readSteps();lastSample=previous;continue;
             }
             const auto boxArt=[&](const pwx::Encounter& mon,pwx::platform::BoxPreviewPixels& pixels){
-                pwx::platform::NativeWalkArt art;
-                art.load(assets.current().sprites,{},0,mon,{});
+                using namespace pwx::platform;
+                if(readNativeBoxIcon(assets.current().boxes,mon,pixels))return true;
+                // Older packs remain usable: center the monochrome walker
+                // fallback in a 32x32 transparent box icon.
+                NativeWalkArt art;art.load(assets.current().sprites,{},0,mon,{});
                 const auto selected=art.selected();
-                const auto small=selected.companion.small[0];
-                if(small.valid()){std::copy_n(small.pixels,pixels.size(),pixels.begin());return true;}
-                const auto large=selected.companion.large[0];
-                if(!large.valid())return false;
-                for(int y=0;y<pwx::kSmallHeight;++y)for(int x=0;x<pwx::kSmallWidth;++x)
-                    pixels[y*pwx::kSmallWidth+x]=large.pixels[(2*y)*pwx::kPokemonWidth+2*x];
+                const auto small=selected.companion.small[0],large=selected.companion.large[0];
+                if(!small.valid()&&!large.valid())return false;
+                constexpr std::array<BoxPixel,4> palette{{boxPixel(238,240,217),boxPixel(182,188,158),
+                    boxPixel(119,125,99),boxPixel(39,48,39)}};
+                pixels.fill(0);
+                for(int y=0;y<pwx::kSmallHeight;++y)for(int x=0;x<pwx::kSmallWidth;++x){
+                    const auto shade=static_cast<unsigned>(small.valid()?small.pixels[y*pwx::kSmallWidth+x]:
+                        large.pixels[(2*y)*pwx::kPokemonWidth+2*x]);
+                    if(shade<palette.size())pixels[(y+4)*kBoxIconSize+x]=palette[shade];
+                }
                 return true;
             };
             {

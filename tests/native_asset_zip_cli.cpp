@@ -30,12 +30,21 @@ int main(int argc,char** argv){
                  <<p(selected.companion.small[0])<<' '<<p(art.route())<<'\n';
         return 0;
     }
+    if(command=="box"){
+        pwx::Encounter companion{1,"Test",5};companion.form=1;
+        pwx::platform::BoxPreviewPixels pixels{};
+        for(unsigned n=0;n<2;++n){
+            const bool found=pwx::platform::readNativeBoxIcon(store.current().boxes,companion,pixels,n);
+            std::cout<<(found?static_cast<int>(pixels[0]):-1)<<" ";
+        }
+        std::cout<<'\n';return 0;
+    }
     if(command=="install-music"&&argc==4){
         pwx::platform::NativeAssetPack pack;
         std::string error;
         const auto target=store.musicPath(),stage=target+".tmp";
         const auto hasAssets=[&]{return !pack.icons.empty()||!pack.sounds.empty()||
-            !pack.sprites.empty()||!pack.routes.empty();};
+            !pack.sprites.empty()||!pack.routes.empty()||!pack.boxes.empty();};
         const bool ok=pwx::platform::readNativeAssetZip(argv[3],pack,error,stage)&&
             (!hasAssets()||store.install(pack,error))&&pack.stagedMusic&&
             pwx::platform::installPickerWave(stage,target);

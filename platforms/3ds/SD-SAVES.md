@@ -64,8 +64,8 @@ The original `.sav` is deliberately not writable through this test UI.
 - In the Android walker, open Connect and receive a Pokémon from a game.
 - On 3DS, press **Y**, select the copied save, Pokémon and route, press
   **Start** on the review panel, then **X** to use Wi-Fi rather than local.
-  Choose the receiver via discovery or enter its IP. Confirm all eight
-  code groups on both devices, review the incoming Pokémon on the phone,
+  Choose the receiver via discovery or enter its IP. Confirm all six
+  code digits on both devices, review the incoming Pokémon on the phone,
   then explicitly commit on the 3DS. The game save remains on the 3DS.
 - To return, close the game, press **R** on 3DS and **A** to receive a
   return, choose the same numbered save (it can move folders), then use
