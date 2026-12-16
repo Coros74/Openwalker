@@ -6,7 +6,7 @@
 
 namespace pwx::platform {
 
-enum class HomeAction { SaveManager, WirelessSaves, ImportPack, Case, Exit };
+enum class HomeAction { LocalStroll, SendPokemon, ReceiveResults, Recovery, LocalReturn, ImportPack, Case, Exit };
 
 struct HomeEntry {
     HomeAction action;
@@ -15,15 +15,19 @@ struct HomeEntry {
 struct HomeMenu {
     // Keep capabilities explicit so a session-only build never offers a
     // save-manager operation that it cannot perform.
-    std::array<HomeEntry,5> entries{};
+    std::array<HomeEntry,7> entries{};
     unsigned count=0, first=0, selected=0;
     static constexpr unsigned visible=3;
     explicit HomeMenu(bool saves,bool wifi) {
         auto add=[&](HomeAction action,std::string_view title,std::string_view hint){
             entries[count++]={action,title,hint};
         };
-        if(saves)add(HomeAction::SaveManager,"Manage Game Saves","Choose a Pokemon or return it.");
-        if(saves&&wifi)add(HomeAction::WirelessSaves,"Wireless Game Saves","Receive or resume a transfer.");
+        if(saves)add(HomeAction::LocalStroll,"Local Stroll","Walk with a Pokemon on this 3DS.");
+        if(saves&&wifi){
+            add(HomeAction::SendPokemon,"Send Pokemon","Send to a walker over Wi-Fi.");
+            add(HomeAction::ReceiveResults,"Receive Walk Results","Return rewards to a local save.");
+        }
+        if(saves||wifi)add(HomeAction::Recovery,"Transfer Recovery","Resume an interrupted transfer.");
         add(HomeAction::ImportPack,"Import Asset Pack","Customize sprites and sounds.");
         add(HomeAction::Case,"Walker Case","Choose your walker style.");
         add(HomeAction::Exit,"Exit OpenWalker","Save and close the app.");
@@ -76,7 +80,7 @@ inline void title(const Canvas& c,int x,int y,std::string_view text,Color color)
         const auto g=menuGlyph(ch);
         for(int r=0;r<7;++r)for(int s=0;s<5;++s)
             if(g[r]&(1u<<(4-s)))c.rect(x+s*2,y+r*2,2,2,color);
-        x+=12;
+        x+=11;
     }
 }
 inline void arrow(const Canvas& c,int y,bool up,bool enabled){

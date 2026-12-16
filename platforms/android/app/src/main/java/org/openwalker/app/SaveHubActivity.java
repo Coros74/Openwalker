@@ -34,10 +34,10 @@ import java.util.List;
 
 /** Native host UI: inspect a local HGSS save and prepare a verified local stroll. */
 public final class SaveHubActivity extends Activity {
-    private static final int OPEN_SAVE=61, SIZE=0x80000;
+    private static final int OPEN_SAVE=61, OPEN_RETURN_SAVE=62, SIZE=0x80000;
     private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
         LINE=0xff404d56, WHITE=0xfffafbfd, BOX_BLUE=0xff246fba;
-    private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY, READY, PENDING }
+    private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY, READY, PENDING, RECOVERY, RETURN_SOURCE, RETURN_RECOVERY }
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Page page=Page.HUB, pendingPage=Page.WELCOME;
     private SavePickerModel model;
@@ -72,6 +72,12 @@ public final class SaveHubActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         if(redirectToWalker())return;
+        if(state==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())&&
+                WifiWalkActivity.state(this)==WifiWalkActivity.IDLE){
+            try {
+                if(!new LocalWalkJournal(this).pending()){openWalker();return;}
+            }catch(Exception e){/* Let the recovery handling below surface the details. */}
+        }
         art=new PickerArt(this);
         selectionSound=new PickerSound(this);
         musicEnabled=getPreferences(MODE_PRIVATE).getBoolean("menu_music",true);
@@ -232,26 +238,94 @@ public final class SaveHubActivity extends Activity {
         body.addView(label("",4));
         int wifi=WifiWalkActivity.state(this);
         boolean canLocal=wifi==WifiWalkActivity.IDLE;
-        card("Local walk",canLocal?"Choose a local HeartGold or SoulSilver save and take a Pokémon on a stroll.":
-            "Finish or recover the wireless handoff before starting a local stroll.",canLocal,()->chooseSave(false));
-        card("Send to another device","Coming later with device-to-device communication.",false,null);
-        if(WifiTestActivity.available())card(wifi==WifiWalkActivity.IDLE?"Receive a walking Pokémon":"Reconnect wireless departure",
-            "Receive a Pokémon over Wi-Fi while the original save stays on the game device.",
-            true,()->startActivity(WifiWalkActivity.launch(this,false,null)));
-        if(WifiTestActivity.available())card("Wi-Fi connection test",
-            "Test discovery, direct IP and encrypted pairing. No save needed.",
-            true,()->startActivity(new Intent(this,WifiTestActivity.class)));
+        boolean wireless=WifiTestActivity.available();
+        boolean pendingHost=wireless&&WifiHost.pending(this);
+        card("Local stroll",canLocal&&!pendingHost?"Choose a HeartGold or SoulSilver save on this device.":
+            "Finish or recover the pending transfer first.",canLocal&&!pendingHost,()->chooseSave(false));
+        card("Send Pokémon",wireless?"Choose a Pokémon to walk on another device. This device keeps the game save.":
+            "This build does not support Wi-Fi transfers.",wireless&&canLocal&&!pendingHost,()->chooseSave(true));
+        card("Receive walk results","Return a Pokémon and its rewards to a game save on this device.",
+            wireless&&canLocal,this::reviewReturnSource);
+        card("Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);
+        if(wifi==WifiWalkActivity.IDLE)card("Open walker","Open the walker without starting a new local stroll.",true,this::openWalker);
         body.addView(label("Close the game or emulator before sending or returning a Pokémon. Your original save is backed up before departure.",13));
+    }
+
+    private void showRecovery(){
+        begin(Page.RECOVERY,"Transfer recovery");
+        if(WifiTestActivity.available()){
+            if(WifiHost.canCancelUnusedDraft(this))card("Cancel unused departure",
+                "Discard a departure that has not reached another device. The game save must still be unchanged.",
+                true,this::showCancelUnusedDraft);
+            if(WifiHost.pending(this))card("Resume sending Pokémon",
+                "Reconnect the device that was receiving the Pokémon.",true,
+                ()->startActivity(WifiWalkActivity.host(this,false,null)));
+            int wifi=WifiWalkActivity.state(this);
+            if(wifi==WifiWalkActivity.PREPARED||wifi==WifiWalkActivity.RECOVERY)
+                card("Reconnect incoming Pokémon","Resume an interrupted transfer to this walker.",true,
+                    ()->startActivity(WifiWalkActivity.launch(this,false,null)));
+            if(!WifiHost.needsReturnTarget(this))card("Resume an authorized return","Retry only a return you previously approved. Close the game first.",true,
+                this::showReturnRecovery);
+        }
+        card("Save backups","View copies made before OpenWalker changes your saves.",true,this::openBackups);
+    }
+
+    private void returnPrompt(Page target,String title,String message,String action,Runnable next){
+        begin(target,title);
+        TextView prompt=label(message,16);
+        prompt.setPadding(dp(13),dp(10),dp(13),dp(10));prompt.setBackground(panel(WHITE,LINE,6));body.addView(prompt);
+        body.addView(button(action,true,next));
+        body.addView(button("Cancel",false,this::onBackPressed));
+    }
+    private void reviewReturnSource(){
+        returnPrompt(Page.RETURN_SOURCE,"Receive walk results",
+            "Close your game or emulator and choose the same save used to send the Pokémon. You’ll review the results before anything is written.",
+            "Choose game save",()->openFile(OPEN_RETURN_SAVE));
+    }
+    private void showReturnRecovery(){
+        returnPrompt(Page.RETURN_RECOVERY,"Resume authorized return",
+            "Close your game or emulator. OpenWalker will verify the existing transfer before resuming. This cannot start a new return.",
+            "Continue",()->startActivity(WifiWalkActivity.host(this,true,null)));
+    }
+    private void showCancelUnusedDraft(){
+        returnPrompt(Page.RETURN_RECOVERY,"Cancel unused departure",
+            "Close the game or emulator. OpenWalker will verify the original save is untouched and that no offer reached another device.",
+            "Verify and cancel",()->{
+                if(busy)return;
+                busy=true;begin(Page.PENDING,"Verifying unused departure");
+                body.addView(label("Checking the original save. Please wait.",16));
+                new Thread(()->{
+                    try{WifiHost.cancelUnusedDraft(this);runOnUiThread(()->{
+                        busy=false;if(!isFinishing()&&!isDestroyed())showHub();
+                    });}
+                    catch(Exception error){runOnUiThread(()->{
+                        busy=false;if(!isFinishing()&&!isDestroyed()){showRecovery();showError("Cannot cancel departure",error);}
+                    });}
+                },"cancel-unused-host-draft").start();
+            });
     }
 
     private void chooseSave(boolean send){
         sendMode=send;
+        openFile(OPEN_SAVE);
+    }
+    private void openFile(int request){
         Intent file=new Intent(Intent.ACTION_OPEN_DOCUMENT);file.setType("*/*");file.addCategory(Intent.CATEGORY_OPENABLE);
         file.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(file,OPEN_SAVE);
+        startActivityForResult(file,request);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==OPEN_RETURN_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+            Uri uri=data.getData();
+            try {
+                final int access=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                if((data.getFlags()&access)!=access)throw new IOException("Choose a writable game save.");
+                getContentResolver().takePersistableUriPermission(uri,access);
+                startActivity(WifiWalkActivity.host(this,true,uri));
+            } catch(Exception e){showError("Cannot open the game save for return",e);}
+            return;
+        }
         if(request==OPEN_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             source=data.getData();snapshotHash=null;slot=course=-1;routePage=0;uncapped=noSleep=friendship=false;
             try{
@@ -638,12 +712,12 @@ public final class SaveHubActivity extends Activity {
         message.setLineSpacing(dp(2),1f);dialogue.addView(message);
         body.addView(dialogue,new LinearLayout.LayoutParams(-1,-2));
         if(writable){
-            footer.addView(button("Go for a stroll",true,()->{
+            footer.addView(button(sendMode?"Find receiving walker":"Go for a stroll",true,()->{
                 if(page!=Page.READY||busy)return;
                 if(!hasWritableSource()){showDepartureReady();return;}
                 departWithBackup();
             }),new LinearLayout.LayoutParams(-1,dp(48)));
-        }else footer.addView(button("Choose another save",true,()->{showHub();chooseSave(false);}),new LinearLayout.LayoutParams(-1,dp(48)));
+        }else footer.addView(button("Choose another save",true,()->{boolean send=sendMode;showHub();chooseSave(send);}),new LinearLayout.LayoutParams(-1,dp(48)));
     }
     /** Original small illustration of a local save document and walker,
      * using the gold panel and dotted path of the surrounding picker. */
@@ -686,7 +760,8 @@ public final class SaveHubActivity extends Activity {
         }
     }
     private void departWithBackup(){
-        if(WifiWalkActivity.state(this)!=WifiWalkActivity.IDLE){
+        if(WifiWalkActivity.state(this)!=WifiWalkActivity.IDLE||
+                (WifiTestActivity.available()&&WifiHost.pending(this))){
             showError("Wireless transfer pending",new IOException("Finish the wireless transfer before starting a local walk."));return;
         }
         if(busy||source==null||model==null||!model.selectable(box,slot)||model.route(course)==null)return;
@@ -694,7 +769,7 @@ public final class SaveHubActivity extends Activity {
         WalkService.running=false;WalkService.status="Walking paused";stopService(new Intent(this,WalkService.class));
         final Uri selected=source;final String expected=snapshotHash;
         final int b=box+1,s=slot+1,c=course,seed=LocalWalkJournal.seed(),background=model.route(course).optInt("background_id");
-        final boolean xp=uncapped,friend=friendship,awake=noSleep;
+        final boolean xp=uncapped,friend=friendship,awake=noSleep,remote=sendMode;
         begin(Page.PENDING,"Preparing stroll");
         TextView progress=label("Verifying the backup and transferring your Pokémon. Please keep the game closed.",16);
         progress.setBackground(panel(WHITE,LINE,6));progress.setPadding(dp(13),dp(10),dp(13),dp(10));body.addView(progress);
@@ -705,6 +780,14 @@ public final class SaveHubActivity extends Activity {
                 byte[][] prepared=NativeSaveTransaction.depart(snapshot,b,s,c,seed);
                 JSONObject session=new JSONObject(new String(prepared[2],java.nio.charset.StandardCharsets.UTF_8));
                 art.embedSessionArt(session,background);
+                if(remote){
+                    WifiHost.stage(this,selected,snapshot,prepared,session,seed,xp,friend,awake);
+                    runOnUiThread(()->{
+                        busy=false;if(isFinishing()||isDestroyed())return;
+                        showHub();startActivity(WifiWalkActivity.host(this,false,null));
+                    });
+                    return;
+                }
                 LocalWalkJournal j=new LocalWalkJournal(this);
                 j.begin(selected,snapshot,prepared,session,seed,xp,friend,awake);
                 j.activateMarker();
@@ -760,7 +843,12 @@ public final class SaveHubActivity extends Activity {
         if(busy)return;
         switch(page){
         case PENDING:finish();break;
-        case LOADING:case WELCOME:showHub();break;
+        case HUB:
+            if(WifiWalkActivity.state(this)==WifiWalkActivity.IDLE)openWalker();
+            else finish();
+            break;
+        case LOADING:case WELCOME:case RECOVERY:case RETURN_SOURCE:showHub();break;
+        case RETURN_RECOVERY:showRecovery();break;
         case BACKUP_NOTE:showWelcome();break;
         case BOXES:showHub();break;
         case ROUTES:showBoxes();break;
@@ -775,6 +863,7 @@ public final class SaveHubActivity extends Activity {
         if(isFinishing() || (!busy&&redirectToWalker()))return;
         if(!busy)try{LocalWalkJournal j=new LocalWalkJournal(this);if(j.pending()&&page!=Page.PENDING)showPending(j.phase());}
         catch(Exception e){showError("Local walk unavailable",e);return;}
+        if(page==Page.HUB)showHub();
         visible=true;handler.removeCallbacks(animate);handler.post(animate);syncMusic();
     }
     @Override protected void onPause(){

@@ -39,7 +39,7 @@ struct SessionView {
     bool transferLocked=false;
 };
 
-enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending, PeerEncounter, FriendInventory, ConnectMenu, ReturnMenu, ReturnPending };
+enum class Screen { Home, Menu, TrainerCard, Inventory, Settings, Dowsing, Radar, Battle, Social, Pending, PeerEncounter, FriendInventory, ConnectMenu, ReturnMenu, ReturnPending, ReceivePending };
 enum class ReturnDestination { LocalSave, AnotherDevice };
 enum class TrainerPage { Card, StepCap, Reward };
 enum class SocialEvent { None, Item, Watts50, Watts20, Watts10, Bored, Join };
@@ -103,6 +103,10 @@ public:
     // to species identity, retained capture, or checkpoint data.
     bool setDemoEncounterArt(const WalkerSprites& art) noexcept;
 
+    void setReceiveAvailable(bool enabled) noexcept { receiveAvailable_=enabled; }
+    bool receiveRequested() const noexcept {
+        return awake_&&receiveAvailable_&&!transferLocked_&&screen_==Screen::ReceivePending;
+    }
     Screen screen() const noexcept { return screen_; }
     std::string_view trainerName() const noexcept { return trainerName_; }
     const Encounter& companion() const noexcept { return companionState_.generated?encounters_[2]:companion_; }
@@ -213,7 +217,7 @@ private:
     int settingsSelected_=0;
     AudioOutput* audio_=nullptr;
     bool awake_=true, wakeNeedsRelease_=false;
-    bool noSleep_=false, transferLocked_=false, localReturnAvailable_=false;
+    bool noSleep_=false, transferLocked_=false, localReturnAvailable_=false, receiveAvailable_=false;
     std::uint32_t displayMs_=kWakeDisplayMs, holdMs_=0;
     void sound(SoundCue cue) noexcept { if(audio_) audio_->play(cue,settings_.volume); }
     void sound(Button button) noexcept { sound(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move); }

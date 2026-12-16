@@ -139,8 +139,8 @@ std::string sample(const char* path){
     doc.append(70000,' ');
     return doc;
 }
-void exchangeRoundtrip(const std::string& doc,bool abort){
-    Journal hostJournal,walkerJournal;
+Journal exchangeRoundtrip(const std::string& doc,bool abort,Journal walkerJournal={}){
+    Journal hostJournal;
     auto host=hostJournal.restart(PairSide::Sender);
     auto walker=walkerJournal.restart(PairSide::Receiver);
     check(host->startHost(doc),"stage host transfer");
@@ -194,13 +194,22 @@ void exchangeRoundtrip(const std::string& doc,bool abort){
     std::string why;
     check(commits==(abort?0u:1u),"native commit invoked only once and only on approval");
     check((walker->activeSession(why)!=nullptr)==!abort,"only commit enables gameplay");
+    return walkerJournal;
 }
 
 }
 int main(int argc,char** argv){
     check(argc==2||argc==3,"synthetic fixture path");
     const auto doc=sample(argv[1]);std::string error;
-    exchangeRoundtrip(doc,false);exchangeRoundtrip(doc,true);
+    exchangeRoundtrip(doc,false);
+    auto cancelledJournal=exchangeRoundtrip(doc,true);
+    auto nextDoc=doc;
+    const auto idPosition=nextDoc.find("0123456789abcdef0123456789abcdef");
+    check(idPosition!=std::string::npos,"first test walk ID present");
+    nextDoc.replace(idPosition,32,"ffffffffffffffffffffffffffffffff");
+    // An existing cancelled record must not auto-accept or block the new
+    // offer. The normal preview/assertions require a fresh explicit review.
+    exchangeRoundtrip(nextDoc,false,std::move(cancelledJournal));
     Journal h,w;auto host=h.restart(PairSide::Sender),walker=w.restart(PairSide::Receiver);
     check(!host->startHost("{}")&&!walker->startHost(doc),"invalid or receiver host creation rejected");
     check(host->startHost(doc),"validated host session staged, not published");

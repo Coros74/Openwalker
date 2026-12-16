@@ -1,0 +1,244 @@
+// Drive the real Android game-host JNI entry points over real localhost TLS.
+// This models the Java provider's decision; it does not emulate Android SAF.
+#include "../app/src/main/cpp/wifi_walk_jni.cpp"
+#include <chrono>
+#include <cstdarg>
+#include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <thread>
+
+extern "C" {
+jlong Java_org_openwalker_app_WifiHost_create(JNIEnv*,jclass,jobject,jstring,jboolean,jstring,jbyteArray);
+void Java_org_openwalker_app_WifiHost_destroy(JNIEnv*,jclass,jlong);
+void Java_org_openwalker_app_WifiHost_begin(JNIEnv*,jclass,jlong,jint,jint,jint,jlong);
+void Java_org_openwalker_app_WifiHost_dial(JNIEnv*,jclass,jlong,jstring,jlong);
+void Java_org_openwalker_app_WifiHost_approve(JNIEnv*,jclass,jlong,jlong,jboolean);
+jobjectArray Java_org_openwalker_app_WifiHost_poll(JNIEnv*,jclass,jlong,jlong);
+jboolean Java_org_openwalker_app_WifiHost_markFreshDraft(JNIEnv*,jclass,jstring,jstring);
+jboolean Java_org_openwalker_app_WifiHost_isUnexposedDraft(JNIEnv*,jclass,jstring,jstring);
+jboolean Java_org_openwalker_app_WifiHost_cancellationStored(JNIEnv*,jclass,jstring,jstring);
+jboolean Java_org_openwalker_app_WifiHost_receiptStored(JNIEnv*,jclass,jstring,jstring);
+}
+namespace {
+constexpr std::uint32_t ip=0x7f000001u, mask=0xff000000u;
+const std::string id="0123456789abcdef0123456789abcdef";
+const std::string digest=id+id;
+void check(bool ok,const char* why){
+    if(!ok){std::cerr<<"Android host FAIL: "<<why<<'\n';std::exit(1);}
+}
+struct Provider {
+    bool departureAllowed=false,returnAllowed=false;
+    unsigned departureCalls=0,reviewCalls=0,returnCalls=0,cancelCalls=0;
+};
+enum class Method { Departure, Review, Return, Cancel };
+Method departureMethod=Method::Departure, reviewMethod=Method::Review;
+Method returnMethod=Method::Return, cancelMethod=Method::Cancel;
+std::deque<std::string> strings;
+std::vector<std::string> array;
+template<class J,class T> J as(T* x){return reinterpret_cast<J>(x);}
+jstring stringRef(const std::string& s){return as<jstring>(const_cast<std::string*>(&s));}
+const std::string& str(jstring s){return *as<const std::string*>(s);}
+const char* JNICALL getString(JNIEnv*,jstring s,jboolean*){return str(s).c_str();}
+void JNICALL releaseString(JNIEnv*,jstring,const char*){}
+jstring JNICALL newString(JNIEnv*,const char* s){strings.emplace_back(s);return stringRef(strings.back());}
+jobject JNICALL globalRef(JNIEnv*,jobject o){return o;}
+void JNICALL deleteRef(JNIEnv*,jobject){}
+jclass JNICALL objectClass(JNIEnv*,jobject o){return as<jclass>(o);}
+jclass JNICALL findClass(JNIEnv*,const char*){return as<jclass>(&array);}
+jboolean JNICALL exceptionCheck(JNIEnv*){return JNI_FALSE;}
+jmethodID JNICALL method(JNIEnv*,jclass,const char* raw,const char* sig){
+    const std::string name(raw), signature(sig);
+    if(name=="publishDeparture"&&signature=="(Ljava/lang/String;Ljava/lang/String;)Z")return as<jmethodID>(&departureMethod);
+    if(name=="reviewReturn"&&signature=="(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;")return as<jmethodID>(&reviewMethod);
+    if(name=="publishReturn"&&signature=="(Ljava/lang/String;)Z")return as<jmethodID>(&returnMethod);
+    if(name=="discardDeparture"&&signature=="(Ljava/lang/String;)Z")return as<jmethodID>(&cancelMethod);
+    check(false,"unexpected Java callback signature");return nullptr;
+}
+jboolean JNICALL callBool(JNIEnv*,jobject receiver,jmethodID fn,va_list args){
+    auto& provider=*as<Provider*>(receiver);
+    check(str(va_arg(args,jstring))==id,"callback is bound to exact walk ID");
+    switch(*as<Method*>(fn)){
+        case Method::Departure:
+            check(str(va_arg(args,jstring))==digest,"departure proof is bound to the staged image hash");
+            ++provider.departureCalls;return provider.departureAllowed;
+        case Method::Return:++provider.returnCalls;return provider.returnAllowed;
+        case Method::Cancel:++provider.cancelCalls;return JNI_TRUE;
+        default:check(false,"unexpected boolean callback");return JNI_FALSE;
+    }
+}
+jobject JNICALL callObject(JNIEnv* env,jobject receiver,jmethodID fn,va_list args){
+    check(*as<Method*>(fn)==Method::Review,"expected review callback");
+    check(str(va_arg(args,jstring))==id,"return review walk ID");
+    check(str(va_arg(args,jstring))==digest,"return review departure hash");
+    const auto& json=str(va_arg(args,jstring));
+    check(json.find("\"total_steps\":250")!=std::string::npos&&json.find("\"watts\":5")!=std::string::npos,
+          "review receives authenticated reward totals");
+    ++as<Provider*>(receiver)->reviewCalls;
+    return newString(env,"Verified walkthrough fixture");
+}
+jsize JNICALL arrayLength(JNIEnv*,jarray a){return as<const std::string*>(a)->size();}
+void JNICALL byteRegion(JNIEnv*,jbyteArray a,jsize start,jsize length,jbyte* out){
+    const auto& s=*as<const std::string*>(a);
+    check(start>=0&&length>=0&&static_cast<std::size_t>(start)+length<=s.size(),"session JNI copy bounds");
+    std::copy_n(s.data()+start,length,out);
+}
+jobjectArray JNICALL newObjectArray(JNIEnv*,jsize n,jclass,jobject){array.assign(n,{});return as<jobjectArray>(&array);}
+void JNICALL setArray(JNIEnv*,jobjectArray a,jsize i,jobject s){
+    as<std::vector<std::string>*>(a)->at(i)=str(as<jstring>(s));
+}
+JNINativeInterface_ table{};
+JNIEnv jni{&table};
+void initJni(){
+    table.GetStringUTFChars=getString;table.ReleaseStringUTFChars=releaseString;table.NewStringUTF=newString;
+    table.NewGlobalRef=globalRef;table.DeleteGlobalRef=deleteRef;table.DeleteLocalRef=deleteRef;
+    table.GetObjectClass=objectClass;table.FindClass=findClass;table.ExceptionCheck=exceptionCheck;
+    table.GetMethodID=method;table.CallBooleanMethodV=callBool;table.CallObjectMethodV=callObject;
+    table.GetArrayLength=arrayLength;table.GetByteArrayRegion=byteRegion;
+    table.NewObjectArray=newObjectArray;table.SetObjectArrayElement=setArray;
+}
+std::uint64_t now(){return std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count();}
+template<class F> void until(F f,const char* why){
+    auto deadline=now()+10000;
+    do{if(f())return;std::this_thread::sleep_for(std::chrono::milliseconds(2));}while(now()<deadline);
+    check(false,why);
+}
+struct HostProbe {
+    jlong handle;
+    std::vector<std::string> view;
+    int phase=-1;
+    HostProbe(const std::string& root,Provider& p,const std::string* document):
+        handle(Java_org_openwalker_app_WifiHost_create(&jni,nullptr,as<jobject>(&p),stringRef(root),!document,stringRef(id),
+            as<jbyteArray>(const_cast<std::string*>(document)))){
+        check(handle!=0,"host controller created");
+        Java_org_openwalker_app_WifiHost_begin(&jni,nullptr,handle,ip,mask,0,now());
+    }
+    ~HostProbe(){Java_org_openwalker_app_WifiHost_destroy(&jni,nullptr,handle);}
+    void tick(){
+        strings.clear();const auto r=Java_org_openwalker_app_WifiHost_poll(&jni,nullptr,handle,now());
+        check(r!=nullptr,"JNI poll produced a UI snapshot");
+        view=*as<std::vector<std::string>*>(r);phase=std::stoi(view.at(0));
+    }
+    void accept(bool cancel=false){strings.clear();Java_org_openwalker_app_WifiHost_approve(&jni,nullptr,handle,now(),cancel);}
+    void dial(const Ipv4Endpoint& endpoint){
+        const auto label=formatEndpoint(endpoint);
+        Java_org_openwalker_app_WifiHost_dial(&jni,nullptr,handle,stringRef(label),now());
+    }
+};
+void pair(HostProbe& host,ConnectionPilot& peer){
+    until([&]{
+        peer.tick(now());host.tick();
+        check(host.phase!=9&&peer.state()!=PilotState::Error,"pairing remained healthy");
+        if(host.phase!=5||peer.state()!=PilotState::Confirm)return false;
+        check(peer.pairingCode()&&!host.view[3].empty()&&host.view[3]==formatPairingCode(*peer.pairingCode()),
+              "host and peer show the same authenticated pairing code");
+        check(peer.approve(now()),"peer confirms pairing");host.accept();return true;
+    },"matching confirmations");
+}
+}
+int main(int argc,char** argv){
+    check(argc==2,"temp directory argument");
+    initJni();
+    const std::string hostRoot=std::string(argv[1])+"/game", walkerRoot=std::string(argv[1])+"/walker";
+    const auto home=hostRoot+"/wifi-host-walks/"+id;
+    std::filesystem::create_directories(home);
+    std::filesystem::create_directories(walkerRoot);
+    std::ifstream file("examples/custom-session.json");
+    std::string document{std::istreambuf_iterator<char>(file),{}};
+    check(!document.empty(),"read session fixture");
+    document.insert(document.find('{')+1,"\"transfer\":{\"schema\":1,\"walk_id\":\""+id+
+        "\",\"departure_sha256\":\""+digest+"\"},");
+    Provider provider;
+    check(Java_org_openwalker_app_WifiHost_markFreshDraft(&jni,nullptr,stringRef(hostRoot),stringRef(id)),"stage fresh draft marker");
+    auto unexposed=[&]{return Java_org_openwalker_app_WifiHost_isUnexposedDraft(&jni,nullptr,stringRef(hostRoot),stringRef(id));};
+    check(unexposed()&&Java_org_openwalker_app_WifiHost_cancellationStored(&jni,nullptr,stringRef(hostRoot),stringRef(id)),
+          "fresh draft can be discarded without a remote cancellation");
+    auto departure=[&](bool retry){
+        HostProbe host(hostRoot,provider,&document);
+        check(retry!=bool(unexposed()),"browsing alone does not mark a fresh draft exposed");
+        Flow walker(walkerRoot,false,{});
+        check(walker.start(ip,mask,0,now())&&walker.pilot.receiverEndpoint(),"walker ready to receive");
+        host.dial(*walker.pilot.receiverEndpoint());
+        pair(host,walker.pilot);
+        bool confirmed=false;
+        until([&]{
+            walker.tick(now());host.tick();
+            if(walker.phase==11)walker.approve(now());
+            if(host.phase==11||host.phase==15){
+                check(!confirmed&&host.phase==(retry?15:11),"fresh departure and commit-intent retry UI differ");
+                check(!unexposed()&&!Java_org_openwalker_app_WifiHost_cancellationStored(&jni,nullptr,stringRef(hostRoot),stringRef(id)),
+                      "an exposed draft cannot be discarded locally");
+                check(provider.departureCalls==unsigned(retry),"no provider write callback before final user approval");
+                check(ow::wifi::inspect(walkerRoot).state==State::Prepared,"walker is prepared but not active");
+                if(retry){host.accept(true);check(provider.cancelCalls==0,"intent cannot be cancelled");}
+                confirmed=true;host.accept();
+            }
+            if(!retry&&host.phase==9)return confirmed;
+            check(host.phase!=9&&walker.phase!=9,"departure stayed healthy");
+            return retry&&host.phase==12&&walker.phase==12;
+        },retry?"verified departure completes":"provider refusal blocks departure");
+    };
+    departure(false);
+    check(provider.departureCalls==1&&ow::wifi::inspect(walkerRoot).state==State::Prepared,
+          "false provider callback never activates walker");
+    provider.departureAllowed=true;
+    departure(true);
+    const auto active=ow::wifi::inspect(walkerRoot);
+    check(provider.departureCalls==2&&active.state==State::Active&&active.record&&active.record->offer.document==document,
+          "verified retry activates exactly the staged walk");
+    auto offer=makeReturnOffer(*active.record,ReturnResults{250,5,{},{},{}});
+    auto different=makeReturnOffer(*active.record,ReturnResults{251,5,{},{},{}});
+    check(offer&&different,"make two different authenticated return results");
+    auto receiptStored=[&]{return Java_org_openwalker_app_WifiHost_receiptStored(&jni,nullptr,stringRef(hostRoot),stringRef(id));};
+    enum class Result { Refused, Different, Committed, Replay };
+    auto transact=[&](Result kind,const ReturnMessage& message){
+        HostProbe host(hostRoot,provider,nullptr);
+        host.tick();
+        check(!host.view[2].empty(),"host JNI announces return endpoint");
+        ConnectionPilot peer(ReceivePurpose::Return);
+        check(peer.startBrowse(ip,mask,now())&&peer.connect(host.view[2],now()),"walker connects for return");
+        pair(host,peer);
+        std::unique_ptr<ReturnChannel> channel;
+        const auto priorWrites=provider.returnCalls,priorReviews=provider.reviewCalls;
+        bool approved=false,received=false;
+        until([&]{
+            peer.tick(now());host.tick();
+            if(!channel&&peer.pairedLink()){
+                channel=std::make_unique<ReturnChannel>(*peer.pairedLink(),PairSide::Sender);
+                check(channel->queue(message,now()),"send authenticated result");
+            }
+            if(host.phase==11&&!approved){
+                check(kind==Result::Refused||kind==Result::Committed,"only exact unfinished results reach review");
+                check(provider.returnCalls==priorWrites&&provider.reviewCalls==priorReviews+1&&!receiptStored(),
+                      "review is read-only and cannot emit a receipt");
+                check(host.view[4]=="Verified walkthrough fixture","review is displayed through JNI");
+                approved=true;host.accept();
+            }
+            if(channel)if(auto r=channel->tick(now())){
+                check(kind==Result::Committed||kind==Result::Replay,"unexpected receipt after rejected return");
+                check(verifyReturnReceipt(*active.record,message,*r)&&receiptStored(),"receipt authenticates the exact result and is durable");
+                received=true;
+            }
+            if(host.phase==9){
+                check(kind==Result::Refused||kind==Result::Different,"unexpected host return failure");
+                return true;
+            }
+            return received&&host.phase==12;
+        },"return reached expected state");
+        auto wrote=kind==Result::Refused||kind==Result::Committed;
+        check(provider.returnCalls==priorWrites+unsigned(wrote)&&provider.reviewCalls==priorReviews+unsigned(wrote),
+              "return approval/replay callback counts");
+        check(receiptStored()==(kind==Result::Committed||kind==Result::Replay),"only successful provider publication can issue a receipt");
+    };
+    transact(Result::Refused,*offer);
+    check(std::filesystem::is_regular_file(home+"/return.offer"),"approved exact results survive failed provider publication");
+    transact(Result::Different,*different);
+    provider.returnAllowed=true;
+    transact(Result::Committed,*offer);
+    transact(Result::Replay,*offer);
+    std::cout<<"Android game-host JNI over TCP/TLS: draft exposure, failed departure, commit-intent restart, "
+                "authenticated review, failed return, mismatched retry, successful exact retry and receipt replay passed.\n";
+}

@@ -1,6 +1,6 @@
 # Test a local stroll on 3DS
 
-OpenWalker starts on the walker as usual. Select **Manage Game Saves** on
+OpenWalker starts on the walker as usual. Select **Local Stroll** on
 the lower screen with **Up/Down** and **Y**, or tap the card. Browsing a save
 never writes to it.
 
@@ -31,12 +31,12 @@ without changing your usual save.
    a time; at the SD root it returns to the walker.
 
 5. Walk with the Pokémon and gain some steps, Watts or rewards. Choose
-   **Connect → Return → Local Save**, or choose **Manage Game Saves**. Select the same
+   **Connect → Return → Local Save**. Select the same
    game save, review the rewards, then confirm. **B** cancels before
    writeback. Reopen that save from TWiLight Menu++ to inspect it.
 6. If power or storage interrupts a transfer, do not open that game save
    until OpenWalker has resumed. Keep the save and backups intact; choose
-   **Manage Game Saves** after closing the game to explicitly resume the pending operation.
+   **Transfer Recovery** after closing the game to explicitly resume the pending operation.
 
 The verified original is archived under this installation's `backup` folder.
 The local transfer journal preserves the save identity and snapshots, and
@@ -60,24 +60,40 @@ use an English raw HGSS save with a `.sav` or numbered `.sav` extension.
 Close the game/emulator before selecting the source or confirming a write.
 
 - In the Android walker, open Connect and receive a Pokémon from a game.
-- On 3DS, choose **Manage Game Saves**, select the game save, Pokémon and
-  route, choose **Start** on the review panel, select your optional
-  enhancements and then **Wi-Fi** rather than local.
+- On 3DS, choose **Send Pokémon**, then select the game save, Pokémon and
+  route. Choose **Start** on the review panel, select your optional
+  enhancements, and continue to Wi-Fi.
   Choose the receiver via discovery or enter its IP. Confirm all six
   code digits on both devices, review the incoming Pokémon on the phone,
   then explicitly commit on the 3DS. The game save remains on the 3DS.
-- To return, close the game, choose **Wireless Game Saves** and
-  **Receive returned Pokémon**, choose the same game save (it can move folders), then use
+- To return, close the game, choose **Receive Walk Results**, choose the same game save (it can move folders), then use
   the Android walker's Return to game / another device option. Confirm the
   matching pairing code. Review and confirm the journal on 3DS, then wait
   for Android to verify the host's receipt before resuming gameplay.
-- If Wi-Fi drops while departing, choose **Wireless Game Saves** and
+- If Wi-Fi drops while departing, choose **Transfer Recovery** and
   **Resume interrupted departure**; reconnect the same receiving phone.
   If an already authorized return is interrupted, choose
   **Resume authorized return** to resume it or replay the verified receipt. The walker must retain the frozen results.
   Do not delete the app's transaction or handoff folders. Backups are kept
   in `/3ds/OpenWalker/backup` on the SD card.
 
-These are early hardware tests, not production release instructions. The
-opposite native direction (3DS walker receiving from Android host) remains
-separate work. The synthetic Wi-Fi diagnostic is no longer exposed in the home menu.
+## Android host, 3DS walker
+
+Use the signed Android Wi-Fi-enabled test build. On Android, open Save & transfer
+and choose **Send Pokémon**; select its writable HGSS save, a Pokémon and a route.
+The game save stays on Android. On the unlinked 3DS walker, choose **Connect →
+Receive Pokémon**. Select the receiver on Android, compare all six pairing
+digits, approve the offered Pokémon on the 3DS, then confirm the save write on
+Android. The 3DS activates the Pokémon only after the verified departure.
+
+When returning, close the Android emulator, choose **Receive walk results** in
+Android Save & transfer and select the correct game save. On 3DS choose
+**Connect → Return Pokémon → Send to device**. Compare the six digits, send the
+results, review and confirm on Android. The 3DS retains frozen results until it
+verifies the authenticated receipt. Use **Transfer Recovery** on 3DS or
+**Recovery** on Android for interrupted connections. Never delete either
+device's journals to resolve a pending transfer.
+
+These are hardware test instructions, not a published production release.
+For the first test of this direction, use an independent copy of the save.
+The synthetic Wi-Fi diagnostic is no longer exposed in either home menu.

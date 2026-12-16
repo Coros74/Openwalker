@@ -10,5 +10,6 @@ namespace pwx::platform {
 bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,
     const std::string& source,const std::vector<std::uint8_t>& reviewed,
     unsigned box,unsigned slot,unsigned course,std::string& error,const LocalWalkRules& rules={});
-bool runNativeRemoteHostMenu(const std::string& root);
+bool runNativeReceiveWalkResults(const std::string& root);
+bool runNativeRemoteRecovery(const std::string& root);
 }

@@ -634,7 +634,7 @@ void WalkerGame::press(Button button) noexcept {
                 break;
             case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
             case kConnect:
-                if(!walkingPokemon_) menuMessage_=MenuMessage::NoPokemon;
+                if(!walkingPokemon_&&(!receiveAvailable_||transferLocked_)) menuMessage_=MenuMessage::NoPokemon;
                 else {connectSelection_=0;screen_=Screen::ConnectMenu;}
                 break;
             default: break;
@@ -645,6 +645,7 @@ void WalkerGame::press(Button button) noexcept {
     }
     if(screen_==Screen::ConnectMenu || screen_==Screen::ReturnMenu) {
         const bool returning=screen_==Screen::ReturnMenu;
+        const bool incoming=!returning&&receiveAvailable_&&!transferLocked_;
         if(button!=Button::Confirm) {
             connectSelection_=(connectSelection_+(button==Button::Left?2:1))%3;
         } else if(connectSelection_==2) {
@@ -654,6 +655,10 @@ void WalkerGame::press(Button button) noexcept {
         } else if(returning) {
             screen_=Screen::ReturnPending;
             if(!returnDestination())cue=SoundCue::Failure;
+        } else if(incoming&&connectSelection_==1) {
+            screen_=Screen::ReceivePending;
+        } else if(connectSelection_==0&&!walkingPokemon_) {
+            cue=SoundCue::Failure;
         } else if(connectSelection_==0) {
             peerOffer_.reset();
             screen_=Screen::Pending;
@@ -662,6 +667,9 @@ void WalkerGame::press(Button button) noexcept {
             connectSelection_=0;
         }
         return;
+    }
+    if(screen_==Screen::ReceivePending) {
+        screen_=Screen::ConnectMenu;cue=SoundCue::Back;return;
     }
     if(screen_==Screen::ReturnPending) {
         if(button!=Button::Right) {screen_=Screen::ReturnMenu;cue=SoundCue::Back;}
@@ -1006,7 +1014,8 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         const bool returning=screen_==Screen::ReturnMenu;
         constexpr std::array<std::string_view,3> connect{"TRAINER EXCHANGE","RETURN POKEMON","BACK"};
         constexpr std::array<std::string_view,3> destinations{"LOCAL SAVE","SEND TO DEVICE","BACK"};
-        const auto& entries=returning?destinations:connect;
+        const std::array<std::string_view,3> incoming{walkingPokemon_?"TRAINER EXCHANGE":"NO WALKING POKEMON","RECEIVE POKEMON","BACK"};
+        const auto& entries=returning?destinations:receiveAvailable_&&!transferLocked_?incoming:connect;
         centered(out,5,returning?"RETURN POKEMON":"CONNECT");
         out.fill(0,15,kScreenWidth,1,Shade::Ink);
         for(int row=0;row<3;++row) {
@@ -1016,6 +1025,11 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         }
         break;
     }
+    case Screen::ReceivePending:
+        centered(out,5,"RECEIVE POKEMON");
+        centered(out,29,"CONNECT TO HOST");
+        centered(out,56,"BACK");
+        break;
     case Screen::ReturnPending:
         centered(out,5,connectSelection_==0?"LOCAL SAVE":"SEND TO DEVICE");
         if(returnDestination()==ReturnDestination::LocalSave && localReturnAvailable_) {
@@ -1035,7 +1049,7 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
     if(batteryStatus_==BatteryStatus::Low && batteryMs_<1000) {
         const bool right=screen_==Screen::Menu || screen_==Screen::TrainerCard ||
             screen_==Screen::Inventory || screen_==Screen::FriendInventory || screen_==Screen::Settings ||
-            screen_==Screen::Pending || screen_==Screen::ConnectMenu ||
+            screen_==Screen::Pending || screen_==Screen::ConnectMenu || screen_==Screen::ReceivePending ||
             screen_==Screen::ReturnMenu || screen_==Screen::ReturnPending;
         batteryIcon(out,right?88:0);
     }

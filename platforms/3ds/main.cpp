@@ -25,6 +25,8 @@
 #include "pwx/sound_theme.hpp"
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
+#include "native_remote_walker.hpp"
+#include "wireless_board.hpp"
 #if PWX_WITH_HGSS_DEMO
 #include "native_remote_host.hpp"
 #endif
@@ -302,7 +304,20 @@ int main() {
     pwx::platform::NativeLocal local(current);
     if(!local.read(error))return quitWithError(error.c_str());
 #endif
+#if PWX_WITH_WIFI_TEST
+    using pwx::platform::RemoteWalkerState;
+    auto remote=pwx::platform::inspectNativeRemoteWalker(current,error);
+    const auto remoteActive=[&]{return remote==RemoteWalkerState::Active||remote==RemoteWalkerState::Frozen;};
+    const auto remoteFrozen=[&]{return remote==RemoteWalkerState::Frozen;};
+    if(remote==RemoteWalkerState::Error)return quitWithError(error.c_str());
+#if PWX_WITH_HGSS_DEMO
+    if(remote!=RemoteWalkerState::Idle&&local.busy())return quitWithError("Conflicting local and wireless walks; files preserved.");
+#endif
+#endif
     const auto loadWalker=[&]() -> std::unique_ptr<pwx::platform::NativeStartup> {
+#if PWX_WITH_WIFI_TEST
+        if(remoteActive())return pwx::platform::openNativeRemoteWalker(current,error);
+#endif
 #if PWX_WITH_HGSS_DEMO
         if(local.active()){
             auto result=std::make_unique<pwx::platform::NativeStartup>();
@@ -322,6 +337,9 @@ int main() {
     if(!startup)return quitWithError(error.c_str());
     const auto walkerView=[&](const pwx::platform::NativeStartup& initial){
         auto view=initial.view();
+#if PWX_WITH_WIFI_TEST
+        if(remoteActive())view.transferLocked=true;
+#endif
 #if PWX_WITH_HGSS_DEMO
         if(local.active())view.transferLocked=true;
 #endif
@@ -359,11 +377,17 @@ int main() {
     applyAssets();
     pwx::platform::SystemClock clock;
     const auto readSteps=[&] {
+#if PWX_WITH_WIFI_TEST
+        if(remoteFrozen())return;
+#endif
         if(auto time=clock.now()) game->observeTime(*time);
         if(auto count=steps.pollSteps()) game->addSteps(*count);
         game->setBatteryStatus(steps.battery());
     };
     const auto save=[&] {
+#if PWX_WITH_WIFI_TEST
+        if(remoteFrozen())return true;
+#endif
         const auto saved=game->checkpoint();
         if(!saved) return false;
         startup->profile.walker=*saved; startup->profile.systemSteps=steps.baseline();
@@ -371,12 +395,14 @@ int main() {
     };
     readSteps(); // establish/restore the device counter before crediting any steps
     if(!save()) return quitWithError("Cannot save walker profile.");
-#if PWX_WITH_HGSS_DEMO
+#if PWX_WITH_HGSS_DEMO || PWX_WITH_WIFI_TEST
     const auto reloadWalker=[&]{
         auto next=loadWalker();
         if(!next)return false;
         auto nextGame=std::make_unique<pwx::WalkerGame>(walkerView(*next));
+#if PWX_WITH_HGSS_DEMO
         nextGame->localReturnAvailable(local.active());
+#endif
         if(!nextGame->restore(next->profile.walker)){error="Invalid local checkpoint.";return false;}
         nextGame->setAudioOutput(&audio);
         game=std::move(nextGame);
@@ -384,6 +410,18 @@ int main() {
         steps.rebase(startup->profile.systemSteps);
         return true;
     };
+#endif
+#if PWX_WITH_WIFI_TEST
+    const auto setReceiveAvailable=[&]{
+        bool allowed=startup->unregistered()&&!remoteFrozen();
+#if PWX_WITH_HGSS_DEMO
+        allowed=allowed&&!local.busy();
+#endif
+        game->setReceiveAvailable(allowed);
+    };
+    setReceiveAvailable();
+#endif
+#if PWX_WITH_HGSS_DEMO
     const auto confirm=[]{
         while(aptMainLoop()){
             hidScanInput();const auto key=hidKeysDown();
@@ -399,7 +437,11 @@ int main() {
     std::string menuNotice;
 #if PWX_WITH_HGSS_DEMO
     if(local.busy()&&(!local.active()||local.returning()))
-        menuNotice="Transfer pending. Close the game, then choose Manage Game Saves to resume.";
+        menuNotice="Transfer pending. Close the game, then choose Transfer Recovery to resume.";
+#endif
+#if PWX_WITH_WIFI_TEST
+    if(remoteFrozen())menuNotice="Return pending. Use Transfer Recovery to retry.";
+    else if(remote==RemoteWalkerState::Prepared)menuNotice="Receive pending. Use Transfer Recovery to reconnect.";
 #endif
     bool stepWarning=false;
     beginWalkerMenu();
@@ -433,9 +475,73 @@ int main() {
             }else if(keys&KEY_Y)action=menu.action();
 #if PWX_WITH_HGSS_DEMO
             if(local.active()&&game->returnDestination()==pwx::ReturnDestination::LocalSave)
-                action=HomeAction::SaveManager;
+                action=HomeAction::LocalReturn;
 #endif
         }
+#if PWX_WITH_WIFI_TEST
+        setReceiveAvailable();
+        const bool receiveRequest=!noticeWasOpen&&game->receiveRequested();
+        const bool returnRequest=!noticeWasOpen&&remoteActive()&&
+            game->returnDestination()==pwx::ReturnDestination::AnotherDevice;
+        if(receiveRequest||returnRequest||(action==HomeAction::Recovery&&remote!=RemoteWalkerState::Idle)){
+            error.clear();
+            if(!remoteFrozen())readSteps();
+            if(!save())return quitWithError("Cannot checkpoint the current walker.");
+            bool receive=receiveRequest;
+            if(!receiveRequest&&!returnRequest){
+                enum class RecoveryChoice { Receive, Return, Game, Back };
+                std::vector<std::string> labels;
+                std::vector<RecoveryChoice> choices;
+                const auto add=[&](RecoveryChoice choice,const char* label){choices.push_back(choice);labels.emplace_back(label);};
+                if(!remoteFrozen())add(RecoveryChoice::Receive,"Resume receiving Pokemon");
+                if(remoteActive())add(RecoveryChoice::Return,"Resume sending walk results");
+#if PWX_WITH_HGSS_DEMO
+                add(RecoveryChoice::Game,"Game save recovery");
+#endif
+                add(RecoveryChoice::Back,"Back");
+                const auto option=pwx::platform::wireless_board::choose("Transfer recovery",
+                    "Reconnect using the same device.",labels);
+                if(option==-2)break;
+                if(option<0||choices[option]==RecoveryChoice::Back){beginWalkerMenu();continue;}
+#if PWX_WITH_HGSS_DEMO
+                if(choices[option]==RecoveryChoice::Game){
+                    if(!pwx::platform::runNativeRemoteRecovery(current))break;
+                    beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
+                }
+#endif
+                receive=choices[option]==RecoveryChoice::Receive;
+            }
+            bool stay=true;
+            if(receive){
+                bool blocked=remoteFrozen()||(!startup->unregistered()&&!remoteActive());
+#if PWX_WITH_HGSS_DEMO
+                blocked=blocked||local.busy();
+#endif
+                if(blocked)error="Finish the current walk or return first.";
+                else stay=pwx::platform::receiveNativeRemoteWalk(current,startup->profile,error);
+            }else if(remoteActive()){
+                std::optional<std::string> result;
+                if(remoteFrozen())result=std::string{};
+                else if(const auto checkpoint=game->checkpoint())
+                    result=pwx::makeWalkReturnResult(*startup->session,*checkpoint,startup->profile.sessionFingerprint,error);
+                if(result)stay=pwx::platform::returnNativeRemoteWalk(current,*result,error);
+                else if(error.empty())error="Finish the current activity before returning.";
+            }else error="No wireless stroll to return.";
+            std::string inspectError;
+            const auto updated=pwx::platform::inspectNativeRemoteWalker(current,inspectError);
+            if(updated==RemoteWalkerState::Error)return quitWithError(inspectError.c_str());
+            const bool changed=updated!=remote;
+            remote=updated;
+            if(changed&&!reloadWalker())return quitWithError(error.c_str());
+            if(!changed&&(receiveRequest||returnRequest))game->press(pwx::Button::Confirm);
+            setReceiveAvailable();
+            if(!stay)break;
+            beginWalkerMenu();
+            if(!error.empty())menuNotice=error;
+            else if(remoteFrozen())menuNotice="Return pending. Use Transfer Recovery to retry.";
+            previous=osGetTime();lastSample=previous;continue;
+        }
+#endif
         if(action==HomeAction::Exit)break;
         if(action){
             menuNotice.clear();
@@ -463,20 +569,45 @@ int main() {
             continue;
         }
 #if PWX_WITH_WIFI_TEST && PWX_WITH_HGSS_DEMO
-        if(action==HomeAction::WirelessSaves){
-            if(!pwx::platform::runNativeRemoteHostMenu(current))break;
+        if(action==HomeAction::ReceiveResults){
+            if(!pwx::platform::runNativeReceiveWalkResults(current))break;
             beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
         }
 #endif
+#if PWX_WITH_WIFI_TEST && !PWX_WITH_HGSS_DEMO
+        if(action==HomeAction::Recovery){
+            menuNotice="No interrupted wireless walk to resume.";
+            beginWalkerMenu();continue;
+        }
+#endif
 #if PWX_WITH_HGSS_DEMO
-        if(action==HomeAction::SaveManager){
+        const bool pendingRecovery=action==HomeAction::Recovery&&local.busy()&&(!local.active()||local.returning());
+        if(action==HomeAction::Recovery&&!pendingRecovery){
+#if PWX_WITH_WIFI_TEST
+            if(!pwx::platform::runNativeRemoteRecovery(current))break;
+#else
+            menuNotice="No interrupted local transfers to resume.";
+#endif
+            beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
+        }
+        const bool selectingNewWalk=action==HomeAction::LocalStroll||action==HomeAction::SendPokemon;
+        if(selectingNewWalk&&(local.busy()||!startup->unregistered()
+#if PWX_WITH_WIFI_TEST
+            ||remote!=RemoteWalkerState::Idle
+#endif
+        )){
+            menuNotice="Return the current Pokemon or finish a pending transfer in Transfer Recovery first.";
+            beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
+        }
+        if(action==HomeAction::LocalStroll||action==HomeAction::SendPokemon||
+           action==HomeAction::LocalReturn||pendingRecovery){
             bool changed=false;
             error.clear();
             pwx::platform::PickerMusic music(assets.musicPath(),audio.available()&&game->settings().volume!=0);
-            if(local.busy()){
+            if(action==HomeAction::LocalReturn||pendingRecovery){
                 readSteps();
                 if(!save())return quitWithError("Cannot checkpoint the current walk.");
-                if(!local.active()||local.returning()){
+                if(pendingRecovery){
                     consoleClear();
                     std::printf("A local transfer needs to resume.\nClose the game/emulator first.\n\nA: Resume  B: Keep pending\n");
                     if(confirm()){
@@ -523,6 +654,8 @@ int main() {
                 else if(!error.empty())menuNotice=error;
                 previous=osGetTime();readSteps();lastSample=previous;continue;
             }
+            const auto mode=action==HomeAction::SendPokemon
+                ?pwx::platform::DepartureMode::Send:pwx::platform::DepartureMode::Local;
             const auto boxArt=[&](const pwx::Encounter& mon,pwx::platform::BoxPreviewPixels& pixels){
                 using namespace pwx::platform;
                 if(readNativeBoxIcon(assets.current().boxes,mon,pixels))return true;
@@ -545,19 +678,18 @@ int main() {
             {
                 NativePickerChime chime(audio.available(),game->settings().volume);
                 pwx::platform::SaveSelection selection;
-                if(startup->unregistered())selection=[&](const std::string& path,
+                selection=[&](const std::string& path,
                     const std::vector<std::uint8_t>& bytes,unsigned box,unsigned slot,unsigned route,std::string& notice){
                     pwx::LocalWalkRules enhancements;
-                    const auto target=pwx::platform::chooseWalkEnhancements(enhancements,
-                        PWX_WITH_WIFI_TEST!=0,[&](bool playing){music.update(playing);});
-                    if(target==pwx::platform::WalkTarget::Back)return false;
+                    if(!pwx::platform::chooseWalkEnhancements(enhancements,mode,
+                        [&](bool playing){music.update(playing);}))return false;
                     {
                         const pwx::platform::TransferProgress progress("Preparing your selection...", "Saving the current walker state.");
                         readSteps();
                         if(!save()){notice="Cannot checkpoint the walker.";return false;}
                     }
 #if PWX_WITH_WIFI_TEST
-                    if(target==pwx::platform::WalkTarget::Wireless)
+                    if(mode==pwx::platform::DepartureMode::Send)
                         return pwx::platform::sendNativeWalk(current,assets.current(),path,bytes,box,slot,route,notice,enhancements);
 #endif
                     const pwx::platform::TransferProgress progress("Preparing your stroll...", "Creating and verifying a save backup.\nSaving your Pokemon to the walker.");
@@ -586,7 +718,11 @@ int main() {
 #endif
         const auto wattsBefore=game->walkState().watts;
         bool input=false;
-        const bool menuConsumesInput=noticeWasOpen;
+        const bool menuConsumesInput=noticeWasOpen
+#if PWX_WITH_WIFI_TEST
+            ||remoteFrozen()
+#endif
+            ;
         if(!menuConsumesInput)
             while (const auto button = controller.poll()) { game->press(*button); input=true; }
         const auto now = osGetTime();

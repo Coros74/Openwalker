@@ -66,6 +66,7 @@ DepartureState DepartureExchange::tick(std::uint64_t now){
         offer_=std::move(*message);state_=DepartureState::ReviewOffer;
         // Durable prior consent applies only to the exact previously
         // prepared document, as verified by prepareWalker().
+        machine_.releaseCancelledForNewOffer(offer_->walkId);
         if(machine_.record()&&!acceptOffer(now))return fail();
     } else if(step_==Step::WaitPrepared&&message->kind==HandoffKind::Prepared&&state_!=DepartureState::ReviewCommit){
         if(!machine_.acceptPrepared(*message))return fail();

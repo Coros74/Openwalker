@@ -195,29 +195,31 @@ bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const 
     backupScreen.reset();
     (void)runSender(root,store,machine);return true;
 }
-bool runNativeRemoteHostMenu(const std::string& root){
-    const auto choice=wireless_board::choose("Wireless game saves",
-        "Keep your game save on this 3DS.\nConnect to the same Wi-Fi as your walker.",
-        {"Receive returned Pokemon","Resume interrupted departure","Resume authorized return","Back"});
+bool runNativeReceiveWalkResults(const std::string& root){
+    if(!confirm("Receive the results of a stroll.\nClose the game or emulator.\nSelect the correct game save."))return true;
+    bool open=true;
+    const auto result=runSaveSourcePicker([&](const std::string& source,
+        const std::vector<std::uint8_t>& reviewed,std::string& notice){
+        if(!nativeSaveSlot(source)){notice="Choose a .sav or numbered .sav file.";return false;}
+        open=runNativeWireless(ReceivePurpose::Return,PairSide::Receiver,[&](SecureLink& link){
+            return std::make_unique<ReturnTask>(link,root,source,reviewed);
+        });return true;
+    });return result&&open;
+}
+
+bool runNativeRemoteRecovery(const std::string& root){
+    const auto choice=wireless_board::choose("Transfer recovery",
+        "Resume a transfer that was already started.\nKeep the game or emulator closed.",
+        {"Resume interrupted departure","Resume authorized return","Back"});
     if(choice<0)return choice!=-2;
-    if(choice==1)return resumeDeparture(root);
-    if(choice==2){
-            if(!confirm("Resume a previously authorized return.\nClose the game/emulator.\nNo new return can be authorized here."))return true;
-            const std::string noSource;const std::vector<std::uint8_t> noBytes;
-            return runNativeWireless(ReceivePurpose::Return,PairSide::Receiver,[&](SecureLink& link){
-                return std::make_unique<ReturnTask>(link,root,noSource,noBytes);
-            });
-        }
-    if(choice==0){
-            if(!confirm("Receive the results of a stroll.\nClose the game or emulator.\nSelect the correct game save."))return true;
-            bool open=true;
-            const auto result=runSaveSourcePicker([&](const std::string& source,const std::vector<std::uint8_t>& reviewed,std::string& notice){
-                if(!nativeSaveSlot(source)){notice="Choose a .sav or numbered .sav file.";return false;}
-                open=runNativeWireless(ReceivePurpose::Return,PairSide::Receiver,[&](SecureLink& link){
-                    return std::make_unique<ReturnTask>(link,root,source,reviewed);
-                });return true;
-            });return result&&open;
-        }
+    if(choice==0)return resumeDeparture(root);
+    if(choice==1){
+        if(!confirm("Resume a previously authorized return.\nClose the game/emulator.\nNo new return can be authorized here."))return true;
+        const std::string noSource;const std::vector<std::uint8_t> noBytes;
+        return runNativeWireless(ReceivePurpose::Return,PairSide::Receiver,[&](SecureLink& link){
+            return std::make_unique<ReturnTask>(link,root,noSource,noBytes);
+        });
+    }
     return true;
 }
 }

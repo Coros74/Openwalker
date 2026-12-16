@@ -17,7 +17,6 @@
         <activity android:name=".LocalReturnActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <activity android:name=".BackupActivity" android:exported="false" />
         <activity android:name=".WifiWalkActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
-        <activity android:name=".WifiTestActivity" android:exported="false" />
         <service android:name=".WalkService" android:exported="false"
             android:foregroundServiceType="health" />
     </application>

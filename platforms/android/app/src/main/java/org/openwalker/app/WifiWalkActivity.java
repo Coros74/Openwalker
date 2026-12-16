@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -20,7 +22,7 @@ import java.util.Arrays;
 
 /** Foreground-only authenticated walker transfers, separate from the diagnostic. */
 public final class WifiWalkActivity extends Activity {
-    static final String RETURN="remote_return", RESULTS="remote_results";
+    static final String RETURN="remote_return", RESULTS="remote_results", HOST="game_device", TARGET="return_save";
     static final int IDLE=WalkLifecycle.IDLE, PREPARED=WalkLifecycle.PREPARED, ACTIVE=WalkLifecycle.ACTIVE,
         FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY;
     private static native int nativeState(String path);
@@ -38,6 +40,9 @@ public final class WifiWalkActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private HandlerThread thread;
     private Handler io;
+    private WifiHost host; // worker only
+    private boolean hosting;
+    private Uri target;
     private long handle; // worker only
     private WifiTestActivity.WifiAddress address; // worker only
     private volatile int epoch;
@@ -53,9 +58,18 @@ public final class WifiWalkActivity extends Activity {
         return intent;
     }
 
+    static Intent host(android.content.Context context,boolean returning,Uri target){
+        Intent intent=launch(context,returning,null).putExtra(HOST,true);
+        if(target!=null)intent.putExtra(TARGET,target.toString());
+        return intent;
+    }
+
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
         if(!WifiTestActivity.available()){finish();return;}
+        hosting=getIntent().getBooleanExtra(HOST,false);
+        String savedTarget=getIntent().getStringExtra(TARGET);
+        target=savedTarget==null?null:Uri.parse(savedTarget);
         returning=getIntent().getBooleanExtra(RETURN,false);
         results=getIntent().getStringExtra(RESULTS);
         thread=new HandlerThread("OpenWalker stroll transfer");thread.start();
@@ -71,12 +85,18 @@ public final class WifiWalkActivity extends Activity {
             }
             return insets;
         });
-        scroll.addView(shell);
-        TextView title=label(returning?"Return to your game":"Receive a walking Pokémon");title.setTextSize(24);
+        scroll.setBackgroundColor(0xffedf4f8);scroll.addView(shell);
+        String titleText=hosting?(returning?"Receive walk results":"Send Pokémon"):
+            returning?"Return to your game":"Receive a walking Pokémon";
+        TextView title=label(titleText);title.setTextSize(24);title.setTypeface(Typeface.DEFAULT_BOLD);
         shell.addView(title);
-        shell.addView(label(returning?
-            "On the 3DS, close the game or emulator and choose Receive walk results. Both devices must be on the same Wi-Fi.":
-            "On the game device, choose a Pokémon and send it over the same Wi-Fi. The game save stays on that device."));
+        String help=hosting?(returning?
+            "On the walker, select Connect and return to another device. Keep the game closed until the return finishes.":
+            "On the other device, open Connect and choose Receive Pokémon. Your game save stays on this device."):
+            returning?
+            "On the game device, close the game or emulator and choose Receive walk results. Both devices must be on the same Wi-Fi.":
+            "On the game device, choose Send Pokémon over the same Wi-Fi. The game save stays on that device.";
+        shell.addView(label(help));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);shell.addView(body);
         setContentView(scroll);
     }
@@ -107,12 +127,17 @@ public final class WifiWalkActivity extends Activity {
         if(io!=null){io.removeCallbacksAndMessages(null);io.post(this::close);}
     }
     private void close(){
+        if(host!=null){host.close();host=null;}
         if(handle!=0){nativeClose(handle);handle=0;}
         address=null;
     }
 
     private void start(){
         if(!foreground||departing)return;
+        if(!hosting&&!returning&&WifiHost.pending(this)){
+            show(snapshot("14","Finish the game-side transfer in Save & transfer before receiving a Pokémon here."));
+            return;
+        }
         // Prepared and frozen states use the same reconnect UI. They are
         // never cleared just because Android backgrounded this screen.
         stop();
@@ -126,7 +151,16 @@ public final class WifiWalkActivity extends Activity {
             if(address==null){
                 deliver(token,snapshot("9","Join the same Wi-Fi network, then try again."));return;
             }
-            handle=nativeStart(path,returning,result,address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
+            try {
+                if(hosting){
+                    host=new WifiHost(this,returning);
+                    if(returning&&target!=null)host.selectReturnTarget(target);
+                    host.start(address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
+                }else handle=nativeStart(path,returning,result,address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
+            } catch(Exception error){
+                close();
+                deliver(token,snapshot("9",error.getMessage()==null?"Could not start the transfer.":error.getMessage()));return;
+            }
             poll(token);
         });
     }
@@ -135,13 +169,19 @@ public final class WifiWalkActivity extends Activity {
     }
     private void poll(int token){
         if(token!=epoch)return;
-        if(handle==0){
+        if(host==null&&handle==0){
             deliver(token,snapshot("9","Couldn't start the transfer. Original files are preserved."));return;
         }
         if(!address.same(WifiTestActivity.wifiAddress(this))){
             close();deliver(token,snapshot("9","Wi-Fi disconnected. Reconnect on both devices to continue."));return;
         }
-        String[] next=nativeTick(handle,SystemClock.elapsedRealtime());
+        String[] next;
+        try {
+            long now=SystemClock.elapsedRealtime();
+            next=host==null?nativeTick(handle,now):host.tick(now);
+        } catch(Exception e){
+            next=snapshot("9",e.getMessage()==null?"Could not continue the transfer.":e.getMessage());
+        }
         if(next==null||next.length<5)next=snapshot("9","Couldn't verify the transfer. Reconnect to continue.");
         deliver(token,next);
         if("9".equals(next[0])||"12".equals(next[0])||"13".equals(next[0]))close();
@@ -151,12 +191,41 @@ public final class WifiWalkActivity extends Activity {
         if(foreground&&token==epoch&&!departing)show(data);
     });}
     private void accept(){
+        if(hosting&&shown!=null&&("11".equals(shown[0])||"15".equals(shown[0])))
+            show(snapshot("10","Backing up and verifying the game save. Keep the game closed."));
         int token=epoch;
-        io.post(()->{if(token==epoch&&handle!=0)nativeApprove(handle,SystemClock.elapsedRealtime());});
+        io.post(()->{
+            if(token!=epoch)return;
+            try {
+                long now=SystemClock.elapsedRealtime();
+                if(host!=null)host.approve(now);else if(handle!=0)nativeApprove(handle,now);
+            }catch(Exception e){failTransfer(token,e);}
+        });
+    }
+    private void cancelHostDeparture(){
+        if(!hosting||returning||shown==null||!"11".equals(shown[0]))return;
+        show(snapshot("10","Cancelling this departure on both devices. Keep the game closed."));
+        int token=epoch;
+        io.post(()->{
+            if(token!=epoch)return;
+            try{if(host!=null)host.cancelDeparture(SystemClock.elapsedRealtime());}
+            catch(Exception e){failTransfer(token,e);}
+        });
     }
     private void connect(String endpoint){
         int token=epoch;
-        io.post(()->{if(token==epoch&&handle!=0)nativeConnect(handle,endpoint,SystemClock.elapsedRealtime());});
+        io.post(()->{
+            if(token!=epoch)return;
+            try {
+                long now=SystemClock.elapsedRealtime();
+                if(host!=null)host.connect(endpoint,now);else if(handle!=0)nativeConnect(handle,endpoint,now);
+            }catch(Exception e){failTransfer(token,e);}
+        });
+    }
+    private void failTransfer(int token,Exception error){
+        io.removeCallbacksAndMessages(null);
+        close();
+        deliver(token,snapshot("9",error.getMessage()==null?"Could not continue the transfer.":error.getMessage()));
     }
     private void done(){
         if(departing)return;
@@ -195,18 +264,30 @@ public final class WifiWalkActivity extends Activity {
                 body.addView(button("Codes match",this::accept));
             break;
         case "10":
-            body.addView(label(returning?"Waiting for the game device to confirm and save the results.":
-                "Waiting for the game device to finish the transfer."));break;
-        case "11":
+            if(hosting) {
+                if(data[1].isEmpty())body.addView(label(returning?"Receiving and verifying the walk results.":
+                    "Exchanging your Pokémon securely. Keep the game closed."));
+            }else body.addView(label(returning?"Waiting for the game device to confirm and save the results.":
+                "Waiting for the game device to finish the transfer."));
+            break;
+        case "11": case "15":
             body.addView(label(data[4]));
-            body.addView(button(returning?"Send walk results":"Accept Pokémon",this::accept));break;
+            final boolean irreversible="15".equals(phase);
+            final String action=hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
+                irreversible?"Resume verified departure":"Commit departure"):returning?"Send walk results":"Accept Pokémon";
+            if(hosting)body.addView(label("Keep the game closed. The save will be verified before sending the confirmation."));
+            body.addView(button(action,()->{if(shown==data)accept();}));
+            if(hosting&&!returning&&!irreversible)
+                body.addView(button("Cancel departure on both devices",()->{if(shown==data)cancelHostDeparture();}));
+            break;
         case "12":
-            body.addView(label(returning?"Your Pokémon and rewards were returned to the game save.":
-                "Your Pokémon is ready for a stroll!"));
-            body.addView(button(returning?"Done":"Open walker",this::done));return;
+            body.addView(label(hosting?(returning?"Your Pokémon and rewards were saved. The return has been verified.":
+                "Pokémon sent! Your game save remains on this device."):
+                returning?"Your Pokémon and rewards were returned to the game save.":"Your Pokémon is ready for a stroll!"));
+            body.addView(button(hosting||returning?"Done":"Open walker",this::done));return;
         case "13":
-            body.addView(label("The game device cancelled the transfer."));
-            body.addView(button("Try again",this::start));break;
+            body.addView(label("The departure was cancelled. No Pokémon was removed from the game."));
+            body.addView(button(hosting?"Done":"Try again",hosting?this::done:this::start));break;
         case "9":
             body.addView(button("Reconnect",this::start));break;
         default: break;
@@ -219,17 +300,25 @@ public final class WifiWalkActivity extends Activity {
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(21)});
         field.setHint("192.168.1.23:45873");
         directDialog=new AlertDialog.Builder(this).setTitle("Receiver IP address")
-            .setMessage("Enter the address shown on the game device.")
+            .setMessage("Enter the address shown on the receiving device.")
             .setView(field).setNegativeButton("Cancel",null)
             .setPositiveButton("Connect",(dialog,which)->connect(field.getText().toString())).create();
         directDialog.setOnDismissListener(dialog->directDialog=null);directDialog.show();
     }
     private int dp(int size){return Math.round(size*getResources().getDisplayMetrics().density);}
     private TextView label(String text){
-        TextView view=new TextView(this);view.setText(text);view.setTextSize(16);view.setPadding(0,dp(6),0,dp(6));return view;
+        TextView view=new TextView(this);view.setText(text);view.setTextColor(0xff29323a);view.setTextSize(16);view.setPadding(0,dp(6),0,dp(6));return view;
     }
     private Button button(String text,Runnable action){
         Button button=new Button(this);button.setAllCaps(false);button.setText(text);
+        button.setTextColor(0xff164974);
+        GradientDrawable face=new GradientDrawable();face.setColor(0xffdceee9);
+        face.setStroke(dp(1),0xff90aeb7);face.setCornerRadius(dp(8));
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x33164974),face,null));
+        button.setMinHeight(dp(48));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.setMargins(0,dp(6),0,0);button.setLayoutParams(params);
         button.setOnClickListener(v->action.run());return button;
     }
 }

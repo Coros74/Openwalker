@@ -66,18 +66,55 @@ final class LocalSaveFile {
         }
         if(!Arrays.equals(expected,read()))throw new IOException("The exported backup could not be verified.");
     }
+    interface AuthorizeWrite { void record(String identity)throws Exception; }
+    private static String identity(FileDescriptor fd)throws Exception{
+        StructStat s=stat(fd);return s.st_dev+":"+s.st_ino;
+    }
+    boolean verifyImage(byte[] expected,String expectedIdentity)throws Exception{
+        try(ParcelFileDescriptor pfd=open("r")){
+            FileDescriptor fd=pfd.getFileDescriptor();
+            return expectedIdentity.equals(identity(fd))&&Arrays.equals(expected,read(fd));
+        }
+    }
     void commit(LocalImagePlan plan,boolean resumed)throws Exception{
+        commit(plan,resumed,null,null);
+    }
+    void commit(LocalImagePlan plan,boolean resumed,String expectedIdentity,AuthorizeWrite authorize)throws Exception{
+        String selectedIdentity;
+
         try(ParcelFileDescriptor pfd=open("rw")){
             FileDescriptor fd=pfd.getFileDescriptor();
+            selectedIdentity=identity(fd);
+            if(expectedIdentity!=null&&!expectedIdentity.equals(selectedIdentity))
+                throw new IOException("The save document changed identity; preserve the pending transaction.");
             byte[] current=read(fd);
+            if(authorize!=null&&!resumed){
+                if(!Arrays.equals(plan.before,current))throw new IOException("Save changed before write authorization.");
+                authorize.record(selectedIdentity);
+                if(!Arrays.equals(current,read(fd)))throw new IOException("The save changed while writing the journal.");
+            }
             if(!plan.committed(current)){
                 if(!(Arrays.equals(plan.before,current)||(resumed&&plan.canResume(current))))throw new IOException("The game save changed. Stop the emulator; no conflicting bytes were overwritten.");
                 // Write inactive chunk bodies first, footers last. A crash
                 // cannot invalidate the previously coherent active sector.
-                for(int[] range:plan.ranges())write(fd,plan.after,range[0],range[1]);
+                int[][] ranges=plan.ranges();
+                for(int i=0;i<2;i++)write(fd,plan.after,ranges[i][0],ranges[i][1]);
                 Os.fsync(fd);
+                byte[] staged=read(fd);
+                for(int i=0;i<2;i++)
+                    for(int j=ranges[i][0];j<ranges[i][0]+ranges[i][1];j++)
+                        if(staged[j]!=plan.after[j])throw new IOException("Could not verify the save body; footer not written.");
+                for(int i=2;i<ranges.length;i++)write(fd,plan.after,ranges[i][0],ranges[i][1]);
             }
+            // Readable after-bytes alone do not prove durability after an
+            // interrupted previous flush. Always flush before a receipt.
+            Os.fsync(fd);
+            if(!Arrays.equals(plan.after,read(fd)))throw new IOException("In-place save verification failed.");
         }
-        if(!Arrays.equals(plan.after,read()))throw new IOException("Native save readback differs; retain backup and pending transaction.");
+        try(ParcelFileDescriptor pfd=open("r")){
+            FileDescriptor fd=pfd.getFileDescriptor();
+            if(!selectedIdentity.equals(identity(fd))||!Arrays.equals(plan.after,read(fd)))
+                throw new IOException("Native save readback differs; retain backup and pending transaction.");
+        }
     }
 }

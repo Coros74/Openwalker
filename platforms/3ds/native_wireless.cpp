@@ -150,7 +150,9 @@ private:
         lastState_=stateId;lastOptions_=rows;
         selected_=rows.empty()?0:std::min(selected_,rows.size()-1);
         const auto sel=selected_;
-        wireless_board::paint(purpose_==ReceivePurpose::Walk?"Send Pokemon":"Receive walk results",
+        wireless_board::paint(purpose_==ReceivePurpose::Walk?
+            (side_==PairSide::Sender?"Send Pokemon":"Receive Pokemon"):
+            (side_==PairSide::Sender?"Send walk results":"Receive walk results"),
             details,rows,sel,wireless_board::offsetFor(sel),codeText);
     }
 };

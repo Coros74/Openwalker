@@ -219,6 +219,13 @@ std::optional<HandoffMessage> StrollHandoff::offer(){
     if(storageFailed_||side_!=PairSide::Sender||!record_||!hostPhase(record_->phase))return std::nullopt;
     offerSeen_=true;return record_->offer;
 }
+bool StrollHandoff::releaseCancelledForNewOffer(std::string_view offeredId) noexcept{
+    if(storageFailed_||side_!=PairSide::Receiver||!record_||
+       record_->phase!=HandoffPhase::WalkerCancelled||record_->offer.walkId==offeredId)return false;
+    record_.reset();
+    resetConnection();
+    return true;
+}
 std::optional<HandoffMessage> StrollHandoff::prepareWalker(const HandoffMessage& m){
     if(storageFailed_||side_!=PairSide::Receiver||m.kind!=HandoffKind::Offer||!validMessage(m))return std::nullopt;
     if(record_){

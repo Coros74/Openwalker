@@ -25,20 +25,20 @@ void* consoleInit(int screen,void*){assert(screen==GFX_BOTTOM);buffered=false;++
 int main(){
     pwx::LocalWalkRules rules;
     assert(!rules.noSleep&&!rules.uncappedXp&&!rules.walkingFriendship);
-    events={KEY_A,KEY_DDOWN,KEY_A,KEY_TOUCH,KEY_X};
+    events={KEY_A,KEY_DDOWN,KEY_A,KEY_TOUCH,KEY_Y};
     touch={21,140};
     unsigned musicPumps=0;
-    assert(chooseWalkEnhancements(rules,true,[&](bool play){assert(play);++musicPumps;})==WalkTarget::Wireless);
+    assert(chooseWalkEnhancements(rules,DepartureMode::Send,[&](bool play){assert(play);++musicPumps;}));
     assert(rules.noSleep&&rules.uncappedXp&&rules.walkingFriendship&&restores==1&&frames==4&&musicPumps==4);
-    rules={};next=0;events={KEY_X,KEY_TOUCH};touch={20,182};
-    assert(chooseWalkEnhancements(rules,false,{})==WalkTarget::Local);
+    rules={};next=0;events={KEY_X,KEY_TOUCH};touch={225,182};
+    assert(chooseWalkEnhancements(rules,DepartureMode::Local,{}));
     assert(!rules.noSleep&&!rules.uncappedXp&&!rules.walkingFriendship&&restores==2);
     next=0;events={KEY_B};
-    assert(chooseWalkEnhancements(rules,true,{})==WalkTarget::Back&&restores==3);
-    next=0;events={KEY_DDOWN,KEY_DDOWN,KEY_DDOWN,KEY_DRIGHT,KEY_A};
-    assert(chooseWalkEnhancements(rules,true,{})==WalkTarget::Wireless&&restores==4);
+    assert(!chooseWalkEnhancements(rules,DepartureMode::Send,{})&&restores==3);
+    next=0;events={KEY_DDOWN,KEY_DDOWN,KEY_DDOWN,KEY_A};
+    assert(chooseWalkEnhancements(rules,DepartureMode::Send,{})&&restores==4);
     next=0;events={KEY_DUP,KEY_A};
-    assert(chooseWalkEnhancements(rules,true,{})==WalkTarget::Back&&restores==5);
+    assert(!chooseWalkEnhancements(rules,DepartureMode::Send,{})&&restores==5);
     next=0;events={KEY_TOUCH};touch={20,225};
-    assert(chooseWalkEnhancements(rules,false,{})==WalkTarget::Back&&restores==6);
+    assert(!chooseWalkEnhancements(rules,DepartureMode::Local,{})&&restores==6);
 }

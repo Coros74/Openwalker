@@ -37,11 +37,13 @@ OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o $(BUILD)/save_manager.
 endif
 
 ifeq ($(WIFI_TEST),1)
-OBJECTS += $(BUILD)/wifi_pilot.o
+OBJECTS += $(BUILD)/wifi_pilot.o $(BUILD)/native_wireless.o $(BUILD)/native_remote_walker.o
+HOST_TLS_LIBS :=
 ifeq ($(DEMO),1)
-OBJECTS += $(BUILD)/native_wireless.o $(BUILD)/native_remote_host.o
-HOST_TLS_LIBS := $(TLS_BUILD)/libpwx_hgss_handoff.a $(TLS_BUILD)/libpwx_stroll_handoff.a
+OBJECTS += $(BUILD)/native_remote_host.o
+HOST_TLS_LIBS += $(TLS_BUILD)/libpwx_hgss_handoff.a
 endif
+HOST_TLS_LIBS += $(TLS_BUILD)/libpwx_stroll_handoff.a
 TLS_LIBS := $(HOST_TLS_LIBS) $(TLS_BUILD)/libpwx_secure_link.a \
             $(TLS_BUILD)/mbedtls/library/libmbedtls.a \
             $(TLS_BUILD)/mbedtls/library/libmbedx509.a \
@@ -79,6 +81,8 @@ $(BUILD)/save_file.o: $(HOST)/common/save_file.cpp | $(BUILD)
 $(BUILD)/save_write_plan.o: $(HOST)/common/save_write_plan.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/native_wireless.o: native_wireless.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/native_remote_walker.o: native_remote_walker.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/native_remote_host.o: native_remote_host.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@

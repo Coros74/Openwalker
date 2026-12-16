@@ -86,6 +86,9 @@ public:
     std::optional<HandoffMessage> offer();
     // Receiver accepts only a valid matching offer after local consent. A
     // new instance must not be created over an existing live walker record.
+    // Allow explicit review of a new offer after terminal cancellation.
+    // The persistence layer must retain/reject retired IDs independently.
+    bool releaseCancelledForNewOffer(std::string_view offeredId) noexcept;
     std::optional<HandoffMessage> prepareWalker(const HandoffMessage& offer);
     bool acceptPrepared(const HandoffMessage& prepared);
     // User confirmation, then irreversible durable commit intent. No

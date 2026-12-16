@@ -3,6 +3,7 @@
 #include "pwx/step_source.hpp"
 #include "pwx/hgss/routes.hpp"
 #include "local_profile.hpp"
+#include "../../../../../3ds/native_startup.hpp"
 #include "system_clock.hpp"
 #include "pwx/sound_theme.hpp"
 #include <algorithm>
@@ -37,9 +38,9 @@ struct AndroidSteps final : StepSource {
 };
 struct Runtime {
     explicit Runtime(const std::string& dir,const std::string& selectedBase,const std::string& incomingFile,bool isLocal,bool isRemote):
-        local(isLocal),remote(isRemote),store(selectedBase),base(selectedBase),root(dir),incoming(incomingFile) {}
+        local(isLocal),remote(isRemote),store(std::make_unique<platform::ProfileStore>(selectedBase)),base(selectedBase),root(dir),incoming(incomingFile) {}
     bool local,remote;
-    platform::ProfileStore store;
+    std::unique_ptr<platform::ProfileStore> store;
     std::string base,root,incoming;
     platform::LocalProfile profile;
     std::unique_ptr<WalkSession> session;
@@ -59,6 +60,7 @@ struct Runtime {
     std::array<DemoLarge,2> demoJoining{};
     DemoSmall demoRoute{};
     bool canImportDemoArt() const noexcept {
+        if(!session)return false;
         const auto view=session->view();
         return !session->transfer() && session->catalog()=="hgss" && view.trainerName=="DEMO" &&
             view.companion.species==1 && view.walkingPokemon;
@@ -129,31 +131,46 @@ struct Runtime {
         if(!checkpoint) { healthy=false; return false; }
         profile.walker=*checkpoint;
         profile.systemSteps=steps.counter.baseline();
-        healthy=store.save(profile);
+        healthy=store->save(profile);
         return healthy;
     }
     std::string init() {
         profile.seed=platform::localSeconds();
         profile.walker.rng=static_cast<std::uint32_t>(
             std::chrono::steady_clock::now().time_since_epoch().count());
-        const auto loaded=store.load(profile);
-        if(loaded==platform::LoadProfile::Invalid) return "Walker profile damaged; original files preserved.";
-        std::string demo,error;
-        if(!profile.sessionFingerprint) {
-            const auto* course=hgss::course(profile.courseId);
-            if(!course) return "Invalid demo course.";
-            demo=makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
-                hgss::selectEncounters(*course,profile.seed,profile.type1,profile.type2),
-            placeholderBackground(course->backgroundId));
+        std::string error;
+        if(!local&&!remote){
+            // Use a separate empty profile and preserve any prior demo or
+            // genuinely imported session. The legacy document is migration
+            // input only; a fresh empty walker never generates demo rewards.
+            std::string legacyDemo;
+            if(platform::profileFilePresent(base+".session.json")){
+                auto prior=profile;
+                if(store->load(prior)==platform::LoadProfile::Loaded&&!prior.sessionFingerprint){
+                    const auto* course=hgss::course(prior.courseId);
+                    if(!course)return "Invalid legacy walker course; files preserved.";
+                    legacyDemo=makeDemoSessionJson("hgss",std::to_string(course->id),course->route(),
+                        hgss::selectEncounters(*course,prior.seed,prior.type1,prior.type2),
+                        placeholderBackground(course->backgroundId));
+                }
+            }
+            auto startup=platform::openNativeWalker(base,incoming,profile,legacyDemo,error);
+            if(!startup)return error;
+            profile=std::move(startup->profile);
+            store=std::move(startup->store);
+            session=std::move(startup->session);
+        }else{
+            const auto loaded=store->load(profile);
+            if(loaded==platform::LoadProfile::Invalid)return "Walker profile damaged; original files preserved.";
+            const bool hasProfile=loaded==platform::LoadProfile::Loaded;
+            session=platform::prepareSession(profile,hasProfile,base.c_str(),
+                hasProfile&&!remote?nullptr:incoming.c_str(),false,{},error);
+            if(!session)return error;
         }
-        const bool hasProfile=loaded==platform::LoadProfile::Loaded;
-        session=platform::prepareSession(profile,hasProfile,base.c_str(),
-            hasProfile&&!remote?nullptr:incoming.c_str(),base==root+"/walker",demo,error);
-        if(!session) return error;
-        game=std::make_unique<WalkerGame>(session->view());
+        game=std::make_unique<WalkerGame>(session?session->view():platform::unregisteredNativeView());
         if(!game->restore(profile.walker)) return "Invalid walker profile.";
         game->setAudioOutput(&audio);
-        game->localReturnAvailable(local&&session->transfer().has_value());
+        game->localReturnAvailable(local&&session&&session->transfer().has_value());
         if(canImportDemoArt()){
             demoArt({},true); // identify the test companion without corrupting saved session bytes
             std::ifstream imported(base+".demo-art.txt",std::ios::binary);
@@ -213,13 +230,13 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,
     try {
         auto paths=profilePath(dir);
         if(runtime&&runtime->base==paths.base)return runtime->healthy?nullptr:env->NewStringUTF("Walker profile could not be saved.");
-        if(runtime&&runtime->session->transfer())
+        if(runtime&&runtime->session&&runtime->session->transfer())
             return env->NewStringUTF("Another linked walk is active; original files preserved.");
         auto next=std::make_unique<Runtime>(dir,paths.base,paths.incoming,paths.local,paths.remote);
         auto error=next->init();
         if(!error.empty()) return env->NewStringUTF(error.c_str());
         if(paths.local||paths.remote){
-            if(!next->session->transfer()||next->session->transfer()->walkId!=paths.id)
+            if(!next->session||!next->session->transfer()||next->session->transfer()->walkId!=paths.id)
                 return env->NewStringUTF("Walk session binding differs; original files preserved.");
         }
         runtime=std::move(next);
@@ -229,11 +246,11 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,
     }
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_activeWalk(JNIEnv*,jclass) {
-    return runtime && runtime->session->transfer().has_value();
+    return runtime && runtime->session && runtime->session->transfer().has_value();
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_launchWalker(JNIEnv* env,jclass cls,jstring directory) {
     const auto needsWalker=[] {
-        return !ready() || runtime->session->transfer().has_value();
+        return !ready() || (runtime->session&&runtime->session->transfer().has_value());
     };
     if(!directory) return JNI_TRUE;
     const auto* chars=env->GetStringUTFChars(directory,nullptr);
@@ -243,7 +260,7 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_launchWalker(JNI
         env->ReleaseStringUTFChars(directory,chars);
         chars=nullptr;
         auto paths=profilePath(dir);
-        if(!paths.local&&!paths.remote&&!runtime&&!platform::profileDataPresent(paths.base) &&
+        if(!paths.local&&!paths.remote&&!runtime&&!platform::nativeProfileDataPresent(paths.base) &&
            !platform::profileFilePresent(paths.incoming)) return JNI_FALSE;
         // Validate through the same session/checkpoint loader used on resume.
         // Invalid state belongs in WalkerActivity's error screen, never the hub.
@@ -254,6 +271,12 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_launchWalker(JNI
         return JNI_TRUE;
     }
 }
+JNIEXPORT void JNICALL Java_org_openwalker_app_NativeWalker_setReceiveAvailable(JNIEnv*,jclass,jboolean available) {
+    if(ready())runtime->game->setReceiveAvailable(available==JNI_TRUE&&!runtime->session);
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_receiveRequested(JNIEnv*,jclass) {
+    return ready()&&runtime->game->receiveRequested();
+}
 JNIEXPORT jint JNICALL Java_org_openwalker_app_NativeWalker_returnDestination(JNIEnv*,jclass) {
     if(!ready())return 0;
     auto intent=runtime->game->returnDestination();
@@ -261,16 +284,16 @@ JNIEXPORT jint JNICALL Java_org_openwalker_app_NativeWalker_returnDestination(JN
     return *intent==ReturnDestination::LocalSave?1:2;
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_remoteWalk(JNIEnv*,jclass) {
-    return ready()&&runtime->remote&&runtime->session->transfer().has_value();
+    return ready()&&runtime->remote&&runtime->session&&runtime->session->transfer().has_value();
 }
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_localReturnResult(JNIEnv* env,jclass) {
-    if(!ready()||!runtime->session->transfer()||!runtime->save())return nullptr;
+    if(!ready()||!runtime->session||!runtime->session->transfer()||!runtime->save())return nullptr;
     std::string error;auto result=makeWalkReturnResult(*runtime->session,runtime->profile.walker,
         runtime->profile.sessionFingerprint,error);
     return result?env->NewStringUTF(result->c_str()):nullptr;
 }
 JNIEXPORT jintArray JNICALL Java_org_openwalker_app_NativeWalker_journalArt(JNIEnv* env,jclass,jint kind,jint encounter,jint frame) {
-    if(!ready()||kind<0||kind>3||frame<0||frame>1||(kind==1&&(encounter<0||encounter>2)))return nullptr;
+    if(!ready()||!runtime->session||kind<0||kind>3||frame<0||frame>1||(kind==1&&(encounter<0||encounter>2)))return nullptr;
     constexpr int w=kSmallWidth,h=kSmallHeight;
     std::array<jint,w*h> pixels{};
     auto art=runtime->session->view().sprites;
@@ -307,7 +330,7 @@ JNIEXPORT jintArray JNICALL Java_org_openwalker_app_NativeWalker_journalArt(JNIE
     return result;
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_finishLocalWalk(JNIEnv* env,jclass,jstring id) {
-    if(!runtime||!runtime->session->transfer())return JNI_TRUE;
+    if(!runtime||!runtime->session||!runtime->session->transfer())return JNI_TRUE;
     if(runtime->remote)return JNI_TRUE; // An old local completion cannot clear a wireless walk.
     if(!id)return JNI_FALSE;
     const char* text=env->GetStringUTFChars(id,nullptr);
@@ -320,6 +343,7 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_finishLocalWalk(
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_refreshRemoteWalk(JNIEnv*,jclass) {
 #ifdef OW_WIFI_WALK
     if(!runtime||!runtime->remote)return JNI_TRUE;
+    if(!runtime->session||!runtime->session->transfer())return JNI_FALSE;
     try {
         auto paths=profilePath(runtime->root);
         if(paths.remote)return runtime->base==paths.base;
@@ -474,7 +498,7 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_resetCounter(JNI
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_sample(JNIEnv*,jclass,jlong total) {
     if(!ready()) return JNI_FALSE;
-    if(total<0 || total>UINT32_MAX) return JNI_TRUE;
+    if(!runtime->session||total<0||total>UINT32_MAX)return JNI_TRUE;
     runtime->time();
     runtime->steps.accept(static_cast<std::uint32_t>(total));
     runtime->game->addSteps(runtime->steps.pollSteps().value_or(0));
@@ -492,6 +516,12 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_frame(JNIEnv* en
     runtime->time();
     runtime->game->tick(static_cast<std::uint32_t>(std::clamp(elapsed,0,90000)),held);
     runtime->game->draw(runtime->framebuffer);
+    if(!runtime->session&&runtime->game->awake()&&runtime->game->screen()==Screen::Home){
+        const auto line=[](int y,const char* text){
+            runtime->framebuffer.text((kScreenWidth-Framebuffer::textWidth(text))/2,y,text);
+        };
+        line(12,"NOT LINKED");line(31,"NO POKEMON");
+    }
     std::array<jint,kScreenWidth*kScreenHeight> pixels{};
     const auto contrast=runtime->game->settings().contrast;
     const auto awake=runtime->game->awake();

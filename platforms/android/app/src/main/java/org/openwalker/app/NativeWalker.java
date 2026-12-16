@@ -8,6 +8,8 @@ final class NativeWalker {
     static native boolean launchWalker(String filesDir);
     static native boolean activeWalk();
     static native int returnDestination();
+    static native void setReceiveAvailable(boolean available);
+    static native boolean receiveRequested();
     static native boolean remoteWalk();
     static native boolean refreshRemoteWalk();
     static native String localReturnResult();

@@ -7,26 +7,33 @@ int main(int argc,char** argv){
     using namespace pwx::platform;
     using namespace pwx::platform::save_board;
     HomeMenu full(true,true);
-    assert(full.count==5&&full.action()==HomeAction::SaveManager);
-    assert(full.touch(24,40)==HomeAction::SaveManager);
-    assert(full.touch(24,108)==HomeAction::WirelessSaves);
-    assert(full.touch(24,176)==HomeAction::ImportPack);
+    assert(full.count==7&&full.action()==HomeAction::LocalStroll);
+    assert(full.touch(24,40)==HomeAction::LocalStroll);
+    assert(full.touch(24,108)==HomeAction::SendPokemon);
+    assert(full.touch(24,176)==HomeAction::ReceiveResults);
     assert(!full.touch(24,73)); // gap
     assert(!full.touch(292,189)&&full.first==1);
+    assert(full.touch(24,176)==HomeAction::Recovery);
+    assert(!full.touch(292,189)&&full.first==2);
+    assert(full.touch(24,176)==HomeAction::ImportPack);
+    assert(!full.touch(292,189)&&full.first==3);
     assert(full.touch(24,176)==HomeAction::Case);
-    assert(!full.touch(292,189)&&full.first==2);
+    assert(!full.touch(292,189)&&full.first==4);
     assert(full.touch(24,176)==HomeAction::Exit);
-    assert(!full.touch(292,189)&&full.first==2);
-    assert(!full.touch(292,30)&&full.first==1);
+    assert(!full.touch(292,189)&&full.first==4);
+    assert(!full.touch(292,30)&&full.first==3);
     assert(!full.touch(292,57)&&full.first==0);
     assert(!full.touch(220,224));
     while(full.selected>0)full.move(-1);
-    assert(full.action()==HomeAction::SaveManager);
+    assert(full.action()==HomeAction::LocalStroll);
+    full.move(1);assert(full.action()==HomeAction::SendPokemon);
+    full.move(1);assert(full.action()==HomeAction::ReceiveResults);
+    full.move(1);assert(full.action()==HomeAction::Recovery&&full.first==1);
     for(int i=0;i<12;++i)full.move(1);
-    assert(full.action()==HomeAction::Exit&&full.first==2);
+    assert(full.action()==HomeAction::Exit&&full.first==4);
     for(int i=0;i<12;++i)full.move(-1);
-    assert(full.action()==HomeAction::SaveManager&&full.first==0);
-    assert(!full.touch(70,224)&&full.action()==HomeAction::SaveManager);
+    assert(full.action()==HomeAction::LocalStroll&&full.first==0);
+    assert(!full.touch(70,224)&&full.action()==HomeAction::LocalStroll);
 
     HomeMenu minimal(false,false);
     assert(minimal.count==3&&minimal.maxFirst()==0);
@@ -34,8 +41,11 @@ int main(int argc,char** argv){
     assert(minimal.touch(24,108)==HomeAction::Case);
     assert(minimal.touch(24,176)==HomeAction::Exit);
     assert(!minimal.touch(292,189)&&minimal.first==0);
-    HomeMenu local(true,false);assert(local.count==4);
-    HomeMenu wireless(false,true);assert(wireless.count==3);
+    HomeMenu local(true,false);assert(local.count==5);
+    assert(local.touch(24,40)==HomeAction::LocalStroll);
+    assert(local.touch(24,108)==HomeAction::Recovery);
+    assert(local.touch(24,176)==HomeAction::ImportPack);
+    HomeMenu wireless(false,true);assert(wireless.count==4&&wireless.action()==HomeAction::Recovery);
 
     std::vector<std::uint8_t> bytes(320*240*3+2,0xCE);
     Canvas display{bytes.data()+1,320,240};

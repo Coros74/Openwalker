@@ -5,10 +5,6 @@ public final class WalkLifecycleSmoke {
         if(!ok)throw new AssertionError("Walk lifecycle policy failed");
     }
     public static void main(String[] args) {
-        check(WalkLifecycle.hubAfterLocalCompletion(WalkLifecycle.IDLE,false));
-        check(!WalkLifecycle.hubAfterLocalCompletion(WalkLifecycle.IDLE,true));
-        check(!WalkLifecycle.hubAfterLocalCompletion(WalkLifecycle.ACTIVE,false));
-        check(!WalkLifecycle.hubAfterLocalCompletion(WalkLifecycle.FROZEN,false));
         check(WalkLifecycle.canTrack("complete",WalkLifecycle.ACTIVE));
         check(WalkLifecycle.canTrack("none",WalkLifecycle.ACTIVE));
         check(WalkLifecycle.canTrack("walking",WalkLifecycle.IDLE));

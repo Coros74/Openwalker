@@ -10,7 +10,7 @@ g++ -O1 -std=c++17 -Wall -Wextra -Wpedantic -shared -fPIC \
     -Icore/include -Icontent/hgss/include -Iplatforms/common -Ihost/include \
     "$src/cpp/walker_jni.cpp" "$src/cpp/save_preview_jni.cpp" "$src/cpp/save_transaction_jni.cpp" host/hgss/save_preview.cpp \
     core/src/*.cpp content/hgss/src/*.cpp \
-    platforms/common/local_profile.cpp -o "$tmp/libopenwalker.so"
+    platforms/common/local_profile.cpp platforms/3ds/native_startup.cpp -o "$tmp/libopenwalker.so"
 javac -d "$tmp" "$src/java/org/openwalker/app/NativeWalker.java" "$test/AndroidSmoke.java"
 javac -d "$tmp" "$src/java/org/openwalker/app/AssetArchive.java" "$test/AssetArchiveSmoke.java"
 java -cp "$tmp" org.openwalker.app.AssetArchiveSmoke
@@ -28,13 +28,20 @@ g++ -std=c++17 -Icore/include -Iplatforms/common -Icontent/hgss/include "$test/v
     -L"$tmp" -lopenwalker -Wl,-rpath,"$tmp" -o "$tmp/verify"
 mkdir "$tmp/profile"
 java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.AndroidSmoke "$tmp/profile"
-"$tmp/verify" "$tmp/profile" 40
+"$tmp/verify" "$tmp/profile" verify-idle
 java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.AndroidSmoke "$tmp/profile" resume
-"$tmp/verify" "$tmp/profile" 60
-mkdir "$tmp/encounter-profile"
-"$tmp/verify" "$tmp/encounter-profile" prepare-encounter
-java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.EncounterArtSmoke "$tmp/encounter-profile"
-"$tmp/verify" "$tmp/encounter-profile" verify-encounter
+"$tmp/verify" "$tmp/profile" verify-idle
+mkdir "$tmp/legacy-profile" "$tmp/changed-cache"
+"$tmp/verify" "$tmp/legacy-profile" prepare-legacy
+"$tmp/verify" "$tmp/changed-cache" prepare-legacy
+printf ' ' >> "$tmp/changed-cache/walker.session.json"
+cp "$tmp/legacy-profile/walker.session.json" "$tmp/legacy.before"
+cp "$tmp/changed-cache/walker.session.json" "$tmp/changed.before"
+java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.AndroidSmoke "$tmp/legacy-profile" resume
+java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.AndroidSmoke "$tmp/changed-cache" reject
+"$tmp/verify" "$tmp/legacy-profile" verify-idle
+cmp "$tmp/legacy.before" "$tmp/legacy-profile/walker.session.json"
+cmp "$tmp/changed.before" "$tmp/changed-cache/walker.session.json"
 javac -d "$tmp" "$src/java/org/openwalker/app/SavePreviewNative.java" "$test/SavePreviewSmoke.java"
 java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.SavePreviewSmoke
 python3 tests/check_native_save_preview.py java -Djava.library.path="$tmp" -cp "$tmp" org.openwalker.app.SavePreviewSmoke
@@ -88,7 +95,7 @@ launch demo demo
 launch bound bound
 launch bound bound
 launch bad bad
-echo "Android launch policy passed: fresh/demo hub, active walk resume, and protected damaged profile."
+echo "Android launch policy passed: idle Save Manager access, active walk resume, and protected damaged profile."
 
 # Device-local image plan and actual native bound profile activation/restart.
 javac -cp "$tmp:$jsonjar" -d "$tmp" "$src/java/org/openwalker/app/LocalImagePlan.java" "$src/java/org/openwalker/app/LocalBackupStore.java" "$src/java/org/openwalker/app/NativeSaveTransaction.java" "$test/LocalImagePlanSmoke.java" "$test/LocalBackupStoreSmoke.java" "$test/NativeLocalWalkSmoke.java"

@@ -80,6 +80,14 @@ int main(int argc,char** argv) {
     check(g->screen()==Screen::ReturnPending && !g->returnDestination(),"demo has no return intent");
     g->press(Button::Confirm);
     check(g->screen()==Screen::ReturnMenu && g->walkingPokemon(),"cancel keeps demo companion");
+    auto receiver=std::make_unique<WalkerGame>(demo->view());
+    receiver->setReceiveAvailable(true);
+    receiver->press(Button::Confirm);receiver->press(Button::Confirm);
+    check(receiver->screen()==Screen::ConnectMenu&&!receiver->receiveRequested(),"receive is explicit");
+    receiver->press(Button::Right);receiver->press(Button::Confirm);
+    check(receiver->receiveRequested()&&!receiver->returnDestination(),"unbound walker requests receipt, not return");
+    receiver->press(Button::Confirm);
+    check(receiver->screen()==Screen::ConnectMenu&&!receiver->receiveRequested(),"back cancels receipt request");
     auto insert=doc.rfind('}');
     check(insert!=std::string::npos,"fixture JSON");
     doc.insert(insert,",\"transfer\":{\"schema\":1,\"walk_id\":\"0123456789abcdef0123456789abcdef\","
@@ -94,6 +102,7 @@ int main(int argc,char** argv) {
     walker->tick(kWakeDisplayMs);
     check(!walker->awake(),"legacy activated walk still sleeps");
     check(walker->restore(*checkpoint),"restore authentic activated profile");
+    walker->setReceiveAvailable(true);
     openReturn(*walker);
     walker->press(Button::Confirm);
     check(walker->returnDestination()==ReturnDestination::LocalSave && !walker->outgoingPeer(),

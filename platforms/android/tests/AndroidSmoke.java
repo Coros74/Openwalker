@@ -2,18 +2,13 @@ package org.openwalker.app;
 public class AndroidSmoke {
     static void check(boolean condition) { if (!condition) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
-        String error=NativeWalker.init(args[0]); if(error!=null) throw new AssertionError(error);
-        if (args.length > 1) {
-            int[] restoredPixels=new int[96*64];
-            check(NativeWalker.frame(0,false,restoredPixels));
-            check(restoredPixels[32]==0xff273027); // retained all-ink synthetic demo art
-            check(NativeWalker.resetCounter());
-            check(NativeWalker.sample(5000));
-            check(NativeWalker.sample(5020));
-            check(NativeWalker.save());
-            System.out.println("Host JNI profile restart smoke passed");
-            return;
-        }
+        String error=NativeWalker.init(args[0]);
+        if(args.length>1&&"reject".equals(args[1])){check(error!=null);return;}
+        if(error!=null)throw new AssertionError(error);
+        check(!NativeWalker.activeWalk());
+        check(!NativeWalker.canImportDemoArt()&&NativeWalker.demoBackgroundId()==0);
+        check(NativeWalker.localReturnResult()==null&&!NativeWalker.receiveRequested());
+        check(!java.nio.file.Files.exists(java.nio.file.Path.of(args[0],"walker.idle.session.json")));
         check(NativeWalker.resetCounter());
         check(NativeWalker.sample(1000));
         check(NativeWalker.sample(1020));
@@ -37,63 +32,19 @@ public class AndroidSmoke {
         check(NativeWalker.theme(null,true)==null);
         check(NativeWalker.frame(0,false,pixels));
         check(pixels[6*96+7]==before);
-        check(NativeWalker.canImportDemoArt());
-        int[] defaultArt=pixels.clone();
-        check(NativeWalker.demoBackgroundId()==1); // Refreshing Field uses variant 1
-        byte[] route="3".repeat(768).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        check(NativeWalker.demoRouteArt(route,false)==null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(java.util.Arrays.equals(defaultArt,pixels));
-        check(NativeWalker.demoRouteArt(route,true)==null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(pixels[24*96]==0xff273027); // route begins at (0, 24)
-        route[0]='x';
-        check(NativeWalker.demoRouteArt(route,true)!=null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(pixels[24*96]==0xff273027);
-        check(NativeWalker.demoRouteArt(null,true)==null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(java.util.Arrays.equals(defaultArt,pixels));
-        byte[] art="3".repeat(7680).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        check(NativeWalker.demoArt(art,false)==null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(java.util.Arrays.equals(defaultArt,pixels));
-        check(NativeWalker.demoArt(art,true)==null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(!java.util.Arrays.equals(defaultArt,pixels));
-        int[] importedArt=pixels.clone();
-        art[0]='x';
-        check(NativeWalker.demoArt(art,true)!=null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(java.util.Arrays.equals(importedArt,pixels));
-        check(NativeWalker.demoArt(null,true)==null);
-        check(NativeWalker.frame(0,false,pixels));
-        check(java.util.Arrays.equals(defaultArt,pixels));
-
-        // Reproduce the real folder picker regression: while the Activity
-        // was outside the app, the original LCD timer could expire. A
-        // validated live import must wake and redraw without restarting.
-        check(NativeWalker.frame(90000,false,pixels));
-        check(!NativeWalker.awake());
-        check(java.util.Arrays.stream(pixels).distinct().count()==1);
-        art[0]='3';
-        check(NativeWalker.demoArt(art,false)==null);
-        check(!NativeWalker.awake()); // validation is not an interaction
-        art[0]='x';
-        check(NativeWalker.demoArt(art,true)!=null);
-        check(!NativeWalker.awake()); // invalid import must not change state
-        art[0]='3';
-        check(NativeWalker.demoArt(art,true)==null);
-        check(NativeWalker.awake());
-        check(NativeWalker.frame(0,false,pixels));
-        check(java.util.Arrays.stream(pixels).distinct().count()>1);
-        check(NativeWalker.frame(89999,false,pixels));
-        check(NativeWalker.awake());
-        check(NativeWalker.frame(1,false,pixels));
-        check(!NativeWalker.awake());
-        check(NativeWalker.demoArt(null,true)==null);
-        check(NativeWalker.frame(0,false,pixels) && NativeWalker.awake());
-        check(java.util.Arrays.stream(pixels).distinct().count()>1);
+        // Reach the actual incoming-transfer request through the three-button
+        // LCD menu; an unlinked device cannot create its own return rewards.
+        NativeWalker.setReceiveAvailable(true);
+        check(NativeWalker.press(1)); // Home -> main menu, Connect highlighted
+        check(NativeWalker.press(1)); // Connect
+        check(NativeWalker.press(2)); // Receive Pokémon
+        check(NativeWalker.press(1));
+        check(NativeWalker.receiveRequested()&&NativeWalker.returnDestination()==0);
+        check(NativeWalker.press(1)&&!NativeWalker.receiveRequested());
+        check(NativeWalker.press(2)&&NativeWalker.press(1)); // Back to main menu
+        check(NativeWalker.press(0)&&NativeWalker.press(0)&&NativeWalker.press(0)); // Home LCD
+        // Native press/sensor/save calls above may never award idle rewards.
+        check(NativeWalker.localReturnResult()==null);
 
         // Settings import/reset also refreshes only after successful apply.
         check(NativeWalker.frame(90000,false,pixels) && !NativeWalker.awake());
@@ -104,13 +55,8 @@ public class AndroidSmoke {
         check(NativeWalker.frame(0,false,pixels));
         check(pixels[6*96+7]!=before);
         check(NativeWalker.theme(null,true)==null && NativeWalker.awake());
-        check(NativeWalker.canSetDemoNoSleep());
-        check(!NativeWalker.noSleep());
-        check(NativeWalker.demoNoSleep(true));
-        check(NativeWalker.frame(90000,false,pixels));
-        check(NativeWalker.awake() && NativeWalker.noSleep());
-        check(NativeWalker.demoNoSleep(false));
-        check(!NativeWalker.noSleep());
+        check(!NativeWalker.canSetDemoNoSleep());
+        check(!NativeWalker.noSleep()&&!NativeWalker.demoNoSleep(true));
         check(NativeWalker.press(1));
         check(NativeWalker.takeSound()>0);
         check(NativeWalker.tone(3).length==800);
@@ -133,9 +79,6 @@ public class AndroidSmoke {
         check(!NativeWalker.awake());
         check(NativeWalker.frame(1,true,pixels));
         check(NativeWalker.awake());
-        // Simulate the Activity's atomic local-art persistence for the restart.
-        java.nio.file.Files.writeString(java.nio.file.Path.of(args[0],"walker.demo-art.txt"),"3".repeat(7680));
-        System.out.println("Host JNI step/render/audio/wake/demo-art smoke passed");
+        System.out.println("Host JNI empty walker, Receive Pokémon, theme, audio and wake smoke passed");
     }
 }
-

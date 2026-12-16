@@ -25,9 +25,14 @@ final class LocalWalkJournal {
     private final AtomicFile journal;
     private final File root;
     private JSONObject record;
+    private final boolean hosted;
     LocalWalkJournal(Context context)throws Exception{
-        this.context=context.getApplicationContext();root=new File(context.getFilesDir(),"local-walks");
-        journal=new AtomicFile(new File(context.getFilesDir(),"local-walk.json"));
+        this(context,false);
+    }
+    LocalWalkJournal(Context context,boolean hosted)throws Exception{
+        this.hosted=hosted;
+        this.context=context.getApplicationContext();root=new File(context.getFilesDir(),hosted?"wifi-host-walks":"local-walks");
+        journal=new AtomicFile(new File(context.getFilesDir(),hosted?"wifi-host.json":"local-walk.json"));
         synchronized(LOCK){reload();}
     }
     private void reload()throws Exception{
@@ -116,7 +121,7 @@ final class LocalWalkJournal {
         write("binding.bin",prepared[1]);write("session.json",document);
         record.put("binding_hash",hash(prepared[1])).put("session_hash",hash(document));
         persist();
-        resume();
+        if(!hosted)resume();
         }
     }
     private byte[] verified(String name,String expected,int limit)throws Exception{
@@ -125,6 +130,16 @@ final class LocalWalkJournal {
         return data;
     }
     private byte[] bindingBytes()throws Exception{return verified("binding.bin",record.getString("binding_hash"),187);}
+    String departedHash()throws Exception{return record.getString("departed");}
+    boolean verifyHostedDeparture()throws Exception{
+        synchronized(LOCK){
+            reload();
+            if(!hosted||!walking())return false;
+            byte[] expected=verified("departure-after.sav",departedHash(),LocalImagePlan.SIZE);
+            return source().verifyImage(expected,record.getString("departure_identity"));
+        }
+    }
+    boolean cancelled(){return record!=null&&record.optBoolean("cancelled");}
     byte[] session()throws Exception{return verified("session.json",record.getString("session_hash"),128*1024);}
     private LocalSaveFile source()throws Exception{return new LocalSaveFile(context.getContentResolver(),Uri.parse(record.getString("source")));}
     private LocalSaveFile saveAt(Uri uri)throws Exception{return new LocalSaveFile(context.getContentResolver(),uri);}
@@ -148,10 +163,19 @@ final class LocalWalkJournal {
             persist();
         }
         boolean attempted=record.optBoolean(prefix+"_attempted");
-        record.put(prefix+"_attempted",true);persist();
         // Older pending journals always returned to the departure source.
         LocalSaveFile target=departure?source():saveAt(Uri.parse(record.optString("return_target",record.getString("source"))));
-        target.commit(new LocalImagePlan(before,after),attempted);
+        LocalImagePlan plan=new LocalImagePlan(before,after);
+        if(hosted){
+            String identity=record.optString(prefix+"_identity","");
+            if(attempted&&identity.isEmpty())throw new IOException("Missing recorded save document identity.");
+            target.commit(plan,attempted,attempted?identity:null,verifiedIdentity->{
+                record.put(prefix+"_identity",verifiedIdentity).put(prefix+"_attempted",true);persist();
+            });
+        }else{
+            record.put(prefix+"_attempted",true);persist();
+            target.commit(plan,attempted);
+        }
         record.put("phase",departure?"walking":"complete");persist();
         }
     }
@@ -257,6 +281,7 @@ final class LocalWalkJournal {
     // It is only published after a verified departure receipt.
     void activateMarker()throws Exception{
         synchronized(LOCK){reload();
+        if(hosted)throw new IllegalStateException("Wireless host cannot activate this device as walker.");
         if(!walking())throw new IOException("Local departure not committed.");
         session();bindingBytes();
         atomic(new File(context.getFilesDir(),"active-local-walk"),id().getBytes(StandardCharsets.US_ASCII));

@@ -6,9 +6,9 @@
 
 namespace pwx::platform {
 
-enum class WalkTarget { Back, Local, Wireless };
+enum class DepartureMode { Local, Send };
 
-inline WalkTarget chooseWalkEnhancements(LocalWalkRules& rules,bool wireless,
+inline bool chooseWalkEnhancements(LocalWalkRules& rules,DepartureMode mode,
                                          const std::function<void(bool)>& pumpMusic) {
     using namespace save_board;
     struct BottomGraphics {
@@ -19,9 +19,8 @@ inline WalkTarget chooseWalkEnhancements(LocalWalkRules& rules,bool wireless,
         ~BottomGraphics(){consoleInit(GFX_BOTTOM,nullptr);}
     } bottom;
     unsigned focus=0;
-    // All choices, including the departure destination and Back, can be
-    // reached with the D-pad and A; Y/X remain optional shortcuts.
-    const unsigned back=wireless?5:4;
+    // The lower home menu already chose where the stroll will run.
+    constexpr unsigned back=4;
     const unsigned last=back;
     const std::array<bool*,3> flags{{&rules.noSleep,&rules.uncappedXp,&rules.walkingFriendship}};
     const std::array<const char*,3> names{{"NO SLEEP","UNCAPPED EXPERIENCE","WALKING FRIENDSHIP"}};
@@ -29,18 +28,14 @@ inline WalkTarget chooseWalkEnhancements(LocalWalkRules& rules,bool wireless,
     while(aptMainLoop()){
         hidScanInput();
         const auto keys=hidKeysDown();
-        if(keys&(KEY_START|KEY_B))return WalkTarget::Back;
-        if(keys&KEY_Y)return WalkTarget::Local;
-        if(wireless&&(keys&KEY_X))return WalkTarget::Wireless;
+        if(keys&(KEY_START|KEY_B))return false;
+        if(keys&KEY_Y)return true;
         if(keys&KEY_DUP)focus=(focus+last)%(last+1);
         if(keys&KEY_DDOWN)focus=(focus+1)%(last+1);
-        if(wireless&&focus==3&&(keys&KEY_DRIGHT))focus=4;
-        if(wireless&&focus==4&&(keys&KEY_DLEFT))focus=3;
         if(keys&KEY_A){
             if(focus<3)*flags[focus]=!*flags[focus];
-            else if(focus==3)return WalkTarget::Local;
-            else if(focus==back)return WalkTarget::Back;
-            else if(wireless)return WalkTarget::Wireless;
+            else if(focus==3)return true;
+            else if(focus==back)return false;
         }
         if(keys&KEY_TOUCH){
             touchPosition t{};hidTouchRead(&t);
@@ -50,11 +45,8 @@ inline WalkTarget chooseWalkEnhancements(LocalWalkRules& rules,bool wireless,
                     focus=n;*flags[n]=!*flags[n];break;
                 }
             }
-            if(t.py>=180&&t.py<216){
-                if(t.px>=12&&t.px<154)return WalkTarget::Local;
-                if(wireless&&t.px>=166&&t.px<308)return WalkTarget::Wireless;
-            }
-            if(t.py>=219&&t.py<239&&t.px>=12&&t.px<308)return WalkTarget::Back;
+            if(t.py>=180&&t.py<216&&t.px>=12&&t.px<308)return true;
+            if(t.py>=219&&t.py<239&&t.px>=12&&t.px<308)return false;
         }
         if(pumpMusic)pumpMusic(true);
         u16 h=0,w=0;
@@ -73,20 +65,16 @@ inline WalkTarget chooseWalkEnhancements(LocalWalkRules& rules,bool wireless,
                 canvas.text(22,y+22,hints[n],1,ink);
                 canvas.text(262,y+12,*flags[n]?"ON":"OFF",2,ink);
             }
-            canvas.rect(12,180,142,36,focus==3?gold:navy);
-            canvas.rect(14,182,138,32,pale);
-            canvas.text(45,193,"THIS 3DS",2,ink);
-            if(wireless){
-                canvas.rect(166,180,142,36,focus==4?gold:navy);
-                canvas.rect(168,182,138,32,pale);
-                canvas.text(208,193,"WI-FI",2,ink);
-            }
+            canvas.rect(12,180,296,36,focus==3?gold:navy);
+            canvas.rect(14,182,292,32,pale);
+            if(mode==DepartureMode::Send)canvas.text(94,193,"SEND OVER WI-FI",2,ink);
+            else canvas.text(107,193,"START STROLL",2,ink);
             canvas.rect(12,219,296,20,focus==back?gold:navy);
             canvas.text(144,224,"BACK",2,focus==back?ink:white);
         }
         gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
     }
-    return WalkTarget::Back;
+    return false;
 }
 
 } // namespace pwx::platform
