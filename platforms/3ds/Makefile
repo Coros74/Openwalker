@@ -37,7 +37,7 @@ OBJECTS += $(BUILD)/refreshing_field.o $(BUILD)/courses.o $(BUILD)/save_manager.
 endif
 
 ifeq ($(WIFI_TEST),1)
-OBJECTS += $(BUILD)/wifi_pilot.o $(BUILD)/native_wireless.o $(BUILD)/native_remote_walker.o
+OBJECTS += $(BUILD)/wifi_pilot.o $(BUILD)/native_wireless.o $(BUILD)/native_remote_walker.o $(BUILD)/native_uds.o $(BUILD)/reliable_datagram.o
 HOST_TLS_LIBS :=
 ifeq ($(DEMO),1)
 OBJECTS += $(BUILD)/native_remote_host.o
@@ -80,6 +80,8 @@ $(BUILD)/save_file.o: $(HOST)/common/save_file.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -fexceptions -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/save_write_plan.o: $(HOST)/common/save_write_plan.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
+$(BUILD)/native_uds.o: native_uds.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/native_wireless.o: native_wireless.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/native_remote_walker.o: native_remote_walker.cpp | $(BUILD)
@@ -111,8 +113,8 @@ $(TARGET).3dsx: $(TARGET).elf $(TARGET).smdh
 	$(THREEDSXTOOL) $< $@ --smdh=$(TARGET).smdh
 $(ASSETS)/wifi.rsf: packaging/app.rsf
 	mkdir -p $(ASSETS)
-	awk '/^   - ptm:u$$/ {print; print "   - soc:U"; print "   - ps:ps"; next} \
-	     /^  Dependency:$$/ {print; print "    socket: 0x0004013000002e02"; print "    ps: 0x0004013000003102"; next} \
+	awk '/^   - ptm:u$$/ {print; print "   - soc:U"; print "   - ps:ps"; print "   - ndm:u"; print "   - nwm::UDS"; next} \
+	     /^  Dependency:$$/ {print; print "    socket: 0x0004013000002e02"; print "    ps: 0x0004013000003102"; print "    ndm: 0x0004013000002b02"; print "    nwm: 0x0004013000002d02"; next} \
 	     {print}' $< > $@
 $(TARGET).cia: $(TARGET).elf $(TARGET).smdh $(ASSETS)/banner.bnr $(APP_RSF)
 	$(MAKEROM) -f cia -target t -exefslogo -o $@ -elf $(TARGET).elf -rsf $(APP_RSF) -icon $(TARGET).smdh -banner $(ASSETS)/banner.bnr -major $(VERSION_MAJOR) -minor $(VERSION_MINOR) -micro $(VERSION_MICRO)

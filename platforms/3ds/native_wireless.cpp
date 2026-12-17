@@ -1,6 +1,7 @@
 #include "native_wireless.hpp"
 #include "wireless_board.hpp"
 #include "wifi_network.hpp"
+#include "native_uds.hpp"
 #include "pwx/transport/connection_pilot.hpp"
 #include <3ds.h>
 #include <algorithm>
@@ -17,7 +18,7 @@ std::uint64_t nowMs(){
 }
 class WirelessScreen {
 public:
-    WirelessScreen(ReceivePurpose p,PairSide s,const NativeWirelessFactory& f):purpose_(p),side_(s),factory_(f){}
+    WirelessScreen(ReceivePurpose p,PairSide s,const NativeWirelessFactory& f,bool local):purpose_(p),side_(s),factory_(f),local_(local){}
     ~WirelessScreen(){stop();}
     bool run(){
         aptHookCookie hook{};
@@ -37,7 +38,7 @@ public:
             if(keys&KEY_START){appOpen=false;break;}
             if((keys&KEY_B)&&(!task_||task_->mayLeave()))break;
             auto now=nowMs();
-            const auto stateId=task_?100:pilot_?static_cast<int>(pilot_->state()):-1;
+            const auto stateId=screenState();
             const auto choices=options();
             const bool same=stateId==lastState_&&choices==lastOptions_;
             if(!same)selected_=0;
@@ -67,7 +68,8 @@ public:
                         if(!task_){stop();error_="Cannot start transfer. No new save changes made.";}
                     }else if(state==PilotState::Browsing)updateCandidates(now);
                 }
-            }else if(choice==0)start();
+            }else if(local_&&localActive_)localTick(now,choice);
+            else if(choice==0)start();
             render();
         }
         if(!aptMainLoop())appOpen=false;
@@ -75,13 +77,57 @@ public:
     }
 private:
     ReceivePurpose purpose_;PairSide side_;const NativeWirelessFactory& factory_;
-    ThreeDSWifi wifi_;std::unique_ptr<ConnectionPilot> pilot_;
+    const bool local_;
+    ThreeDSWifi wifi_;NativeUds uds_;std::unique_ptr<ConnectionPilot> pilot_;
+    bool localActive_=false,localJoining_=false;
+    std::uint64_t localStart_=0,lastScan_=0;
+    std::vector<LocalWirelessPeer> localPeers_;
     std::unique_ptr<NativeWirelessTask> task_;
     std::vector<Candidate> shown_;std::size_t selected_=0;
     std::string error_;std::vector<std::string> lastOptions_;int lastState_=-2;bool suspended_=false,keyboard_=false;
-    void stop(){task_.reset();pilot_.reset();wifi_.close();shown_.clear();selected_=0;}
+    int screenState()const{
+        if(task_)return 100;
+        if(pilot_)return static_cast<int>(pilot_->state());
+        if(localActive_)return localJoining_?-4:side_==PairSide::Receiver?-3:-5;
+        return -1;
+    }
+    void stop(){
+        task_.reset();pilot_.reset();wifi_.close();uds_.close();shown_.clear();localPeers_.clear();
+        localActive_=localJoining_=false;lastScan_=0;selected_=0;
+    }
+    void startLocalLink(std::unique_ptr<ByteStream> stream,std::uint64_t now){
+        if(!stream)return;
+        pilot_=std::make_unique<ConnectionPilot>(purpose_);
+        pilot_->startConnected(std::move(stream),side_,now);
+    }
+    void localTick(std::uint64_t now,int choice){
+        if(now<localStart_||now-localStart_>=(localJoining_?20000:120000)){
+            error_="Local wireless timed out. Try again.";uds_.close();localActive_=false;return;
+        }
+        if(side_==PairSide::Receiver||localJoining_){
+            startLocalLink(uds_.accept(),now);
+        }else if(choice>=0&&std::size_t(choice)<localPeers_.size()){
+            localJoining_=true;localStart_=now;
+            wireless_board::paint("Local wireless","Connecting to the selected 3DS...",{},0);
+            startLocalLink(uds_.join(localPeers_[choice]),nowMs());
+        }else if(!lastScan_||now-lastScan_>=1800){
+            lastScan_=now;
+            // UDS scanning is synchronous. Paint a live status before IPC.
+            wireless_board::paint("Local wireless","Searching for nearby 3DS receivers...",{"Disconnect / Back"},0);
+            if(!uds_.scan(localPeers_)){error_=uds_.error();localActive_=false;return;}
+            lastScan_=nowMs();
+            // Render preserves the selected label only if still present.
+        }
+        if(!uds_.error().empty()&&!pilot_){error_=uds_.error();localActive_=false;}
+    }
     void start(){
         stop();error_.clear();
+        if(local_){
+            wireless_board::paint("Local wireless","Starting local wireless...",{},0);
+            localActive_=uds_.open(purpose_,side_==PairSide::Receiver);
+            if(!localActive_)error_=uds_.error();
+            localStart_=nowMs();return;
+        }
         if(!wifi_.open()){error_="Could not start 3DS Wi-Fi.";return;}
         const auto a=wifi_.address();
         if(!a){wifi_.close();error_="Connect to Wi-Fi in System Settings.";return;}
@@ -106,6 +152,9 @@ private:
         std::vector<std::string> rows;
         if(task_){
             for(const auto& action:task_->actions())rows.push_back(action.first);
+        }else if(localActive_&&!pilot_){
+            if(side_==PairSide::Sender&&!localJoining_)
+                for(const auto& peer:localPeers_)rows.push_back(peer.alias);
         }else if(!pilot_||pilot_->state()==PilotState::Error)rows.push_back("Retry");
         else if(pilot_->state()==PilotState::Browsing){
             for(const auto& c:shown_){
@@ -120,7 +169,12 @@ private:
     void render(){
         std::string details,codeText;
         if(task_)details=task_->display();
-        else if(!pilot_)details=error_;
+        else if(!pilot_){
+            if(localActive_)details=localJoining_?"Connecting to a nearby 3DS...":
+                side_==PairSide::Receiver?"Waiting for a nearby 3DS sender.\n"+uds_.alias():
+                "Choose a nearby 3DS receiver. No router is needed.";
+            else details=error_;
+        }
         else{
             const auto state=pilot_->state();details=pilot_->message();
             if(state==PilotState::ReceiveWaiting){
@@ -134,9 +188,9 @@ private:
             }
         }
         const auto rows=options();
-        const auto stateId=task_?100:pilot_?static_cast<int>(pilot_->state()):-1;
+        const auto stateId=screenState();
         if(stateId!=lastState_||rows!=lastOptions_){
-            const bool browsing=pilot_&&!task_&&pilot_->state()==PilotState::Browsing;
+            const bool browsing=!task_&&((pilot_&&pilot_->state()==PilotState::Browsing)||(!pilot_&&localActive_&&!localJoining_&&side_==PairSide::Sender));
             std::optional<std::string> previous;
             if(browsing&&stateId==lastState_&&selected_<lastOptions_.size())previous=lastOptions_[selected_];
             selected_=(task_&&!task_->actions().empty()&&task_->mayLeave())||
@@ -144,7 +198,7 @@ private:
             if(previous){
                 const auto it=std::find(rows.begin(),rows.end(),*previous);
                 if(it!=rows.end())selected_=it-rows.begin();
-                else selected_=rows.size()-2; // disappeared: select direct IP, not a different peer
+                else selected_=local_?rows.size()-1:rows.size()-2; // disappeared: never select a different receiver
             }
         }
         lastState_=stateId;lastOptions_=rows;
@@ -158,6 +212,10 @@ private:
 };
 }
 bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,const NativeWirelessFactory& factory){
-    return WirelessScreen(purpose,side,factory).run();
+    const auto choice=wireless_board::choose("Connection method",
+        "Wi-Fi works across platforms. Local wireless connects two 3DS devices without a router.",
+        {"Wi-Fi","Local wireless (3DS)","Back"});
+    if(choice<0||choice==2)return choice!=-2;
+    return WirelessScreen(purpose,side,factory,choice==1).run();
 }
 }

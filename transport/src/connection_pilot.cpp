@@ -287,6 +287,7 @@ bool ConnectionPilot::approve(std::uint64_t now){
 }
 PilotState ConnectionPilot::tick(std::uint64_t now){
     auto& i=*impl_;
+    if(i.externalStream)i.externalStream->poll(now);
     if(i.state==PilotState::Browsing||i.state==PilotState::ReceiveWaiting){
         if(expired(now,i.phaseStart,kFindMs))return i.finish(PilotState::Error,"Wi-Fi discovery timed out. Choose Retry.");
         i.tickQuery(now);

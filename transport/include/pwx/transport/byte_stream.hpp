@@ -21,6 +21,8 @@ class ByteStream {
 public:
     virtual ~ByteStream()=default;
     virtual ConnectStatus status() const noexcept=0;
+    // Optional transport housekeeping (e.g. packet acknowledgements).
+    virtual void poll(std::uint64_t) {}
     virtual IoResult read(std::uint8_t* buffer,std::size_t capacity)=0;
     virtual IoResult write(const std::uint8_t* data,std::size_t count)=0;
     virtual void close() noexcept=0;

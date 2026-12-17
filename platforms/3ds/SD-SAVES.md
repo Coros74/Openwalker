@@ -97,3 +97,15 @@ device's journals to resolve a pending transfer.
 These are hardware test instructions, not a published production release.
 For the first test of this direction, use an independent copy of the save.
 The synthetic Wi-Fi diagnostic is no longer exposed in either home menu.
+
+### 3DS-to-3DS local wireless
+
+With two wireless-enabled OpenWalker builds, choose **Local wireless (3DS)**
+in each device's transfer connection menu. Enable each console's wireless
+radio, but no shared router or registered network is required. The receiver
+advertises a short OpenWalker ID; choose it on the sender, compare the
+six-digit code, and approve on both screens. The departure and return
+journal, verified backups, and recovery rules are identical to Wi-Fi.
+For initial physical validation, use a fresh unused numbered TWiLight
+save copy and close the game before any write. Do not use the live
+`.sav` for a test. Wi-Fi remains the option for Android or other platforms.

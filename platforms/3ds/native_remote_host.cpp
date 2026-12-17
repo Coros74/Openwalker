@@ -31,7 +31,7 @@ bool makeFolder(const std::string& path){struct stat s{};return mkdir(path.c_str
 // Explicit consent at each boundary. This prompt is before the staged
 // backup; the later, separately labelled prompt is before actual write.
 bool confirm(const std::string& text){
-    return wireless_board::choose("Wi-Fi confirmation",text,{"Continue","Cancel"},true)==0;
+    return wireless_board::choose("Wireless confirmation",text,{"Continue","Cancel"},true)==0;
 }
 class SenderTask final : public NativeWirelessTask {
 public:
@@ -190,7 +190,7 @@ bool resumeDeparture(const std::string& root){
 bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const std::string& source,
     const std::vector<std::uint8_t>& reviewed,unsigned box,unsigned slot,unsigned courseId,std::string& error,const LocalWalkRules& rules){
     if(!nativeSaveSlot(source)){error="Choose a .sav or numbered .sav file.";return false;}
-    if(!confirm("Send Pokemon using Wi-Fi.\n\nClose the game or emulator first.\nA verified backup will be created."))return false;
+    if(!confirm("Send Pokemon wirelessly.\n\nClose the game or emulator first.\nA verified backup will be created."))return false;
     std::optional<wireless_board::Graphics> backupScreen(std::in_place);
     wireless_board::progress("Preparing your Pokemon...", "Creating and verifying a save backup.");
     if(!makeFolder(hostRoot(root))){error="Cannot open wireless journal directory.";return false;}

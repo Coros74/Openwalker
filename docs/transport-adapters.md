@@ -66,3 +66,41 @@ over both localhost TCP and a fragmented mock byte stream through the JNI
 bridge. The pure Java `BlePipeSmoke` checks acknowledgement retry, MTU,
 backpressure, bounded RX, disconnection and final buffered-byte draining.
 Actual GATT callbacks and two-phone performance require physical validation.
+
+## Nintendo 3DS local wireless (UDS)
+
+The native wireless screen offers Wi-Fi or Local wireless (3DS). UDS
+uses a two-device ad-hoc network instead of infrastructure Wi-Fi. It
+opens only while the user is on the transfer screen. Its public service
+ID, purpose-specific beacon and fresh random 16-byte session token let a
+sender select the matching receiver. The token is also the local network
+passphrase, but it is public, not an authentication secret. The same
+TLS 1.3 six-digit comparison authenticates the chosen peer and purpose.
+No additional game protocol or save data is exposed in discovery. No
+system Wi-Fi profiles are edited or registered.
+
+The libctru UDS service exposes bounded datagrams, not a reliable byte
+stream. `ReliableDatagramStream` carries up to 1024 bytes in each frame,
+using direction-local sequence numbers, stop-and-wait acknowledgements,
+80 ms retries, a 10-second outstanding write limit, and a 256 KiB RX
+bound. It handles lost, delayed and duplicate packets; acknowledgements
+are repeated before releasing received data to TLS to reduce final-frame
+disconnect loss. The existing durable handoff journal remains necessary
+for a lost final receipt. The adapter polls during pairing, including
+human confirmation, and preserves exactly the same messages across
+Wi-Fi and UDS. Wrong peer, wrong purpose, or unrecoverable timeout never
+authorizes a save change.
+
+libctru `udsInit` enters the local-communication exclusive state; SOC and
+UDS are therefore never opened together by OpenWalker. UDS requires
+`ndm:u` and `nwm::UDS` in the wireless-enabled CIA, with matching native
+system module dependencies. Normal offline builds retain the old narrow
+permission set. See the devkitPro [UDS API](https://github.com/devkitPro/libctru/blob/master/libctru/include/3ds/services/uds.h)
+and [sample](https://github.com/devkitPro/3ds-examples/blob/master/network/uds/source/uds.c).
+
+A simulated radio test sends 128 KiB through loss, duplication and busy
+sends; it also checks wrong-session rejection, timeouts, changed retry
+detection and the actual shared TLS diagnostic without saves. An encrypted 70 KiB synthetic departure and authenticated return also run over the lossy radio with one commit each. Real
+hardware must still verify discovery, both directions, and the save-safe
+handoff using a disposable numbered copy. Wireless must be enabled, but
+an access point or saved Wi-Fi profile is not required.
