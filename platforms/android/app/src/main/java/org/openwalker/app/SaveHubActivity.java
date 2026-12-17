@@ -247,7 +247,7 @@ public final class SaveHubActivity extends Activity {
         card("Local Stroll",canLocal&&!pendingHost?"Choose a HeartGold or SoulSilver save on this device.":
             "Finish or recover the pending transfer first.",canLocal&&!pendingHost,()->chooseSave(false));
         card("Send to Walker",wireless?"Choose a Pokémon to walk on another device. This device keeps the game save.":
-            "This build does not support Wi-Fi transfers.",wireless&&canLocal&&!pendingHost,()->chooseSave(true));
+            "This build does not support wireless transfers.",wireless&&canLocal&&!pendingHost,()->chooseSave(true));
         card("Receive Walk Results","Return a Pokémon and its rewards to a game save on this device.",
             wireless&&noActiveWifi,this::reviewReturnSource);
         card("Transfer Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);

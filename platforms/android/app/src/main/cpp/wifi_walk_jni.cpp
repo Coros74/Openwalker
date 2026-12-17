@@ -1,5 +1,6 @@
 #include <jni.h>
 #include "wifi_walk_store.hpp"
+#include "ble_stream.hpp"
 #include "pwx/transport/connection_pilot.hpp"
 #include "pwx/transport/departure_exchange.hpp"
 #include "pwx/transport/stroll_return.hpp"
@@ -64,10 +65,10 @@ struct Flow {
         if(!frozen){fail(error.empty()?"No settled walk result.":error);return false;}
         return true;
     }
-    bool start(std::uint32_t ip,std::uint32_t mask,std::uint32_t broadcast,std::uint64_t now){
+    bool prepare(){
         std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
         if(platform::profileFilePresent(root+"/active-local-walk")){
-            fail("Return your local Pokémon before using Wi-Fi transfers.");return false;
+            fail("Return your local Pokémon before using wireless transfers.");return false;
         }
         auto saved=ow::wifi::inspect(root,true);
         if(saved.state==State::Error||saved.state==State::Recovery){fail(saved.error);return false;}
@@ -77,7 +78,7 @@ struct Flow {
                 fail("There is no wireless walk to return.");return false;
             }
             if(!loadReturn(saved)||!handoff.restore(*saved.record))return false;
-            return pilot.startBrowse(ip,mask,now);
+            return true;
         }
         if(!ow::local::clean(root,error)){fail("Return local empty-walker rewards first.");return false;}
         if(saved.state==State::Registered){
@@ -92,7 +93,16 @@ struct Flow {
         if(store.current()&&!handoff.restore(*store.current())){
             fail("Unable to restore the wireless handoff.");return false;
         }
-        return pilot.startReceive(ip,mask,broadcast,"OpenWalker Android",now);
+        return true;
+    }
+    bool start(std::uint32_t ip,std::uint32_t mask,std::uint32_t broadcast,std::uint64_t now){
+        if(!prepare())return false;
+        return returning?pilot.startBrowse(ip,mask,now):pilot.startReceive(ip,mask,broadcast,"OpenWalker Android",now);
+    }
+    bool startBle(JNIEnv* env,jobject adapter,std::uint64_t now){
+        if(!prepare())return false;
+        return pilot.startConnected(std::make_unique<ow::ble::Stream>(env,adapter),
+            returning?PairSide::Sender:PairSide::Receiver,now);
     }
     void approve(std::uint64_t now){
         if(phase==static_cast<unsigned>(PilotState::Confirm)){pilot.approve(now);return;}
@@ -200,6 +210,14 @@ JNIEXPORT jlong JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeStart(JNI
         f->start(ip,mask,broadcast,now);
         return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(f.release()));
     } catch(...) {return 0;}
+}
+JNIEXPORT jlong JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeStartBle(JNIEnv* env,jclass,
+    jstring root,jboolean returning,jstring result,jobject adapter,jlong now){
+    try{
+        auto f=std::make_unique<Flow>(string(env,root),returning,string(env,result));
+        f->startBle(env,adapter,now);
+        return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(f.release()));
+    }catch(...){return 0;}
 }
 JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeClose(JNIEnv*,jclass,jlong handle){
     delete &flow(handle);

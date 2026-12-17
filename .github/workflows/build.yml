@@ -281,6 +281,9 @@ jobs:
           unzip -l "$apk" | grep 'assets/third-party-licenses/TF-PSA-Crypto-LICENSE.txt'
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$apk" | grep 'android.permission.INTERNET'
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$apk" | grep 'android.permission.ACCESS_NETWORK_STATE'
+          for permission in BLUETOOTH_SCAN BLUETOOTH_CONNECT BLUETOOTH_ADVERTISE; do
+            "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$apk" | grep "android.permission.$permission"
+          done
           mkdir -p dist-android
           cp "$apk" dist-android/OpenWalker-Android-test.apk
           cp LICENSE dist-android/

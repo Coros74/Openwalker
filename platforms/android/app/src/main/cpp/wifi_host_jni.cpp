@@ -1,5 +1,6 @@
 #include <jni.h>
 #include "wifi_walk_store.hpp"
+#include "ble_stream.hpp"
 #include "pwx/transport/connection_pilot.hpp"
 #include "pwx/transport/departure_exchange.hpp"
 #include "pwx/transport/stroll_return.hpp"
@@ -68,17 +69,27 @@ struct Host {
         const bool result=fn&&first&&(b?second&&env->CallBooleanMethod(owner,fn,first,second):env->CallBooleanMethod(owner,fn,first));
         if(env->ExceptionCheck()){env->ExceptionClear();return false;}return result;
     }
-    void start(int ip,int mask,int broadcast,std::uint64_t t){
-        if(returning){pilot.startReceive(ip,mask,broadcast,"OpenWalker Android save",t);return;}
+    bool prepare(){
+        if(returning)return true;
         auto state=store.load();
         if(state==HandoffStoreStatus::NeedsRecovery)state=store.recoverTail();
         if((state!=HandoffStoreStatus::Ready&&state!=HandoffStoreStatus::Empty)||
            (store.current()&&!machine.restore(*store.current()))||
            (!store.current()&&!machine.startHost(document))){
-            fail("Cannot verify saved departure; no data was sent.");return;
+            fail("Cannot verify saved departure; no data was sent.");return false;
         }
-        if(machine.record()->offer.document!=document){fail("The journal does not match the selected departure.");return;}
-        pilot.startBrowse(ip,mask,t);
+        if(machine.record()->offer.document!=document){fail("The journal does not match the selected departure.");return false;}
+        return true;
+    }
+    void start(int ip,int mask,int broadcast,std::uint64_t t){
+        if(!prepare())return;
+        if(returning)pilot.startReceive(ip,mask,broadcast,"OpenWalker Android save",t);
+        else pilot.startBrowse(ip,mask,t);
+    }
+    void startBle(JNIEnv* env,jobject adapter,std::uint64_t t){
+        if(!prepare())return;
+        pilot.startConnected(std::make_unique<ow::ble::Stream>(env,adapter),
+            returning?PairSide::Receiver:PairSide::Sender,t);
     }
     void confirm(JNIEnv* env,std::uint64_t t,bool cancel){
         if(phase==5){if(!cancel)pilot.approve(t);return;}
@@ -224,6 +235,9 @@ JNIEXPORT jlong JNICALL Java_org_openwalker_app_WifiHost_create(JNIEnv* e,jclass
 JNIEXPORT void JNICALL Java_org_openwalker_app_WifiHost_destroy(JNIEnv* e,jclass,jlong h){e->DeleteGlobalRef(get(h).owner);delete &get(h);}
 JNIEXPORT void JNICALL Java_org_openwalker_app_WifiHost_begin(JNIEnv*,jclass,jlong h,jint ip,jint mask,jint broadcast,jlong t){
     try{get(h).start(ip,mask,broadcast,t);}catch(...){get(h).fail("Cannot start this transfer.");}
+}
+JNIEXPORT void JNICALL Java_org_openwalker_app_WifiHost_beginBle(JNIEnv* e,jclass,jlong h,jobject adapter,jlong t){
+    try{get(h).startBle(e,adapter,t);}catch(...){get(h).fail("Cannot start Bluetooth transfer.");}
 }
 JNIEXPORT void JNICALL Java_org_openwalker_app_WifiHost_dial(JNIEnv* e,jclass,jlong h,jstring dest,jlong t){
     try{get(h).pilot.connect(value(e,dest),t);}catch(...){get(h).fail("Cannot connect.");}

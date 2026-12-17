@@ -5,12 +5,13 @@ import android.net.Uri;
 import java.io.IOException;
 import org.json.JSONObject;
 
-/** Authenticated game-side Wi-Fi transactions. All instance operations are worker-only. */
+/** Authenticated game-side wireless transactions. All instance operations are worker-only. */
 final class WifiHost implements AutoCloseable {
     private static native long create(WifiHost owner,String root,boolean returning,String id,byte[] session);
     private static native void destroy(long handle);
     private static native String[] poll(long handle,long now);
     private static native void begin(long handle,int ip,int mask,int broadcast,long now);
+    private static native void beginBle(long handle,BleGatt adapter,long now);
     private static native void dial(long handle,String endpoint,long now);
     private static native void approve(long handle,long now,boolean cancel);
     private static native boolean receiptStored(String root,String id);
@@ -49,7 +50,7 @@ final class WifiHost implements AutoCloseable {
     static synchronized void stage(Context context,Uri source,byte[] snapshot,byte[][] prepared,JSONObject session,
                       int seed,boolean uncapped,boolean friendship,boolean noSleep)throws Exception{
         if(active!=null)throw new IOException("Close the current wireless transfer first.");
-        if(!WifiTestActivity.available())throw new IOException("Wi-Fi support is not enabled.");
+        if(!WifiTestActivity.available())throw new IOException("Wireless transfer support is not enabled.");
         if(!writable(context,source))throw new IOException("Choose a writable local save.");
         LocalWalkJournal local=new LocalWalkJournal(context);
         int wifi=WifiWalkActivity.state(context);
@@ -73,7 +74,7 @@ final class WifiHost implements AutoCloseable {
         new LocalWalkJournal(context,true).cancelUnwrittenDeparture();
     }
     void selectReturnTarget(Uri uri){target=uri;}
-    void start(int ip,int mask,int broadcast,long now)throws Exception{
+    private void prepare()throws Exception{
         close();callbackError=null;review=null;
         synchronized(WifiHost.class){
         if(active!=null)throw new IOException("Another wireless save transfer is open.");
@@ -89,7 +90,12 @@ final class WifiHost implements AutoCloseable {
             if(handle==0)throw new IOException("Cannot open wireless transfer state.");
             active=this;
         }
-        begin(handle,ip,mask,broadcast,now);
+    }
+    void start(int ip,int mask,int broadcast,long now)throws Exception{
+        prepare();begin(handle,ip,mask,broadcast,now);
+    }
+    void startBle(BleGatt adapter,long now)throws Exception{
+        prepare();beginBle(handle,adapter,now);
     }
     String[] tick(long now){
         if(handle==0)return new String[]{"9","Wireless transfer is not running.","","",""};

@@ -14,6 +14,7 @@ extern "C" {
 jlong Java_org_openwalker_app_WifiHost_create(JNIEnv*,jclass,jobject,jstring,jboolean,jstring,jbyteArray);
 void Java_org_openwalker_app_WifiHost_destroy(JNIEnv*,jclass,jlong);
 void Java_org_openwalker_app_WifiHost_begin(JNIEnv*,jclass,jlong,jint,jint,jint,jlong);
+void Java_org_openwalker_app_WifiHost_beginBle(JNIEnv*,jclass,jlong,jobject,jlong);
 void Java_org_openwalker_app_WifiHost_dial(JNIEnv*,jclass,jlong,jstring,jlong);
 void Java_org_openwalker_app_WifiHost_approve(JNIEnv*,jclass,jlong,jlong,jboolean);
 jobjectArray Java_org_openwalker_app_WifiHost_poll(JNIEnv*,jclass,jlong,jlong);
@@ -33,7 +34,12 @@ struct Provider {
     bool departureAllowed=false,returnAllowed=false;
     unsigned departureCalls=0,reviewCalls=0,returnCalls=0,cancelCalls=0;
 };
-enum class Method { Departure, Review, Return, EmptyReturn, Cancel };
+enum class Method { Departure, Review, Return, EmptyReturn, Cancel, Ready, Read, Write, Close };
+struct MockRadio {
+    std::deque<char> queue;MockRadio* other=nullptr;bool closed=false;
+    unsigned attempts=0;
+};
+Method readyMethod=Method::Ready,readMethod=Method::Read,writeMethod=Method::Write,closeMethod=Method::Close;
 Method departureMethod=Method::Departure, reviewMethod=Method::Review;
 Method returnMethod=Method::Return, emptyMethod=Method::EmptyReturn, cancelMethod=Method::Cancel;
 std::deque<std::string> strings;
@@ -56,9 +62,14 @@ jmethodID JNICALL method(JNIEnv*,jclass,const char* raw,const char* sig){
     if(name=="publishReturn"&&signature=="(Ljava/lang/String;)Z")return as<jmethodID>(&returnMethod);
     if(name=="publishEmptyReturn"&&signature=="(Ljava/lang/String;Ljava/lang/String;)Z")return as<jmethodID>(&emptyMethod);
     if(name=="discardDeparture"&&signature=="(Ljava/lang/String;)Z")return as<jmethodID>(&cancelMethod);
+    if(name=="ready"&&signature=="()Z")return as<jmethodID>(&readyMethod);
+    if(name=="read"&&signature=="([B)I")return as<jmethodID>(&readMethod);
+    if(name=="write"&&signature=="([B)I")return as<jmethodID>(&writeMethod);
+    if(name=="close"&&signature=="()V")return as<jmethodID>(&closeMethod);
     check(false,"unexpected Java callback signature");return nullptr;
 }
 jboolean JNICALL callBool(JNIEnv*,jobject receiver,jmethodID fn,va_list args){
+    if(*as<Method*>(fn)==Method::Ready)return !as<MockRadio*>(receiver)->closed;
     auto& provider=*as<Provider*>(receiver);
     check(str(va_arg(args,jstring))==id,"callback is bound to exact walk ID");
     switch(*as<Method*>(fn)){
@@ -72,6 +83,30 @@ jboolean JNICALL callBool(JNIEnv*,jobject receiver,jmethodID fn,va_list args){
         case Method::Cancel:++provider.cancelCalls;return JNI_TRUE;
         default:check(false,"unexpected boolean callback");return JNI_FALSE;
     }
+}
+jint JNICALL callInt(JNIEnv*,jobject receiver,jmethodID fn,va_list args){
+    auto& radio=*as<MockRadio*>(receiver);
+    auto& bytes=*as<std::string*>(va_arg(args,jbyteArray));
+    if(radio.closed)return -1;
+    if(*as<Method*>(fn)==Method::Read){
+        const auto n=std::min({radio.queue.size(),bytes.size(),std::size_t(13)});
+        for(std::size_t i=0;i<n;++i){bytes[i]=radio.queue.front();radio.queue.pop_front();}
+        return n?static_cast<jint>(n):radio.other->closed?-1:0;
+    }
+    check(*as<Method*>(fn)==Method::Write,"expected radio write");
+    if(radio.other->closed)return -1;
+    if(++radio.attempts%3==0)return 0;
+    auto& q=radio.other->queue;
+    const auto n=std::min({bytes.size(),std::size_t(20),std::size_t(256*1024)-q.size()});
+    q.insert(q.end(),bytes.begin(),bytes.begin()+n);return static_cast<jint>(n);
+}
+void JNICALL callVoid(JNIEnv*,jobject receiver,jmethodID fn,va_list){
+    check(*as<Method*>(fn)==Method::Close,"expected radio close");as<MockRadio*>(receiver)->closed=true;
+}
+jbyteArray JNICALL newBytes(JNIEnv*,jsize n){strings.emplace_back(n,'\0');return as<jbyteArray>(&strings.back());}
+void JNICALL setBytes(JNIEnv*,jbyteArray target,jsize start,jsize n,const jbyte* data){
+    auto& bytes=*as<std::string*>(target);check(start>=0&&n>=0&&std::size_t(start+n)<=bytes.size(),"JNI packet copy bounds");
+    std::copy_n(data,n,bytes.begin()+start);
 }
 jobject JNICALL callObject(JNIEnv* env,jobject receiver,jmethodID fn,va_list args){
     check(*as<Method*>(fn)==Method::Review,"expected review callback");
@@ -101,6 +136,7 @@ void initJni(){
     table.GetObjectClass=objectClass;table.FindClass=findClass;table.ExceptionCheck=exceptionCheck;
     table.GetMethodID=method;table.CallBooleanMethodV=callBool;table.CallObjectMethodV=callObject;
     table.GetArrayLength=arrayLength;table.GetByteArrayRegion=byteRegion;
+    table.NewByteArray=newBytes;table.SetByteArrayRegion=setBytes;table.CallIntMethodV=callInt;table.CallVoidMethodV=callVoid;
     table.NewObjectArray=newObjectArray;table.SetObjectArrayElement=setArray;
 }
 std::uint64_t now(){return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -114,11 +150,12 @@ struct HostProbe {
     jlong handle;
     std::vector<std::string> view;
     int phase=-1;
-    HostProbe(const std::string& root,Provider& p,const std::string* document):
+    HostProbe(const std::string& root,Provider& p,const std::string* document,MockRadio* radio=nullptr):
         handle(Java_org_openwalker_app_WifiHost_create(&jni,nullptr,as<jobject>(&p),stringRef(root),!document,stringRef(id),
             as<jbyteArray>(const_cast<std::string*>(document)))){
         check(handle!=0,"host controller created");
-        Java_org_openwalker_app_WifiHost_begin(&jni,nullptr,handle,ip,mask,0,now());
+        if(radio)Java_org_openwalker_app_WifiHost_beginBle(&jni,nullptr,handle,as<jobject>(radio),now());
+        else Java_org_openwalker_app_WifiHost_begin(&jni,nullptr,handle,ip,mask,0,now());
     }
     ~HostProbe(){Java_org_openwalker_app_WifiHost_destroy(&jni,nullptr,handle);}
     void tick(){
@@ -144,7 +181,9 @@ void pair(HostProbe& host,ConnectionPilot& peer){
 }
 }
 int main(int argc,char** argv){
-    check(argc==2,"temp directory argument");
+    check(argc==2||argc==3,"temp directory argument");
+    const bool useBle=argc==3&&std::string(argv[2])=="ble";
+    const bool mixed=argc==3&&std::string(argv[2])=="mixed";
     initJni();
     const std::string hostRoot=std::string(argv[1])+"/game", walkerRoot=std::string(argv[1])+"/walker";
     const auto home=hostRoot+"/wifi-host-walks/"+id;
@@ -161,11 +200,16 @@ int main(int argc,char** argv){
     check(unexposed()&&Java_org_openwalker_app_WifiHost_cancellationStored(&jni,nullptr,stringRef(hostRoot),stringRef(id)),
           "fresh draft can be discarded without a remote cancellation");
     auto departure=[&](bool retry){
-        HostProbe host(hostRoot,provider,&document);
+        const bool radio=useBle||(mixed&&!retry);
+        MockRadio a,b;a.other=&b;b.other=&a;
+        HostProbe host(hostRoot,provider,&document,radio?&a:nullptr);
         check(retry!=bool(unexposed()),"browsing alone does not mark a fresh draft exposed");
         Flow walker(walkerRoot,false,{});
-        check(walker.start(ip,mask,0,now())&&walker.pilot.receiverEndpoint(),"walker ready to receive");
-        host.dial(*walker.pilot.receiverEndpoint());
+        if(radio)check(walker.startBle(&jni,as<jobject>(&b),now()),"walker ready on fragmented non-IP stream");
+        else{
+            check(walker.start(ip,mask,0,now())&&walker.pilot.receiverEndpoint(),"walker ready to receive");
+            host.dial(*walker.pilot.receiverEndpoint());
+        }
         pair(host,walker.pilot);
         bool confirmed=false;
         until([&]{
@@ -200,11 +244,19 @@ int main(int argc,char** argv){
     enum class Result { Refused, Different, Committed, Replay };
     std::optional<ReturnMessage> initialReceipt,emptyReceipt;
     auto transact=[&](Result kind,const ReturnMessage& message){
-        HostProbe host(hostRoot,provider,nullptr);
-        host.tick();
-        check(!host.view[2].empty(),"host JNI announces return endpoint");
+        // An interrupted BLE publication can resume over TCP, and replay
+        // the identical committed receipt over BLE without another write.
+        const bool radio=useBle||(mixed&&(kind==Result::Refused||kind==Result::Replay));
+        MockRadio a,b;a.other=&b;b.other=&a;
+        HostProbe host(hostRoot,provider,nullptr,radio?&a:nullptr);
         ConnectionPilot peer(ReceivePurpose::Return);
-        check(peer.startBrowse(ip,mask,now())&&peer.connect(host.view[2],now()),"walker connects for return");
+        if(radio)check(peer.startConnected(std::make_unique<ow::ble::Stream>(&jni,as<jobject>(&b)),PairSide::Sender,now()),
+            "walker connects over fragmented stream for return");
+        else{
+            host.tick();
+            check(!host.view[2].empty(),"host JNI announces return endpoint");
+            check(peer.startBrowse(ip,mask,now())&&peer.connect(host.view[2],now()),"walker connects for return");
+        }
         pair(host,peer);
         std::unique_ptr<ReturnChannel> channel;
         const auto priorWrites=provider.returnCalls,priorReviews=provider.reviewCalls;
@@ -253,6 +305,6 @@ int main(int argc,char** argv){
     provider.returnAllowed=false;transact(Result::Refused,*empty);transact(Result::Different,*altered);
     provider.returnAllowed=true;transact(Result::Committed,*empty);transact(Result::Replay,*empty);
     check(emptyReceipt.has_value(),"registered exact receipt retained");
-    std::cout<<"Android game-host JNI over TCP/TLS: draft exposure, failed departure, commit-intent restart, "
+    std::cout<<"Android game-host JNI over "<<(mixed?"mixed TCP and fragmented JNI byte stream/TLS":useBle?"fragmented JNI byte stream/TLS":"TCP/TLS")<<": draft exposure, failed departure, commit-intent restart, "
                 "authenticated review, failed return, mismatched retry, successful exact retry and receipt replay passed.\n";
 }

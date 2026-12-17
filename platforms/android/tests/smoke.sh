@@ -14,6 +14,8 @@ g++ -O1 -std=c++17 -Wall -Wextra -Wpedantic -shared -fPIC \
 javac -d "$tmp" "$src/java/org/openwalker/app/NativeWalker.java" "$test/AndroidSmoke.java"
 javac -d "$tmp" "$src/java/org/openwalker/app/AssetArchive.java" "$test/AssetArchiveSmoke.java"
 java -cp "$tmp" org.openwalker.app.AssetArchiveSmoke
+javac -d "$tmp" "$src/java/org/openwalker/app/BlePipe.java" "$test/BlePipeSmoke.java"
+java -cp "$tmp" org.openwalker.app.BlePipeSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkerCaseStyle.java" "$test/WalkerCaseStyleSmoke.java"
 java -cp "$tmp" org.openwalker.app.WalkerCaseStyleSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkLifecycle.java" "$test/WalkLifecycleSmoke.java"

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       wifi_test:
-        description: Include experimental Wi-Fi stroll transfers and connection diagnostics
+        description: Include Wi-Fi and Bluetooth LE stroll transfers (test build)
         type: boolean
         default: false
 

@@ -115,7 +115,7 @@ public final class WalkerActivity extends Activity {
         }catch(Exception e){fail(e.getMessage()==null?"Local walk unavailable.":e.getMessage());return;}
         if(wireless==WifiWalkActivity.FROZEN||wireless==WifiWalkActivity.REGISTERED_FROZEN){showRemoteHold();return;}
         if(wireless==WifiWalkActivity.PREPARED||wireless==WifiWalkActivity.RECOVERY){openSaveHub();return;}
-        if(wireless==WifiWalkActivity.DAMAGED){fail("Wireless transfer needs the Wi-Fi-enabled build and may need recovery. Original files are preserved.");return;}
+        if(wireless==WifiWalkActivity.DAMAGED){fail("Wireless transfer needs the wireless-enabled build and may need recovery. Original files are preserved.");return;}
         if(!NativeWalker.refreshRemoteWalk()){fail("Wireless session could not be verified.");return;}
         String error = NativeWalker.init(getFilesDir().getAbsolutePath());
         if (error != null) {

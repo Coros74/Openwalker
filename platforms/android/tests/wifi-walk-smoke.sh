@@ -26,3 +26,8 @@ g++ -std=c++17 -DOW_WIFI_WALK=1 -Wall -Wextra -Wpedantic -Werror -pthread \
     "$build"/mbedtls/library/libmbed{tls,x509}.a "$build"/mbedtls/tf-psa-crypto/core/libtfpsacrypto.a \
     -Wl,--end-group -o "$tmp/wifi-host-smoke"
 "$tmp/wifi-host-smoke" "$tmp"
+
+mkdir -p "$tmp/ble"
+"$tmp/wifi-host-smoke" "$tmp/ble" ble
+mkdir -p "$tmp/mixed"
+"$tmp/wifi-host-smoke" "$tmp/mixed" mixed
