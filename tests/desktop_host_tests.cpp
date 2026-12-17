@@ -126,6 +126,8 @@ int main(int argc,char** args){
     check(departed&&departed!=before,"save changed only when approved",error);
     auto moved=source.parent_path()/"moved.sav";
     fs::rename(source,moved);
+    std::optional<ReturnMessage> frozen,verifiedReceipt;
+    std::optional<std::vector<std::uint8_t>> published;
     {
         Pair returning(ReceivePurpose::Return);
         auto local=desktop::HgssSelection::open(moved,error);
@@ -134,6 +136,7 @@ int main(int argc,char** args){
         ReturnChannel peer(*returning.send.pairedLink(),PairSide::Sender);
         auto offer=makeReturnOffer(*walker.record(),ReturnResults{320,6,{},{},{}});
         check(offer&&peer.queue(*offer,now()),"send authenticated results");
+        frozen=offer;
         waitFor([&]{returning.tick();incoming.tick(now());return incoming.state()==desktop::HostReturnState::Review;},"return review against moved save");
         check(incoming.review()&&incoming.review()->summary.wattsAdded==6&&host::readHgssSaveFile(moved.string(),error)==departed,
             "review shows exact native changes and writes nothing");
@@ -145,8 +148,24 @@ int main(int argc,char** args){
             return savedReceipt&&incoming.state()==desktop::HostReturnState::Complete;
         },"verified return receipt");
         check(verifyReturnReceipt(*walker.record(),*offer,*savedReceipt),"walker authenticates the exact return");
-        const auto published=host::readHgssSaveFile(moved.string(),error);
+        verifiedReceipt=savedReceipt;
+        published=host::readHgssSaveFile(moved.string(),error);
         check(published&&published==std::optional<std::vector<std::uint8_t>>(incoming.review()->summary.image),"return image matches approval");
+    }
+    {
+        Pair retry(ReceivePurpose::Return);
+        desktop::HostReturn incoming(*paths,*retry.receive.pairedLink(),std::nullopt,{2026,12,17});
+        ReturnChannel peer(*retry.send.pairedLink(),PairSide::Sender);
+        check(frozen&&peer.queue(*frozen,now()),"reconnect without a chosen save");
+        bool got=false;
+        waitFor([&]{
+            retry.tick();incoming.tick(now());
+            if(auto receipt=peer.tick(now())){
+                check(encodeReturn(*receipt)==encodeReturn(*verifiedReceipt),"identical committed receipt");got=true;
+            }
+            return got&&incoming.state()==desktop::HostReturnState::Complete;
+        },"verified receipt can replay without a new save-write review");
+        check(host::readHgssSaveFile(moved.string(),error)==published,"receipt replay does not duplicate rewards",error);
     }
     std::cout<<"Desktop host save selection, verified backup, stale-source rejection, and real TLS departure/return passed.\n";
 }

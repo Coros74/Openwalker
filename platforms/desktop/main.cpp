@@ -1,4 +1,7 @@
 #include <SDL.h>
+#ifdef PWX_HAVE_DESKTOP_HOST
+#include "host_ui.hpp"
+#endif
 #include "pwx/walker.hpp"
 #ifndef PWX_WITH_HGSS_DEMO
 #define PWX_WITH_HGSS_DEMO 1
@@ -63,7 +66,7 @@ private:
 };
 class SDLController final : public pwx::Controller {
 public:
-    explicit SDLController(SimulatedSteps& steps):steps_(steps) {
+    explicit SDLController(SimulatedSteps& steps,bool manage=false):steps_(steps),manage_(manage) {
         for (int i = 0; i < SDL_NumJoysticks(); ++i) {
             if (SDL_IsGameController(i)) {
                 gamepad_ = SDL_GameControllerOpen(i);
@@ -83,6 +86,7 @@ public:
             case SDL_KEYDOWN:
                 if (event.key.repeat) break;
                 switch (event.key.keysym.sym) {
+                case SDLK_F1: if(manage_){managerRequested_=true;return {};}break;
                 case SDLK_ESCAPE: quit_ = true; break;
                 case SDLK_LEFT: return pwx::Button::Left;
                 case SDLK_RIGHT: return pwx::Button::Right;
@@ -109,6 +113,7 @@ public:
                 break;
             case SDL_CONTROLLERBUTTONDOWN:
                 switch (event.cbutton.button) {
+                case SDL_CONTROLLER_BUTTON_START: if(manage_){managerRequested_=true;return {};}break;
                 case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return pwx::Button::Left;
                 case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return pwx::Button::Right;
                 case SDL_CONTROLLER_BUTTON_A: padConfirm_=true; return pwx::Button::Confirm;
@@ -127,6 +132,7 @@ public:
                 if (event.button.button == SDL_BUTTON_LEFT && renderer_) {
                     float x{}, y{};
                     SDL_RenderWindowToLogical(renderer_, event.button.x, event.button.y, &x, &y);
+                    if(manage_&&y>=90&&y<102&&x>=18&&x<86){managerRequested_=true;return {};}
                     if (y >= 73 && y < 87) {
                         if (x >= 15 && x < 35) return pwx::Button::Left;
                         if (x >= 42 && x < 62) { mouseConfirm_=true; return pwx::Button::Confirm; }
@@ -145,6 +151,11 @@ public:
     }
     void setRenderer(SDL_Renderer* renderer) { renderer_ = renderer; }
     bool quit() const { return quit_; }
+    bool managerRequested(){
+        const auto requested=managerRequested_;managerRequested_=false;
+        if(requested){confirmKeys_=0;mouseConfirm_=false;padConfirm_=false;}
+        return requested;
+    }
     bool confirmHeld() const noexcept override { return confirmKeys_ || mouseConfirm_ || padConfirm_; }
 
 private:
@@ -153,6 +164,7 @@ private:
     pwx::HorizontalAxis axis_;
     bool quit_ = false;
     SimulatedSteps& steps_;
+    bool manage_=false,managerRequested_=false;
     unsigned confirmKeys_=0;
     bool mouseConfirm_=false,padConfirm_=false;
     static unsigned confirmMask(SDL_Keycode key) noexcept {
@@ -178,7 +190,7 @@ void drawButton(SDL_Renderer* r, int x, int kind) {
     }
 }
 
-bool render(SDL_Renderer* r, SDL_Texture* texture, const pwx::Framebuffer& fb, std::uint8_t contrast=4, bool awake=true) {
+bool render(SDL_Renderer* r, SDL_Texture* texture, const pwx::Framebuffer& fb, std::uint8_t contrast=4, bool awake=true,bool manage=false) {
     std::array<std::uint32_t, pwx::kScreenWidth*pwx::kScreenHeight> pixels{};
     for (std::size_t i = 0; i < pixels.size(); ++i) {
         const auto color = pwx::lcdColor(fb.pixels()[i],contrast,awake);
@@ -194,6 +206,14 @@ bool render(SDL_Renderer* r, SDL_Texture* texture, const pwx::Framebuffer& fb, s
     const SDL_Rect screen{4,4,pwx::kScreenWidth,pwx::kScreenHeight};
     if (SDL_RenderCopy(r, texture, nullptr, &screen) != 0) return false;
     for (int i = 0; i < 3; ++i) drawButton(r, 15 + 27*i, i);
+    if(manage){
+        SDL_SetRenderDrawColor(r,51,64,102,255);
+        const SDL_Rect action{18,90,68,12};SDL_RenderFillRect(r,&action);
+        pwx::Framebuffer label;label.text(0,0,"GAME SAVES");
+        SDL_SetRenderDrawColor(r,255,255,238,255);
+        for(int y=0;y<5;++y)for(int x=0;x<39;++x)
+            if(label.at(x,y)==pwx::Shade::Ink)SDL_RenderDrawPoint(r,x+33,y+94);
+    }
     return true;
 }
 
@@ -314,9 +334,12 @@ int sessionOperation(const char* base,const char* incoming,bool exporting) {
     return store.save(profile)?0:1;
 }
 
-int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession, const char* themePath, const char* soundPath) {
+int run(SDL_Window* window,SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* snapshot, bool dowsingSnapshot, std::uint8_t courseId, std::uint32_t steps, const char* profilePath, bool demoOverride, const char* incomingSession, const char* themePath, const char* soundPath,const std::string& managerRoot,bool idleSmoke=false) {
     SimulatedSteps stepSource;
-    SDLController controller(stepSource);
+    SDLController controller(stepSource,!managerRoot.empty());
+#ifndef PWX_HAVE_DESKTOP_HOST
+    (void)window;
+#endif
     SDLAudio audio;
     controller.setRenderer(renderer);
     pwx::platform::LocalProfile profile;
@@ -340,9 +363,14 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
             return 1;
         }
     }
+    // Newly installed desktop hosts start unlinked. Explicit simulator
+    // flags (and existing real/demo checkpoints) keep their old behavior.
+    const bool idle=!managerRoot.empty()&&!demoOverride&&!incomingSession&&!profile.sessionFingerprint&&
+        (!loadedProfile||!profile.walker.walkingPokemon)&&
+        !(profilePath&&pwx::platform::profileFilePresent(std::string(profilePath)+".session.json"));
     std::string demo;
 #if PWX_WITH_HGSS_DEMO
-    if(!profile.sessionFingerprint) {
+    if(!idle&&!profile.sessionFingerprint) {
         const auto* activeCourse=pwx::hgss::course(profile.courseId);
         if(!activeCourse) return 1;
         demo=pwx::makeDemoSessionJson("hgss",std::to_string(activeCourse->id),activeCourse->route(),
@@ -351,17 +379,25 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
     }
 #endif
     std::string error;
-    auto session=pwx::platform::prepareSession(profile,loadedProfile,profilePath,incomingSession,false,demo,error);
-    if(!session) {
-        std::fprintf(stderr,"Session error: %s\n",error.c_str());
-        if(!smoke && !snapshot) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"OpenWalker session",error.c_str(),nullptr);
-        return 1;
+    std::unique_ptr<pwx::WalkSession> session;
+    pwx::SessionView view{};
+    if(idle){
+        view.trainerName="NOT LINKED";view.route.name="NO ROUTE";view.speciesNamespace="unregistered";
+        view.walkingPokemon=false;view.friendship=0;profile.walker.walkingPokemon=false;
+    }else{
+        session=pwx::platform::prepareSession(profile,loadedProfile,profilePath,incomingSession,false,demo,error);
+        if(!session) {
+            std::fprintf(stderr,"Session error: %s\n",error.c_str());
+            if(!smoke && !snapshot) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"OpenWalker session",error.c_str(),nullptr);
+            return 1;
+        }
+        if(session->transfer() && !profilePath) {
+            std::fprintf(stderr,"Activated transfers require a dedicated --profile.\n");return 1;
+        }
+        if(!loadedProfile&&!session->transfer())profile.walker.walk.addSteps(steps);
+        view=session->view();
     }
-    if(session->transfer() && !profilePath) {
-        std::fprintf(stderr,"Activated transfers require a dedicated --profile.\n");return 1;
-    }
-    if(!loadedProfile && !session->transfer()) profile.walker.walk.addSteps(steps);
-    pwx::WalkerGame game(session->view());
+    pwx::WalkerGame game(view);
     if(!game.restore(profile.walker)) return 1;
     game.setAudioOutput(&audio);
     pwx::Framebuffer framebuffer;
@@ -415,8 +451,17 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         bool input=false;
         const auto wattsBefore=game.walkState().watts;
         while (const auto button = controller.poll()) { game.press(*button); input=true; }
+#ifdef PWX_HAVE_DESKTOP_HOST
+        if(controller.managerRequested()){
+            if(!save())return 1;
+            if(!pwx::desktop::showSaveManager(window,renderer,managerRoot))return 0;
+            previous=SDL_GetTicks();
+            continue;
+        }
+#endif
         if (auto time = clock.now()) game.observeTime(*time);
-        const auto newSteps=stepSource.pollSteps().value_or(0);
+        const auto simulated=stepSource.pollSteps().value_or(0);
+        const auto newSteps=idle?0u:simulated;
         game.addSteps(newSteps);
         const auto now = SDL_GetTicks();
         if(!smoke && !snapshot && now-lastBattery>=30000) {sampleBattery();lastBattery=now;}
@@ -427,13 +472,14 @@ int run(SDL_Renderer* renderer, SDL_Texture* texture, bool smoke, const char* sn
         }
         previous = now;
         game.draw(framebuffer);
-        if (!render(renderer, texture, framebuffer,game.settings().contrast,game.awake())) return 1;
+        if (!render(renderer, texture, framebuffer,game.settings().contrast,game.awake(),!managerRoot.empty())) return 1;
         if (snapshot && !saveSnapshot(renderer, snapshot)) {
             std::fprintf(stderr, "Snapshot failed: %s\n", SDL_GetError());
             return 1;
         }
         SDL_RenderPresent(renderer);
         if (snapshot) return 0;
+        if(idleSmoke)return idle&&!game.walkingPokemon()&&!game.walkState().totalSteps?0:1;
         if (smoke) {
             tested = true;
             bool ok = game.screen() == pwx::Screen::TrainerCard &&
@@ -514,7 +560,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"Usage: OpenWalker [--profile BASE] [--course 0-26 | --session FILE] [--steps 0-99999] [--theme FILE] [--sound-theme FILE] [--snapshot FILE | --snapshot-dowsing FILE]\n"
                             "       OpenWalker --initialize-session --profile BASE --session FILE\n"
                             "       OpenWalker --export-result --profile BASE\n"
-                            "       OpenWalker --dump-theme | --list-courses\n");
+                            "       OpenWalker --dump-theme | --list-courses\n"
+#ifdef PWX_HAVE_DESKTOP_HOST
+                            "       OpenWalker --save-manager\n"
+#endif
+                            );
         return 2;
     };
     if(argc==2 && std::string_view(argv[1])=="--dump-theme"){std::puts(pwx::defaultUiThemeJson().c_str());return 0;}
@@ -529,7 +579,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"Demo catalog disabled. Supply --session FILE.\n"); return 2;
 #endif
     }
-    for(int i=1;i<argc;++i) {
+    bool managerOnly=false,idleSmoke=false;
+    const char* managerSmoke=nullptr;
+#ifdef PWX_HAVE_DESKTOP_HOST
+    if(argc==2&&std::string_view(argv[1])=="--save-manager")managerOnly=true;
+    if(argc==3&&std::string_view(argv[1])=="--save-manager-smoke"){managerOnly=true;managerSmoke=argv[2];}
+    if(argc==3&&std::string_view(argv[1])=="--desktop-idle-smoke"){idleSmoke=true;explicitProfile=argv[2];}
+#endif
+    for(int i=(managerOnly||idleSmoke)?argc:1;i<argc;++i) {
         const std::string_view arg=argv[i];
         if(arg=="--smoke-test") { smoke=true; continue; }
         if(arg=="--initialize-session") {if(initialize) return usage();initialize=true;continue;}
@@ -580,9 +637,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL init failed: %s\n", SDL_GetError()); return 1;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    auto* window = SDL_CreateWindow("OpenWalker | Left / Enter / Right | S: demo steps",
+    auto* window = SDL_CreateWindow(managerOnly?"OpenWalker | Game Saves":
+        "OpenWalker | Left / Enter / Right | S: simulate steps",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 624, 552,
-        SDL_WINDOW_RESIZABLE | (smoke || snapshot ? SDL_WINDOW_HIDDEN : 0));
+        SDL_WINDOW_RESIZABLE | (smoke || snapshot || managerSmoke || idleSmoke ? SDL_WINDOW_HIDDEN : 0));
     auto* renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
     if (window && !renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     auto* texture = renderer ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
@@ -590,8 +648,15 @@ int main(int argc, char** argv) {
     char* pref=nullptr;
     std::string defaultPath;
     const char* profilePath=explicitProfile;
-    if(!smoke && !snapshot && !demoOverride && !profilePath) {
-        pref=SDL_GetPrefPath("OpenWalker","OpenWalker");
+    std::string managerRoot;
+    if(!smoke&&!snapshot){
+        if(!idleSmoke&&!managerSmoke)pref=SDL_GetPrefPath("OpenWalker","OpenWalker");
+#ifdef PWX_HAVE_DESKTOP_HOST
+        if(pref)managerRoot=pref;
+        else if(idleSmoke)managerRoot=std::filesystem::path(explicitProfile).parent_path().string();
+#endif
+    }
+    if(!managerOnly && !smoke && !snapshot && !demoOverride && !profilePath) {
         auto* legacy=SDL_GetPrefPath("PokewalkerX","PokewalkerX");
         defaultPath=pwx::platform::selectProfileBase(
             pref?std::string(pref)+"walker":std::string{},
@@ -600,16 +665,24 @@ int main(int argc, char** argv) {
         if(!defaultPath.empty()) profilePath=defaultPath.c_str();
     }
     int result = 1;
+#ifdef PWX_HAVE_DESKTOP_HOST
+    if(managerOnly){
+        if(renderer){
+            const bool finished=pwx::desktop::showSaveManager(window,renderer,managerRoot,managerSmoke);
+            result=(finished||!managerSmoke)?0:1;
+        }
+    }else
+#endif
     if(!smoke && !snapshot && !demoOverride && !profilePath) {
         std::fprintf(stderr,"Unable to locate local profile directory.\n");
-    } else if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, 92) == 0) {
+    } else if (renderer && texture && SDL_RenderSetLogicalSize(renderer, 104, managerRoot.empty()?92:104) == 0) {
         DesktopProfileLock lock(profilePath);
         if(!lock.ready()) std::fprintf(stderr,"Profile is busy or locked.\n");
         else if(profilePath && closedWalk(profilePath))
             std::fprintf(stderr,"Walk already sealed for return; retain this profile until confirmed.\n");
         else {
             SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
-            result = run(renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession,themePath,soundPath);
+            result = run(window, renderer, texture, smoke, snapshot, dowsingSnapshot, selected, steps,profilePath,demoOverride,incomingSession,themePath,soundPath,managerRoot,idleSmoke);
         }
     } else {
         std::fprintf(stderr, "SDL graphics failed: %s\n", SDL_GetError());

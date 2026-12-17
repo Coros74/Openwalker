@@ -1,36 +1,68 @@
-# Desktop Save Manager integration
+# Desktop Save Manager
 
-Windows and Linux share one application. The desktop host is a capability
-of that application, not a second distribution. The existing SDL walker
-still supports explicitly simulated steps; a real step source can be added
-independently.
+Windows and Linux share one application. A desktop without a pedometer
+can host a walk without pretending to count steps. Use `--course 0` for
+the standalone simulator; **S** simulates steps in that mode. The packaged
+app normally starts with an unlinked Walker. Choose **Game Saves**, press
+**F1**, or press **Start** on a controller. `OpenWalker --save-manager`
+opens the manager directly.
 
-The C++ desktop adapter is enabled when the native HGSS save handler and
-secure transport are built. It currently provides:
+## Send from a game save
 
-- Read-only selection of a raw HeartGold or SoulSilver `.sav` or numbered
-  `.savN` file, its PC Box Pokémon, and a route unlocked in that save.
-- A separately approved, exact-source departure preparation with verified
-  backup and durable private journal. The authenticated departure cannot
-  mutate the save before the other device confirms and the host approves.
-- Authenticated return review against the locally chosen file, even if the
-  player moved it. Existing journal and receipt checks handle restart and
-  retry without adding the same rewards again.
-- Local IPv4 adapter enumeration. The settings view can offer a choice
-  when more than one adapter exists; merely enumerating sends no packets.
+1. Choose **Send to walker**. Browse, drop, or paste the path of a raw
+   English HeartGold or SoulSilver save (`.sav` or a numbered `.savN`).
+   The app remembers the last folder.
+2. Choose a Pokémon from the PC Box, an unlocked route, and any optional
+   enhancements. Change boxes with **L/R** or **Page Up/Page Down**.
+   **A/Enter** confirms; **B/Esc** goes back.
+3. Close the game or emulator.
+   Confirm **Prepare backup and continue**. The original game save is
+   still untouched at this point.
+4. On Android or 3DS, choose **Connect → Receive Pokémon → Wi-Fi**. Both
+   devices must be on the same network. Pick the walker on the computer,
+   or use **Enter IP address** if discovery is blocked. Confirm the
+   displayed six-digit code on both devices.
+5. Review and accept the offer on the walker. Finish with **Save and
+   send Pokémon** on the computer to commit the save and activate the
+   walker. The whole game save never leaves the computer.
 
-The UI owns the file dialog, PC Box/course view, discovery and pairing
-screens, and the warning to close the emulator before authorizing any
-write. It keeps one host transaction in use at a time (including a
-process lock protecting the writable app data). Discovery/listening only
-runs while the corresponding transfer is open. The host keeps the
-original save and private journal; it sends only the portable walk
-session and receives only authenticated stroll results.
+## Bring a stroll back
 
-The foundation is exercised on a disposable generated HGSS save over a
-real loopback TLS connection. It covers read-only browsing, rejecting
-eggs/locked routes, stale preview rejection, draft restart, paired
-departure, moved-save review and a verified exact return receipt.
+In desktop **Game Saves**, choose **Receive from walker** and select the
+matching save. You can choose a moved copy. On the walker, choose
+**Connect → Return Pokémon → Another device → Wi-Fi** and connect to the
+computer. Compare the six-digit code. Read the stroll journal, close the
+emulator if it's still open, and approve saving. The walker does not
+retire the walk until it has the verified receipt.
 
-This is an integration milestone, not a public build exposing the new
-desktop menus yet.
+Use **Resume a departure** or **Resume an authorized return** for an
+interrupted transfer. Keep the walk intact on the walker until it's
+confirmed. An exact retry neither duplicates rewards nor authorizes a
+different write. An unapproved new return needs a matching selected save;
+the resume-only path will not start one.
+
+## Backups and builds
+
+A writable portable executable directory gets a `backup` folder beside
+it. AppImages and installed folders that aren't writable use the app's
+per-user data folder instead. Private journals stay under the per-user
+`OpenWalker/save-manager` directory. Don't delete them to clear an
+interrupted transfer. If the program crashes and the Save Manager says
+it's busy, first verify that **no OpenWalker process is running**, then
+remove only the empty `save-manager.lock` directory in that data folder.
+
+Build the manager with SDL2 and the pinned secure transport dependencies:
+
+```sh
+bash tools/fetch_mbedtls.sh "$PWD/mbedtls"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DPWX_BUILD_SECURE_TRANSPORT=ON -DPWX_MBEDTLS_SOURCE="$PWD/mbedtls"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+The longer desktop tests exercise the controller-driven picker on a
+disposable HGSS fixture and a real TCP/TLS send, moved-save return, and
+receipt replay. The desktop update adds the game-save host; a real
+desktop pedometer, desktop Bluetooth, and receiving a stroll **as a
+desktop walker** are not part of this build.
