@@ -78,8 +78,11 @@ class Ui {
 public:
     explicit Ui(SDL_Renderer* renderer):r(renderer){
         SDL_RenderGetLogicalSize(r,&priorW,&priorH);
+        previousTarget=SDL_GetRenderTarget(r);
+        canvas=SDL_CreateTexture(r,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_TARGET,width,height);
+        if(canvas)SDL_SetTextureScaleMode(canvas,SDL_ScaleModeNearest);
         priorInteger=SDL_RenderGetIntegerScale(r);
-        SDL_RenderSetIntegerScale(r,SDL_FALSE);
+        SDL_RenderSetIntegerScale(r,canvas?SDL_FALSE:SDL_TRUE);
         SDL_RenderSetLogicalSize(r,width,height);
         for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){
             pad=SDL_GameControllerOpen(i); if(pad)break;
@@ -87,6 +90,7 @@ public:
     }
     ~Ui(){
         if(pad)SDL_GameControllerClose(pad);
+        if(canvas){SDL_SetRenderTarget(r,previousTarget);SDL_DestroyTexture(canvas);}
         SDL_RenderSetLogicalSize(r,priorW,priorH);
         SDL_RenderSetIntegerScale(r,priorInteger);
     }
@@ -143,6 +147,7 @@ public:
         return {Key::None};
     }
     void base(std::string_view title,std::string_view detail,std::string_view hint="Arrows / D-Pad   Enter / A   Esc / B"){
+        if(canvas)SDL_SetRenderTarget(r,canvas);
         box(r,0,0,width,height,pale);
         for(int y=52;y<height-19;y+=13)
             for(int x=6+(y%2)*6;x<width;x+=15)box(r,x,y,2,2,ochre);
@@ -154,7 +159,15 @@ public:
         box(r,0,height-20,width,20,nav);
         text(r,15,height-14,clipped(hint,56),2,white);
     }
-    void present(){SDL_RenderPresent(r);}
+    void present(){
+        if(canvas){
+            SDL_SetRenderTarget(r,previousTarget);
+            SDL_RenderSetLogicalSize(r,width,height);
+            color(r,nav);SDL_RenderClear(r);
+            SDL_RenderCopy(r,canvas,nullptr,nullptr);
+        }
+        SDL_RenderPresent(r);
+    }
     void list(std::string_view title,std::string_view detail,const std::vector<std::string>& choices,
         int current,std::string_view hint="Arrows / D-Pad   Enter / A   Esc / B"){
         base(title,detail,hint);
@@ -234,6 +247,8 @@ public:
 private:
     static int first(int current,std::size_t count){return std::clamp(current-rowsVisible+1,0,std::max(0,int(count)-rowsVisible));}
     SDL_GameController* pad=nullptr;
+    SDL_Texture* canvas=nullptr;
+    SDL_Texture* previousTarget=nullptr;
     SDL_bool priorInteger=SDL_FALSE;
     int priorW=0,priorH=0;
 };
@@ -349,8 +364,8 @@ bool choosePokemon(Ui& ui,HgssSelection& save,unsigned& page,unsigned& cursor){
             box(ui.r,x,y,70,27,i==cursor?ochre:(cells[i]?paper:pale));
             outline(ui.r,x,y,70,27,i==cursor?danger:green);
             if(cells[i]){
-                text(ui.r,x+5,y+4,clipped(cells[i]->egg?"Egg":cells[i]->name,10),1,ink);
-                if(!cells[i]->egg)text(ui.r,x+5,y+14,"Lv "+std::to_string(cells[i]->level),1,muted);
+                text(ui.r,x+5,y+4,clipped(cells[i]->egg?"Egg":cells[i]->name,7),2,ink);
+                if(!cells[i]->egg)text(ui.r,x+5,y+18,"Lv "+std::to_string(cells[i]->level),1,muted);
             }else text(ui.r,x+32,y+11,".",1,muted);
         }
         ui.present();
