@@ -142,12 +142,14 @@ int main(int argc,char** argv){
     std::string error;
     auto session=parseWalkSession(document,error);
     check(bool(session),"parse adopted session");
-    WalkerGame game(session->view());game.addSteps(250);
-    const auto checkpoint=game.checkpoint();
+    runtime->game->addSteps(250);check(runtime->save(),"persist actual steps before freeze");
+    const auto checkpoint=runtime->game->checkpoint();
     check(checkpoint.has_value(),"checkpoint is settled");
     auto result=makeWalkReturnResult(*session,*checkpoint,session->fingerprint(),error);
     check(result.has_value(),"serialize actual core return result");
     std::optional<Bytes> delivered;
+    std::optional<ReturnMessage> previous;
+    std::uint32_t expectedSequence=0;
     auto returnResults=[&](bool interrupted){
         Flow android(root,true,interrupted?*result:std::string{});
         check(android.start(ip,mask,0,now()),"Android browses result receivers");
@@ -163,11 +165,14 @@ int main(int argc,char** argv){
             if(auto msg=channel->tick(now())){
                 auto exact=encodeReturn(*msg);
                 check(exact.has_value(),"received well-formed results");
-                check(ow::wifi::inspect(root).state==State::Frozen,"walker frozen before network send");
+                check(ow::wifi::inspect(root).state==(expectedSequence?State::RegisteredFrozen:State::Frozen),"walker frozen before network send");
+                check(msg->emptySequence==expectedSequence,"fresh interval on return");
                 if(interrupted){delivered=exact;return true;}
                 check(exact==delivered,"resume exactly the prior results bytes");
-                auto receipt=makeReturnReceipt(*hostMachine.record(),*msg,[](auto const&){return true;});
+                auto receipt=previous?makeEmptyReturnReceipt(*hostMachine.record(),*previous,*msg,[](auto const&){return true;}):
+                    makeReturnReceipt(*hostMachine.record(),*msg,[](auto const&){return true;});
                 check(receipt&&channel->queue(*receipt,now()),"game receipt after durable commit");
+                previous=receipt;
             }
             check(android.phase!=9&&host.state()!=PilotState::Error,"return remains healthy");
             return android.phase==12;
@@ -176,10 +181,33 @@ int main(int argc,char** argv){
     returnResults(true);
     check(ow::wifi::inspect(root).state==State::Frozen,"offline/restart cannot restart or clear frozen walk");
     returnResults(false);
-    check(ow::wifi::inspect(root).state==State::Idle,"verified receipt retires instead of removing data");
-    check(ow::wifi::retired(root,session->transfer()->walkId),"retained tombstone");
-    check(std::filesystem::exists(ow::wifi::folder(root,session->transfer()->walkId)+"/return.receipt"),
-          "receipt survives Android restart");
+    check(ow::wifi::inspect(root).state==State::Registered,"verified receipt activates registered empty route");
+    check(Java_org_openwalker_app_NativeWalker_refreshRemoteWalk(&jni,nullptr),"refresh to verified successor");
+    check(!Java_org_openwalker_app_NativeWalker_init(&jni,nullptr,jRoot),"open successor runtime");
+    check(Java_org_openwalker_app_NativeWalker_activeWalk(&jni,nullptr)&&
+          Java_org_openwalker_app_NativeWalker_registeredWalk(&jni,nullptr)&&
+          Java_org_openwalker_app_NativeWalker_cleanRegistered(&jni,nullptr),"registered walker tracks steps and can accept replacement");
+    check(runtime->game->trainerName()=="ISAAC"&&!runtime->game->walkingPokemon()&&
+          !runtime->game->walkState().totalSteps,"previous route/trainer retained, old steps not credited twice");
+    check(ow::wifi::suspendRegistration(root,error)&&ow::wifi::inspect(root).state==State::Registered,
+          "clean registration survives cancelled receive");
+    runtime->game->addSteps(200);check(runtime->save(),"persist new empty steps");
+    check(!Java_org_openwalker_app_NativeWalker_cleanRegistered(&jni,nullptr),"dirty registered cannot receive replacement");
+    expectedSequence=1;returnResults(true);returnResults(false);
+    check(ow::wifi::inspect(root).state==State::Registered&&ow::wifi::inspect(root).sequence==2,
+          "second exact return advances interval");
+    check(Java_org_openwalker_app_NativeWalker_refreshRemoteWalk(&jni,nullptr)&&
+          !Java_org_openwalker_app_NativeWalker_init(&jni,nullptr,jRoot),"registered runtime changes after second receipt");
+    runtime->game->addSteps(300);
+    for(unsigned seed=0;;++seed){WalkerRandom random(seed);if(random.next()%100<40){runtime->game->seedRandom(seed);break;}}
+    runtime->game->tick(kWakeDisplayMs);runtime->game->tick(kWakeHoldMs,true);
+    check(runtime->game->socialOffer()==SocialEvent::Join,"wild companion joins retained route");
+    runtime->game->press(Button::Confirm);check(runtime->save(),"joined companion checkpoint");
+    auto joined=ow::wifi::checkpointOffer(root,ow::wifi::inspect(root),error);
+    check(joined&&joined->results.joined&&joined->results.captures.empty(),"wild join separate from radar slots");
+    expectedSequence=2;returnResults(true);returnResults(false);
+    check(ow::wifi::inspect(root).state==State::Registered&&ow::wifi::inspect(root).sequence==3,"joined return leaves registered empty walker");
+    check(ow::wifi::retireFallback(root,error)&&ow::wifi::retired(root,session->transfer()->walkId),"clean fallback may archive after replacement");
     check(!ow::wifi::persistSession(root,*saved.record),"old offer cannot be reactivated");
-    std::cout<<"Android Wi-Fi native controller: pair, prepare/resume/activate, return freeze/replay, receipt and retirement passed.\n";
+    std::cout<<"Android Wi-Fi native controller: prepare/resume, registered empty intervals, wild join, freeze/replay and replacement passed.\n";
 }

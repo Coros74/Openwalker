@@ -76,6 +76,19 @@ public final class NativeLocalWalkSmoke {
             JSONObject preview=new JSONObject(SavePreviewNative.previewHgssSave(ret));
             check(!preview.getJSONObject("walker").getBoolean("native_companion_present"));
             check(preview.getJSONObject("walker").getInt("steps")==123536);
+            int[] emptySummary=new int[8];
+            byte[] emptyReturned=NativeSaveTransaction.stageEmptyReturn(ret,binding,200,10,new int[]{17},new int[0],new int[0],
+                false,1234,new int[3],0,177,2026,12,14,emptySummary);
+            check(emptySummary[0]==10&&emptySummary[1]==0&&emptySummary[2]==0&&emptySummary[6]==0);
+            byte[] joinedReturned=NativeSaveTransaction.stageEmptyReturn(emptyReturned,binding,300,15,new int[0],new int[0],
+                new int[]{0,1,2},true,1234,new int[]{1,3,5},9,178,2026,12,14,emptySummary);
+            check(emptySummary[3]>0&&emptySummary[4]>0&&emptySummary[5]>0&&emptySummary[7]>0&&emptySummary[6]==0);
+            JSONObject joinedPreview=new JSONObject(SavePreviewNative.previewHgssSave(joinedReturned));
+            check(joinedPreview.getJSONArray("pokemon").length()==6);
+            try{NativeSaveTransaction.stageEmptyReturn(dep,binding,100,1,new int[0],new int[0],new int[0],
+                    false,1234,new int[3],0,177,2026,12,14,emptySummary);
+                throw new AssertionError("occupied save accepted for empty return");}
+            catch(IllegalArgumentException expected){}
             try{NativeSaveTransaction.recover(ret,binding);throw new AssertionError("duplicate recovery accepted");}
             catch(IllegalArgumentException expected){}
             byte[] captured=NativeSaveTransaction.stageReturn(dep.clone(),binding,4000,9,new int[]{17,17},new int[]{149},

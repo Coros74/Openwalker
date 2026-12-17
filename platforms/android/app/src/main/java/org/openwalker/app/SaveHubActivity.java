@@ -73,7 +73,7 @@ public final class SaveHubActivity extends Activity {
         super.onCreate(state);
         if(redirectToWalker())return;
         if(state==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())&&
-                WifiWalkActivity.state(this)==WifiWalkActivity.IDLE){
+                (WifiWalkActivity.state(this)==WifiWalkActivity.IDLE||WifiWalkActivity.state(this)==WifiWalkActivity.REGISTERED)){
             try {
                 if(!new LocalWalkJournal(this).pending()){openWalker();return;}
             }catch(Exception e){/* Let the recovery handling below surface the details. */}
@@ -102,7 +102,7 @@ public final class SaveHubActivity extends Activity {
             LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending())return false;
             int wifi=WifiWalkActivity.state(this);
-            if(wifi==WifiWalkActivity.FROZEN){openWalker();return true;}
+            if(wifi==WifiWalkActivity.FROZEN||wifi==WifiWalkActivity.REGISTERED_FROZEN){openWalker();return true;}
             if(wifi==WifiWalkActivity.PREPARED||wifi==WifiWalkActivity.RECOVERY||wifi==WifiWalkActivity.DAMAGED)return false;
             if(journal.walking()){journal.activateMarker();openWalker();return true;}
             if(journal.phase().equals("complete")){
@@ -247,7 +247,7 @@ public final class SaveHubActivity extends Activity {
         card("Receive Walk Results","Return a Pokémon and its rewards to a game save on this device.",
             wireless&&canLocal,this::reviewReturnSource);
         card("Transfer Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);
-        if(wifi==WifiWalkActivity.IDLE)card("Open walker","Open the walker without starting a new local stroll.",true,this::openWalker);
+        if(wifi==WifiWalkActivity.IDLE||wifi==WifiWalkActivity.REGISTERED)card("Open walker","Open the walker without starting a new local stroll.",true,this::openWalker);
         body.addView(label("Close the game or emulator before sending or returning a Pokémon. Your original save is backed up before departure.",13));
     }
 
@@ -846,7 +846,7 @@ public final class SaveHubActivity extends Activity {
         switch(page){
         case PENDING:finish();break;
         case HUB:
-            if(WifiWalkActivity.state(this)==WifiWalkActivity.IDLE)openWalker();
+            if(WifiWalkActivity.state(this)==WifiWalkActivity.IDLE||WifiWalkActivity.state(this)==WifiWalkActivity.REGISTERED)openWalker();
             else finish();
             break;
         case LOADING:case WELCOME:case RECOVERY:case RETURN_SOURCE:showHub();break;

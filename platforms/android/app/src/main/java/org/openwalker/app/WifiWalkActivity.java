@@ -26,7 +26,8 @@ public final class WifiWalkActivity extends Activity {
     private static final int INK=0xff29323a, LINE=0xff404d56, WHITE=0xfffafbfd;
     static final String RETURN="remote_return", RESULTS="remote_results", HOST="game_device", TARGET="return_save";
     static final int IDLE=WalkLifecycle.IDLE, PREPARED=WalkLifecycle.PREPARED, ACTIVE=WalkLifecycle.ACTIVE,
-        FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY;
+        FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY,
+        REGISTERED=WalkLifecycle.REGISTERED, REGISTERED_FROZEN=WalkLifecycle.REGISTERED_FROZEN;
     private static native int nativeState(String path);
     private static native long nativeStart(String path,boolean returning,String results,int ip,int mask,int broadcast,long now);
     private static native void nativeClose(long handle);
@@ -35,7 +36,7 @@ public final class WifiWalkActivity extends Activity {
     private static native String[] nativeTick(long handle,long now);
 
     static int state(android.content.Context context){
-        if(!WifiTestActivity.available())return new java.io.File(context.getFilesDir(),"wifi-live").exists()?DAMAGED:IDLE;
+        if(!WifiTestActivity.available())return (new java.io.File(context.getFilesDir(),"wifi-live").exists()||new java.io.File(context.getFilesDir(),"wifi-fallback").exists())?DAMAGED:IDLE;
         return nativeState(context.getFilesDir().getAbsolutePath());
     }
 

@@ -149,3 +149,28 @@ local interruption before commit receipt, joining Group C, clean
 replacement and original save preservation. Android's local and remote
 registration adapters are still outstanding. Actual 3DS testing is
 pending; do not publish this branch as a release.
+
+## Android wireless walker
+
+Android retains the authenticated OWR2 history and a separate app-private
+profile per interval, using the same portable successor helper as the 3DS.
+The return controller reads the actual saved checkpoint, not a Java UI
+estimate; the offer is immutable before sending. Interrupted receipts
+reconstruct a registered successor on restart. App/foreground pedometer
+lifecycle recognizes Registered/RegisteredFrozen states, stops tracking
+when a transfer starts, and reopens the current successor after its
+verified receipt without clearing data or reusing an earlier profile.
+The Save Manager remains accessible from a registered walker, but new
+walker replacement is allowed only if its empty interval has no rewards.
+A clean registration is moved to a fallback chain during a new receive;
+cancellation preserves it, while a new durable activated profile archives
+it. An older frozen OWR1 offer is migrated only after authentication.
+
+The actual Android JNI/TLS loopback regression now completes occupied
+return, an empty rewards-only interval, a Group C companion join/return,
+and interrupted exact replay, checking active/registered JNI state and
+receipt-driven profile replacement. The ordinary Android host JNI
+regression still passes. The new pure JNI stageEmptyReturn primitive
+exposes the same guarded HGSS empty-return staging (including a fourth
+species summary slot) for the pending Android SAF host/local journal.
+Android host and local full transactional integration still remain.

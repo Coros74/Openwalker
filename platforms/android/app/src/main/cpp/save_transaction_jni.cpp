@@ -123,6 +123,31 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageEmptyReturn(JNIEnv* env,jclass,
+    jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
+    jboolean joined,jint seed,jintArray nature,jint joinNature,jint captureSeed,jint year,jint month,jint day,jintArray summary){
+    try{
+        if(steps<0||watts<0||seed<0||joinNature<0||captureSeed<0||year<0||month<0||day<0)
+            throw std::runtime_error("Invalid empty reward parameters.");
+        auto input=bytes(env,source,kHgssSaveSize);auto prior=decode(bytes(env,binding,bindingBytes));
+        HgssEmptyRewards empty{};auto& r=empty.rewards;
+        r.steps=steps;r.watts=watts;r.items=integers(env,items,3);r.friendGifts=integers(env,gifts,10);
+        r.captures=integers(env,captures,3);r.encounterSeed=seed;r.year=year;r.month=month;r.day=day;
+        empty.joined=joined;empty.joiningNatureStart=joinNature;empty.captureSeed=captureSeed;
+        auto draws=integers(env,nature,3);if(draws.size()!=3)throw std::runtime_error("Missing host nature draws.");
+        std::copy(draws.begin(),draws.end(),r.natureStarts.begin());
+        std::string why;auto result=stageHgssEmptyReturn(input.data(),input.size(),prior,empty,why);
+        if(!result)throw std::runtime_error(why);
+        if(summary){
+            if(env->GetArrayLength(summary)!=8)throw std::runtime_error("Invalid empty return summary.");
+            jint data[8]={static_cast<jint>(result->wattsAdded),0,0,0,0,0,0,0};
+            for(std::size_t i=0;i<result->capturedSpecies.size();++i)data[i==3?7:3+i]=static_cast<jint>(result->capturedSpecies[i]);
+            env->SetIntArrayRegion(summary,0,8,data);
+            if(env->ExceptionCheck())return nullptr;
+        }
+        return javaBytes(env,result->image);
+    }catch(const std::exception& e){error(env,e.what());return nullptr;}
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeSaveTransaction_validSession(JNIEnv* env,jclass,jbyteArray json){
     try{auto data=bytes(env,json,kMaxSessionBytes,false);std::string why;
         return parseWalkSession(std::string_view(reinterpret_cast<const char*>(data.data()),data.size()),why)!=nullptr;

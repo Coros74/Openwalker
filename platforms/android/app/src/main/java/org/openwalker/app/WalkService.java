@@ -35,7 +35,7 @@ public final class WalkService extends Service implements SensorEventListener {
         }
         if (running) return START_NOT_STICKY;
         int wireless=WifiWalkActivity.state(this);
-        if(wireless!=WifiWalkActivity.IDLE&&wireless!=WifiWalkActivity.ACTIVE){
+        if(wireless!=WifiWalkActivity.IDLE&&wireless!=WifiWalkActivity.ACTIVE&&wireless!=WifiWalkActivity.REGISTERED){
             status="Wireless transfer pending";stopSelf();return START_NOT_STICKY;
         }
         try{
@@ -68,7 +68,7 @@ public final class WalkService extends Service implements SensorEventListener {
             stopSelf();
             return START_NOT_STICKY;
         }
-        String error = NativeWalker.init(getFilesDir().getAbsolutePath());
+        String error = NativeWalker.refreshRemoteWalk()?NativeWalker.init(getFilesDir().getAbsolutePath()):"Wireless state unavailable";
         if (error != null || !NativeWalker.activeWalk() || !NativeWalker.resetCounter()) {
             status = "Profile unavailable";
             stopSelf();

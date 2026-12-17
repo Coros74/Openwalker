@@ -111,7 +111,7 @@ public final class WalkerActivity extends Activity {
             }
             if(journal.walking())journal.activateMarker();
         }catch(Exception e){fail(e.getMessage()==null?"Local walk unavailable.":e.getMessage());return;}
-        if(wireless==WifiWalkActivity.FROZEN){showRemoteHold();return;}
+        if(wireless==WifiWalkActivity.FROZEN||wireless==WifiWalkActivity.REGISTERED_FROZEN){showRemoteHold();return;}
         if(wireless==WifiWalkActivity.PREPARED||wireless==WifiWalkActivity.RECOVERY){openSaveHub();return;}
         if(wireless==WifiWalkActivity.DAMAGED){fail("Wireless transfer needs the Wi-Fi-enabled build and may need recovery. Original files are preserved.");return;}
         if(!NativeWalker.refreshRemoteWalk()){fail("Wireless session could not be verified.");return;}
@@ -161,7 +161,7 @@ public final class WalkerActivity extends Activity {
         tracking.setOnClickListener(view -> toggleWalking());
         LinearLayout controls=new LinearLayout(this);
         if(NativeWalker.activeWalk())controls.addView(tracking,new LinearLayout.LayoutParams(0,dp(48),1));
-        if(!NativeWalker.activeWalk()){
+        if(!NativeWalker.activeWalk()||NativeWalker.registeredWalk()){
             Button saves=new Button(this);
             saves.setAllCaps(false);
             saves.setText("Saves");
@@ -169,7 +169,7 @@ public final class WalkerActivity extends Activity {
             saves.setPadding(0,0,0,0);saves.setMinWidth(0);
             walkerCase.styleUtility(saves,false);
             saves.setOnClickListener(view -> {
-                if(!importingPack && !NativeWalker.activeWalk())openSaveHub();
+                if(!importingPack&&(!NativeWalker.activeWalk()||NativeWalker.registeredWalk()))openSaveHub();
             });
             LinearLayout.LayoutParams saveSize=new LinearLayout.LayoutParams(dp(60),dp(48));
             saveSize.setMarginStart(dp(6));
@@ -224,7 +224,7 @@ public final class WalkerActivity extends Activity {
 
     @Override public void onBackPressed(){
         if(transferBusy)return;
-        if(initialized && !NativeWalker.activeWalk() && !failed && !importingPack)openSaveHub();
+        if(initialized&&(!NativeWalker.activeWalk()||NativeWalker.registeredWalk())&&!failed&&!importingPack)openSaveHub();
         else super.onBackPressed();
     }
 
@@ -536,8 +536,14 @@ public final class WalkerActivity extends Activity {
         if(request==WIFI_RETURN_REQUEST){
             transferBusy=false;
             int state=WifiWalkActivity.state(this);
-            if(state==WifiWalkActivity.FROZEN){showRemoteHold();return;}
+            if(state==WifiWalkActivity.FROZEN||state==WifiWalkActivity.REGISTERED_FROZEN){showRemoteHold();return;}
             if(state==WifiWalkActivity.DAMAGED){fail("Could not verify your wireless return. Original files are preserved.");return;}
+            if(state==WifiWalkActivity.REGISTERED){
+                initialized=false;
+                if(NativeWalker.refreshRemoteWalk())recreate();
+                else fail("Could not verify the registered empty walk.");
+                return;
+            }
             if(state==WifiWalkActivity.IDLE){
                 initialized=false;
                 if(NativeWalker.refreshRemoteWalk())openSaveHub();
@@ -557,6 +563,12 @@ public final class WalkerActivity extends Activity {
                 initialized=false;openSaveHub();return;
             }
             if(state==WifiWalkActivity.DAMAGED){fail("Could not verify the incoming Pokémon.");return;}
+            if(state==WifiWalkActivity.REGISTERED){
+                initialized=false;
+                if(NativeWalker.refreshRemoteWalk())recreate();
+                else fail("Could not restore the registered walker.");
+                return;
+            }
             if(NativeWalker.receiveRequested())NativeWalker.press(1);
             refreshAfterLocalConfiguration();
             return;
@@ -604,8 +616,9 @@ public final class WalkerActivity extends Activity {
     }
 
     private boolean canReceiveWalk(){
-        return WifiTestActivity.available()&&!WifiHost.pending(this)&&
-            WifiWalkActivity.state(this)==WifiWalkActivity.IDLE;
+        if(!WifiTestActivity.available()||WifiHost.pending(this))return false;
+        final int state=WifiWalkActivity.state(this);
+        return state==WifiWalkActivity.IDLE||(state==WifiWalkActivity.REGISTERED&&NativeWalker.cleanRegistered());
     }
     private void press(int id) {
         if (failed||transferBusy||settingsOnly) return;
@@ -613,7 +626,7 @@ public final class WalkerActivity extends Activity {
         else {
             playSound();
             if(NativeWalker.receiveRequested()){
-                transferBusy=true;
+                pauseForRemoteReturn();
                 startActivityForResult(WifiWalkActivity.launch(this,false,null),WIFI_RESUME_REQUEST);
             }else if(NativeWalker.returnDestination()==1)offerLocalReturn();
             else if(NativeWalker.returnDestination()==2&&NativeWalker.remoteWalk())offerRemoteReturn();
@@ -629,7 +642,7 @@ public final class WalkerActivity extends Activity {
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(20),dp(32),dp(20),dp(20));
         TextView text=new TextView(this);
-        text.setText("Return pending. Your Pokémon is safe, but walking is paused until the game device confirms the return.");
+        text.setText("Return pending. Your walk is safe, but walking is paused until the game device confirms the return.");
         panel.addView(text);
         Button retry=new Button(this);retry.setText("Reconnect to return");
         retry.setOnClickListener(v->{

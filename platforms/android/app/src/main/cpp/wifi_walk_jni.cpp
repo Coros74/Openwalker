@@ -28,6 +28,7 @@ struct Flow {
     std::unique_ptr<DepartureExchange> departure;
     std::unique_ptr<ReturnChannel> returningChannel;
     std::optional<ReturnMessage> frozen;
+    bool retrying=false;
     unsigned phase=0; // 10 exchanging, 11 review, 12 complete, 13 cancelled
     std::uint64_t sentAt=0;
     Flow(std::string path,bool send,std::string result):
@@ -50,40 +51,15 @@ struct Flow {
                    !ow::wifi::writeOnce(ow::wifi::folder(root,store.current()->offer.walkId)+"/cancelled",Bytes{1}))
                     return false;
             }
+            if(r.phase==HandoffPhase::WalkerActive&&!ow::wifi::prepareActivation(root,r,error))return false;
             return store.save(r);
         }){}
     void fail(std::string why){error=std::move(why);phase=9;}
     bool loadReturn(const Saved& saved){
-        const auto p=ow::wifi::folder(root,saved.record->offer.walkId);
-        std::string e;
-        auto data=ow::wifi::read(p+"/return.offer",kReturnFrameSize,e);
-        if(!e.empty()){fail(e);return false;}
-        if(data){
-            frozen=decodeReturn(data->data(),data->size());
-            if(!frozen||frozen->kind!=ReturnKind::Results||
-               frozen->walkId!=saved.record->offer.walkId){
-                fail("Frozen return journal is invalid. Original walk preserved.");return false;
-            }
-            auto verified=makeReturnOffer(*saved.record,frozen->results);
-            if(!verified||encodeReturn(*verified)!=data){
-                fail("Frozen return journal does not match this walk.");return false;
-            }
-            auto receiptBytes=ow::wifi::read(p+"/return.receipt",kReturnFrameSize,e);
-            if(!e.empty()){fail(e);return false;}
-            if(receiptBytes){
-                auto receipt=decodeReturn(receiptBytes->data(),receiptBytes->size());
-                if(!receipt||!verifyReturnReceipt(*saved.record,*frozen,*receipt)||
-                   !ow::wifi::writeOnce(p+"/return.receipt",*receiptBytes)||
-                   !ow::wifi::retire(root,frozen->walkId)){
-                    fail("Could not verify retirement. Preserve the wireless files; try again.");return false;
-                }
-                phase=12;return false;
-            }
-        }else if(saved.state==State::Frozen){
-            fail("Return journal is incomplete; original walk preserved.");return false;
-        }else if(document.empty()){
-            fail("No settled walk result. Open the walker and choose Send to device.");return false;
-        }
+        retrying=saved.offer.has_value();
+        std::string error;
+        frozen=saved.offer?saved.offer:ow::wifi::checkpointOffer(root,saved,error);
+        if(!frozen){fail(error.empty()?"No settled walk result.":error);return false;}
         return true;
     }
     bool start(std::uint32_t ip,std::uint32_t mask,std::uint32_t broadcast,std::uint64_t now){
@@ -94,12 +70,17 @@ struct Flow {
         auto saved=ow::wifi::inspect(root,true);
         if(saved.state==State::Error||saved.state==State::Recovery){fail(saved.error);return false;}
         if(returning){
-            if(saved.state!=State::Active&&saved.state!=State::Frozen){
-                fail("There is no wireless Pokémon to return.");return false;
+            if(saved.state!=State::Active&&saved.state!=State::Frozen&&
+               saved.state!=State::Registered&&saved.state!=State::RegisteredFrozen){
+                fail("There is no wireless walk to return.");return false;
             }
-            if(!loadReturn(saved))return false;
-        }else if(saved.state==State::Frozen){
-            fail("Finish the pending return before receiving another Pokémon.");return false;
+            if(!loadReturn(saved)||!handoff.restore(*saved.record))return false;
+            return pilot.startBrowse(ip,mask,now);
+        }
+        if(saved.state==State::Registered){
+            if(!ow::wifi::suspendRegistration(root,error)){fail(error);return false;}
+        }else if(saved.state==State::Frozen||saved.state==State::RegisteredFrozen||saved.state==State::Active){
+            fail("Finish the current return before receiving another Pokémon.");return false;
         }
         auto loaded=store.load();
         if(loaded!=HandoffStoreStatus::Ready&&loaded!=HandoffStoreStatus::Empty){
@@ -108,7 +89,6 @@ struct Flow {
         if(store.current()&&!handoff.restore(*store.current())){
             fail("Unable to restore the wireless handoff.");return false;
         }
-        if(returning)return pilot.startBrowse(ip,mask,now);
         return pilot.startReceive(ip,mask,broadcast,"OpenWalker Android",now);
     }
     void approve(std::uint64_t now){
@@ -123,11 +103,13 @@ struct Flow {
             const auto& record=*handoff.record();
             {
                 std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
-                if(!frozen)frozen=makeReturnOffer(record,document);
-                auto encoded=frozen?encodeReturn(*frozen):std::nullopt;
-                const auto p=ow::wifi::folder(root,record.offer.walkId);
-                if(!encoded||!ow::wifi::writeOnce(p+"/return.offer",*encoded)){
-                    fail("Could not verify the return journal. Nothing was sent.");return;
+                const auto current=ow::wifi::inspect(root,true);
+                std::string error;
+                auto exact=current.offer?current.offer:ow::wifi::checkpointOffer(root,current,error);
+                ReturnFileHistory history(ow::wifi::returnDirectory(root,record),PairSide::Receiver);
+                if(!exact||!frozen||encodeReturn(*exact)!=encodeReturn(*frozen)||
+                    !history.remember(record,*frozen,error)){
+                    fail("Could not freeze the exact return journal. Nothing was sent.");return;
                 }
             }
             // From this point the walk is frozen even if the socket closes.
@@ -173,7 +155,7 @@ struct Flow {
         }
         if(!returningChannel){
             returningChannel=std::make_unique<ReturnChannel>(*link,PairSide::Sender);
-            summary=frozen?"Resend the same journal to finish the interrupted return.":
+            summary=retrying?"Resend the same journal to finish the interrupted return.":
                 "Send your walk results to the original game device. Keep the game closed.";
             phase=11;
         }
@@ -182,15 +164,14 @@ struct Flow {
             fail("Return interrupted or timed out. Reconnect to resend the same results.");return;
         }
         if(!receipt)return;
-        if(phase!=10||!frozen||!handoff.record()||
-           !verifyReturnReceipt(*handoff.record(),*frozen,*receipt)){
+        if(phase!=10||!frozen||!handoff.record()){
             fail("The game device did not return a matching receipt. Your walk is preserved.");return;
         }
         std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
-        auto encoded=encodeReturn(*receipt);
-        if(!encoded||!ow::wifi::writeOnce(ow::wifi::folder(root,frozen->walkId)+"/return.receipt",*encoded)||
-           !ow::wifi::retire(root,frozen->walkId)){
-            fail("Could not finish saving the receipt. Reopen Return to verify it.");return;
+        const auto saved=ow::wifi::inspect(root,true);std::string error;
+        if(!saved.offer||encodeReturn(*saved.offer)!=encodeReturn(*frozen)||
+           !ow::wifi::completeReturn(root,saved,*receipt,error)){
+            fail("Could not verify the receipt. Reopen Return to recover.");return;
         }
         phase=12;
     }
