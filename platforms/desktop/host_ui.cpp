@@ -32,7 +32,22 @@ std::string clipped(std::string_view text,std::size_t limit){
     if(text.size()<=limit)return std::string(text);
     return std::string(text.substr(0,limit>3?limit-3:limit))+(limit>3?"...":"");
 }
-std::string shownPath(const fs::path& path){return path.u8string();}
+// GCC 16 defaults to C++20: filesystem U8 output is char8_t, while SDL
+// and our renderer use UTF-8 bytes in char strings. Keep both modes valid.
+std::string shownPath(const fs::path& path){
+    const auto bytes=path.u8string();
+    return std::string(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+}
+fs::path utf8Path(std::string_view bytes){
+#if defined(__cpp_char8_t)
+    std::u8string units;
+    units.reserve(bytes.size());
+    for(unsigned char c:bytes)units.push_back(static_cast<char8_t>(c));
+    return fs::path(units);
+#else
+    return fs::u8path(bytes.begin(),bytes.end());
+#endif
+}
 std::string joinError(std::string error){return error.empty()?"The operation was not completed.":error;}
 void text(SDL_Renderer* r,int x,int y,std::string_view words,int scale,SDL_Color c){
     // Borrow the walker's authored pixel alphabet; rasterize in short
@@ -269,7 +284,7 @@ fs::path initialDirectory(const fs::path& preference){
     in.read(buf.data(),buf.size());
     std::error_code ec;
     if(in.eof()&&in.gcount()>0){
-        const auto last=fs::u8path(std::string(buf.data(),static_cast<std::size_t>(in.gcount())));
+        const auto last=utf8Path(std::string(buf.data(),static_cast<std::size_t>(in.gcount())));
         if(fs::is_directory(last,ec)&&!ec)return last;
     }
     if(const auto* home=SDL_getenv(
@@ -278,7 +293,7 @@ fs::path initialDirectory(const fs::path& preference){
 #else
         "HOME"
 #endif
-        )){auto p=fs::u8path(home);if(fs::is_directory(p,ec)&&!ec)return p;}
+        )){auto p=utf8Path(home);if(fs::is_directory(p,ec)&&!ec)return p;}
     return fs::current_path(ec);
 }
 void rememberDirectory(const fs::path& preference,const fs::path& path){
@@ -287,11 +302,11 @@ void rememberDirectory(const fs::path& preference,const fs::path& path){
     std::ofstream out(preference,std::ios::binary|std::ios::trunc);
     out<<shownPath(path);
 }
-bool supportedSave(const fs::path& path){return bool(platform::nativeSaveSlot(path.filename().u8string()));}
+bool supportedSave(const fs::path& path){return bool(platform::nativeSaveSlot(shownPath(path.filename())));}
 
 std::optional<HgssSelection> chooseFile(Ui& ui,const fs::path& pref,std::string_view title,const char* smoke){
     if(smoke){
-        std::string error;return HgssSelection::open(fs::u8path(smoke),error);
+        std::string error;return HgssSelection::open(utf8Path(smoke),error);
     }
     auto dir=initialDirectory(pref);
     while(!ui.closed){
@@ -316,11 +331,11 @@ std::optional<HgssSelection> chooseFile(Ui& ui,const fs::path& pref,std::string_
             if(chosen==-1||chosen==2)return {};
             if(chosen==-2&&e.key!=Key::Drop)continue;
             fs::path path;
-            if(e.key==Key::Drop)path=fs::u8path(e.value);
+            if(e.key==Key::Drop)path=utf8Path(e.value);
             else if(chosen==0){
                 auto entry=ui.entry("Open a save","Paste a .sav path, or a folder to browse.",4096);
                 if(!entry)continue;
-                path=fs::u8path(*entry);
+                path=utf8Path(*entry);
                 if(path.is_relative())path=dir/path;
             }else if(chosen==1){auto parent=dir.parent_path();if(!parent.empty())dir=parent;break;}
             else path=entries[std::size_t(chosen-3)].first;
@@ -596,9 +611,9 @@ void sendFromSave(Ui& ui,const DesktopHostPaths& paths,const fs::path& pref){
 void resumeDeparture(Ui& ui,const DesktopHostPaths& paths){
     std::vector<std::string> labels,ids;
     std::error_code ec;
-    for(fs::directory_iterator i(fs::u8path(paths.transfers),fs::directory_options::skip_permission_denied,ec),end;
+    for(fs::directory_iterator i(fs::path(paths.transfers),fs::directory_options::skip_permission_denied,ec),end;
         !ec&&i!=end&&ids.size()<512;i.increment(ec)){
-        auto id=i->path().filename().u8string();
+        auto id=shownPath(i->path().filename());
         if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
         HandoffFileStore store(paths.transfers+"/"+id,PairSide::Sender);
         const auto status=store.load();
@@ -630,13 +645,13 @@ void backupBesideExecutable(DesktopHostPaths& paths){
     fs::path base;
 #if defined(__linux__)
     if(const auto* app=SDL_getenv("APPIMAGE");app&&*app){
-        auto image=fs::u8path(app);
+        auto image=utf8Path(app);
         if(image.is_absolute()&&image.extension()==".AppImage")base=image.parent_path();
     }
 #endif
     if(base.empty()){
         auto* p=SDL_GetBasePath();
-        if(p)base=fs::u8path(p);
+        if(p)base=utf8Path(p);
         SDL_free(p);
     }
     if(base.empty()||!base.is_absolute())return;
@@ -684,7 +699,7 @@ bool showSaveManager(SDL_Window*,SDL_Renderer* renderer,const std::string& prefe
     try{
     if(smokeSave)return smokeUi(ui,smokeSave);
     if(preferredRoot.empty()){ui.notice("Save Manager","Can't locate your OpenWalker data folder.");return !ui.closed;}
-    const fs::path root=fs::u8path(preferredRoot)/"save-manager";
+    const fs::path root=utf8Path(preferredRoot)/"save-manager";
     std::error_code ec;
     fs::create_directories(root,ec);
     if(ec||!fs::is_directory(fs::symlink_status(root,ec))||ec){
