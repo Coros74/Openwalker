@@ -5,6 +5,7 @@ namespace pwx::transport {
 struct ReturnResults {
     std::uint32_t steps=0, watts=0;
     std::vector<unsigned> items,friendGifts,captures;
+    bool joined=false; // only a registered empty interval; separate Group C companion
 };
 enum class ReturnKind:std::uint8_t { Results=1, Committed=2 };
 struct ReturnMessage {
@@ -12,6 +13,7 @@ struct ReturnMessage {
     std::string walkId;
     ReturnResults results;
     HandoffDigest proof{};
+    std::uint32_t emptySequence=0; // 0: original occupied return; 1+: registered successors
 };
 constexpr std::size_t kReturnFrameSize=112;
 std::optional<std::vector<std::uint8_t>> encodeReturn(const ReturnMessage&);
@@ -26,6 +28,23 @@ using ReturnCommit=std::function<bool(const ReturnMessage&)>;
 // exact offered results. Do not call before user confirmation.
 std::optional<ReturnMessage> makeReturnReceipt(const HandoffRecord& host,const ReturnMessage&,const ReturnCommit&);
 bool verifyReturnReceipt(const HandoffRecord& walker,const ReturnMessage& frozenOffer,const ReturnMessage& receipt);
+
+// The root pairing remains the host's registration identity. The sequence
+// distinguishes each new empty interval from that original return. The
+// exact previous COMMITTED receipt must come from durable, trusted local
+// storage, never from the incoming peer. For sequence 1 it is the normal
+// occupied return receipt; later intervals chain the last empty receipt.
+std::optional<ReturnMessage> makeEmptyReturnOffer(const HandoffRecord& walker,
+    const ReturnMessage& previous,const ReturnResults&);
+bool verifyEmptyReturnOffer(const HandoffRecord& host,const ReturnMessage& previous,
+    const ReturnMessage& offer);
+std::optional<ReturnMessage> makeEmptyReturnReceipt(const HandoffRecord& host,
+    const ReturnMessage& previous,const ReturnMessage& offer,const ReturnCommit&);
+bool verifyEmptyReturnReceipt(const HandoffRecord& walker,const ReturnMessage& previous,
+    const ReturnMessage& frozenOffer,const ReturnMessage& receipt);
+// Stable transaction identity is independent of the result/proof; changing
+// rewards for an already committed interval must collide, never mint another.
+std::optional<std::string> returnTransactionId(std::string_view rootId,std::uint32_t emptySequence=0);
 
 class ReturnChannel {
 public:

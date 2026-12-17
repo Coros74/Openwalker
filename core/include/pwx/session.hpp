@@ -97,6 +97,18 @@ struct EmptyWalkStart {
 std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     const WalkerCheckpoint& settled,std::uint64_t completedFingerprint,std::string& error);
 
+// Bound extraction for a settled registered empty interval. The session is
+// intentionally not a native outgoing walk. Its durable registration (which
+// includes trainer identity and committed predecessor receipt) is platform
+// state; this pure result never authorizes a live save operation.
+struct EmptyWalkReturnData {
+    std::uint32_t steps=0,watts=0;
+    std::vector<unsigned> items,friendGifts,captures;
+    bool joined=false;
+};
+std::optional<EmptyWalkReturnData> emptyWalkReturnData(const WalkSession& session,
+    const WalkerCheckpoint& checkpoint,std::uint64_t fingerprint,std::string& error);
+
 // Convenience for host-side demos only: serialize already selected entries.
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt={});

@@ -634,7 +634,7 @@ void WalkerGame::press(Button button) noexcept {
                 break;
             case kSettings: settingsSelected_=0; settingsPage_=SettingsPage::Select; screen_ = Screen::Settings; break;
             case kConnect:
-                if(!walkingPokemon_&&(!receiveAvailable_||transferLocked_)) menuMessage_=MenuMessage::NoPokemon;
+                if(!walkingPokemon_&&!registeredEmpty_&&(!receiveAvailable_||transferLocked_)) menuMessage_=MenuMessage::NoPokemon;
                 else {connectSelection_=0;screen_=Screen::ConnectMenu;}
                 break;
             default: break;
@@ -646,16 +646,19 @@ void WalkerGame::press(Button button) noexcept {
     if(screen_==Screen::ConnectMenu || screen_==Screen::ReturnMenu) {
         const bool returning=screen_==Screen::ReturnMenu;
         const bool incoming=!returning&&receiveAvailable_&&!transferLocked_;
+        const bool registeredReceive=!returning&&registeredEmpty_&&receiveAvailable_;
+        const int count=registeredReceive?4:3;
+        if(connectSelection_>=count)connectSelection_=count-1;
         if(button!=Button::Confirm) {
-            connectSelection_=(connectSelection_+(button==Button::Left?2:1))%3;
-        } else if(connectSelection_==2) {
+            connectSelection_=(connectSelection_+(button==Button::Left?count-1:1))%count;
+        } else if(connectSelection_==count-1) {
             screen_=returning?Screen::ConnectMenu:Screen::Menu;
             connectSelection_=returning?1:0;
             cue=SoundCue::Back;
         } else if(returning) {
             screen_=Screen::ReturnPending;
             if(!returnDestination())cue=SoundCue::Failure;
-        } else if(incoming&&connectSelection_==1) {
+        } else if((incoming&&connectSelection_==1)||(registeredReceive&&connectSelection_==2)) {
             screen_=Screen::ReceivePending;
         } else if(connectSelection_==0&&!walkingPokemon_) {
             cue=SoundCue::Failure;
@@ -1016,9 +1019,20 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
         constexpr std::array<std::string_view,3> destinations{"LOCAL SAVE","SEND TO DEVICE","BACK"};
         const std::array<std::string_view,3> incoming{walkingPokemon_?"TRAINER EXCHANGE":"NO WALKING POKEMON","RECEIVE POKEMON","BACK"};
         const auto& entries=returning?destinations:receiveAvailable_&&!transferLocked_?incoming:connect;
-        centered(out,5,returning?"RETURN POKEMON":"CONNECT");
+        centered(out,5,returning?(registeredEmpty_?"RETURN RESULTS":"RETURN POKEMON"):"CONNECT");
         out.fill(0,15,kScreenWidth,1,Shade::Ink);
-        for(int row=0;row<3;++row) {
+        if(!returning&&registeredEmpty_){
+            const bool canReceive=receiveAvailable_;
+            const std::array<std::string_view,4> registered{
+                walkingPokemon_?"TRAINER EXCHANGE":"NO POKEMON","RETURN RESULTS",
+                canReceive?"RECEIVE POKEMON":"BACK","BACK"};
+            const int count=canReceive?4:3;
+            for(int row=0;row<count;++row){
+                const int y=(canReceive?19:24)+(canReceive?11:12)*row;
+                if(row==connectSelection_)drawUiIcon(out,UiIcon::NavRight,4,y);
+                out.text(13,y,registered[static_cast<std::size_t>(row)]);
+            }
+        }else for(int row=0;row<3;++row) {
             const int y=24+12*row;
             if(row==connectSelection_)drawUiIcon(out,UiIcon::NavRight,4,y);
             out.text(13,y,entries[static_cast<std::size_t>(row)]);
@@ -1037,14 +1051,14 @@ void WalkerGame::draw(Framebuffer& out) const noexcept {
                 if(localReturnAvailable_) {
                     centered(out,27,"CONFIRM RETURN");centered(out,39,"CLOSE THE GAME");
                 } else if(remoteReturnAvailable_) {
-                    centered(out,27,"POKEMON NOT LOCAL");centered(out,39,"SEND TO DEVICE");
+                    centered(out,27,registeredEmpty_?"WALK NOT LOCAL":"POKEMON NOT LOCAL");centered(out,39,"SEND TO DEVICE");
                 } else {
                     centered(out,27,"RETURN UNAVAILABLE");centered(out,39,"NO RETURN ADAPTER");
                 }
             } else if(remoteReturnAvailable_) {
                 centered(out,27,"CONNECT TO HOST");centered(out,39,"PLEASE WAIT");
             } else if(localReturnAvailable_) {
-                centered(out,27,"POKEMON IS LOCAL");centered(out,39,"USE LOCAL SAVE");
+                centered(out,27,registeredEmpty_?"WALK IS LOCAL":"POKEMON IS LOCAL");centered(out,39,"USE LOCAL SAVE");
             } else {
                 centered(out,27,"RETURN UNAVAILABLE");centered(out,39,"NO RETURN ADAPTER");
             }

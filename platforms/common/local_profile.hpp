@@ -39,6 +39,15 @@ std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
     const char* base,const char* incoming,bool incomingOptional,
     std::string_view legacyOrDemo,std::string& error);
 
+// Prepare an independently retained successor profile. The caller supplies
+// distinct per-interval private paths and has already verified (or staged
+// behind an unpublished commit boundary) the predecessor's exact return.
+// Never overwrite an existing successor, including one already advanced
+// after a crash. No game-save or network access.
+bool retainEmptySuccessor(const std::string& previousBase,const WalkSession& previousSession,
+    const LocalProfile& previous,const std::string& successorBase,std::string& error);
+bool cleanEmptyInterval(const WalkSession& session,const LocalProfile& profile) noexcept;
+
 // Optional local visual theme. Missing or invalid returns null; error is
 // nonempty only for invalid data. Never alter profile/session files.
 std::unique_ptr<SoundTheme> loadSoundTheme(const std::string& path,std::string& error);

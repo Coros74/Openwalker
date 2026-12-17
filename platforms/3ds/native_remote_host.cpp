@@ -25,6 +25,7 @@ using namespace pwx::host;
 using namespace pwx::transport;
 std::string hostRoot(const std::string& root){return root+"/remote-host";}
 std::string journalRoot(const std::string& root){return root+"/remote-journal";}
+std::string returnHistory(const std::string& root,const std::string& id){return hostRoot(root)+"/"+id+"-returns";}
 bool walkId(std::string_view id){return id.size()==32&&std::all_of(id.begin(),id.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});}
 bool makeFolder(const std::string& path){struct stat s{};return mkdir(path.c_str(),0777)==0||(errno==EEXIST&&stat(path.c_str(),&s)==0&&S_ISDIR(s.st_mode));}
 // Explicit consent at each boundary. This prompt is before the staged
@@ -78,8 +79,12 @@ public:
         if(state_==State::Review&&(keys&KEY_A)){
             if(!host_||!offer_){state_=State::Failed;return;}
             wireless_board::progress("Returning your Pokemon...", "Backing up and verifying the game save.");
-            auto receipt=commitNativeReturn(*host_,*offer_,journalRoot(root_),root_+"/backup",review_?&*review_:nullptr,error_);
-            if(!receipt||!channel_.queue(*receipt,now)){state_=State::Failed;return;}
+            ReturnFileHistory history(returnHistory(root_,offer_->walkId),PairSide::Sender);
+            // Freeze the exact authenticated result before touching the save.
+            if(!history.remember(*host_,*offer_,error_)){state_=State::Failed;return;}
+            auto receipt=previous_?commitNativeEmptyReturn(*host_,*previous_,*offer_,journalRoot(root_),root_+"/backup",review_?&*review_:nullptr,error_):
+                commitNativeReturn(*host_,*offer_,journalRoot(root_),root_+"/backup",review_?&*review_:nullptr,error_);
+            if(!receipt||!history.remember(*host_,*receipt,error_)||!channel_.queue(*receipt,now)){state_=State::Failed;return;}
             state_=State::Sending;
         }
         auto msg=channel_.tick(now);
@@ -90,16 +95,32 @@ public:
         HandoffFileStore store(hostRoot(root_)+"/"+msg->walkId,PairSide::Sender);
         // The received ID is opaque and strictly validated. Only a verified
         // local departure journal may establish the source/trainer binding.
-        if(store.load()!=HandoffStoreStatus::Ready||!store.current()||!verifyReturnOffer(*store.current(),*msg)){
+        if(store.load()!=HandoffStoreStatus::Ready||!store.current()){
             error_="No matching authenticated departure on this 3DS.";state_=State::Failed;return;
+        }
+        ReturnFileHistory history(returnHistory(root_,msg->walkId),PairSide::Sender);
+        const auto intervals=history.inspect(*store.current(),error_);
+        if(!intervals||msg->emptySequence>intervals->size()){state_=State::Failed;return;}
+        if(msg->emptySequence){
+            previous_=(*intervals)[msg->emptySequence-1].receipt;
+            if(!previous_||!verifyEmptyReturnOffer(*store.current(),*previous_,*msg)){
+                error_="No matching committed walker registration.";state_=State::Failed;return;
+            }
+        }else if(!verifyReturnOffer(*store.current(),*msg)){
+            error_="No matching authenticated departure on this 3DS.";state_=State::Failed;return;
+        }
+        const bool retry=msg->emptySequence<intervals->size();
+        if(retry&&encodeReturn((*intervals)[msg->emptySequence].offer)!=encodeReturn(*msg)){
+            error_="These results differ from the frozen return.";state_=State::Failed;return;
         }
         host_=*store.current();offer_=std::move(*msg);
         const auto t=std::time(nullptr);const auto* date=std::localtime(&t);
         NativeReturnDate day{};if(date){day.year=static_cast<unsigned>(date->tm_year+1900);day.month=static_cast<unsigned>(date->tm_mon+1);day.day=static_cast<unsigned>(date->tm_mday);}
-        if(!source_.empty()){
+        if(!source_.empty()&&(!retry||!(*intervals)[offer_->emptySequence].receipt)){
             wireless_board::progress("Preparing your stroll journal...", "Checking the selected game save.");
-            review_=reviewNativeReturn(*host_,*offer_,journalRoot(root_),source_,reviewed_,day,error_);
-        }else error_="Resume only; no new save selected.";
+            review_=previous_?reviewNativeEmptyReturn(*host_,*previous_,*offer_,journalRoot(root_),source_,reviewed_,day,error_):
+                reviewNativeReturn(*host_,*offer_,journalRoot(root_),source_,reviewed_,day,error_);
+        }else error_=retry?"Resume the exact frozen return.":"Resume only; no new save selected.";
         state_=State::Review;
     }
     std::vector<std::pair<std::string,std::uint32_t>> actions() const override {
@@ -115,14 +136,14 @@ public:
         const auto& summary=review_->summary;const auto& rewards=offer_->results;
         return "Stroll journal\n\nSteps: "+std::to_string(rewards.steps)+"\nWatts added: "+std::to_string(summary.wattsAdded)+
             "\nEXP gained: "+std::to_string(summary.xpAdded)+"\nLevels gained: "+std::to_string(summary.newLevel>=summary.oldLevel?summary.newLevel-summary.oldLevel:0)+
-            "\nCaught Pokemon: "+std::to_string(summary.capturedSpecies.size())+"\nItems / gifts: "+std::to_string(rewards.items.size())+" / "+std::to_string(rewards.friendGifts.size())+
+            "\nCaught Pokemon: "+std::to_string(summary.capturedSpecies.size())+(rewards.joined?" (includes wild companion)":"")+"\nItems / gifts: "+std::to_string(rewards.items.size())+" / "+std::to_string(rewards.friendGifts.size())+
             "\n\nClose game/emulator before saving.\n";
     }
 private:
     enum class State{Waiting,Review,Sending,Complete,Failed};
     ReturnChannel channel_;std::string root_,source_;const std::vector<std::uint8_t>& reviewed_;
     State state_=State::Waiting;std::optional<HandoffRecord> host_;std::optional<ReturnMessage> offer_;
-    std::optional<NativeReturnReview> review_;std::string error_;
+    std::optional<NativeReturnReview> review_;std::optional<ReturnMessage> previous_;std::string error_;
 };
 
 bool runSender(const std::string& root,HandoffFileStore& store,StrollHandoff& machine){

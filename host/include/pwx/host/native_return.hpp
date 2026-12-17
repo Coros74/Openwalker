@@ -22,4 +22,18 @@ std::optional<NativeReturnReview> reviewNativeReturn(const transport::HandoffRec
 std::optional<transport::ReturnMessage> commitNativeReturn(const transport::HandoffRecord&,
     const transport::ReturnMessage&,const std::string& journalRoot,const std::string& backupRoot,
     const NativeReturnReview*,std::string& error,const HgssWriteObserver& observer={});
+// The previous receipt is retrieved from the host's private verified
+// registration history, never from the walker. Its transaction must have
+// committed before a successor return can be staged. This does not itself
+// manage which registration is live or retain the new receipt; the platform
+// keeps the exact chain and serializes competing sessions.
+std::optional<NativeReturnReview> reviewNativeEmptyReturn(const transport::HandoffRecord&,
+    const transport::ReturnMessage& previous,const transport::ReturnMessage& offer,
+    const std::string& journalRoot,const std::string& sourcePath,
+    const std::vector<std::uint8_t>& reviewedBytes,NativeReturnDate,std::string& error);
+std::optional<transport::ReturnMessage> commitNativeEmptyReturn(const transport::HandoffRecord&,
+    const transport::ReturnMessage& previous,const transport::ReturnMessage& offer,
+    const std::string& journalRoot,const std::string& backupRoot,const NativeReturnReview*,
+    std::string& error,const HgssWriteObserver& observer={});
+
 }

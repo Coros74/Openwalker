@@ -69,9 +69,13 @@ public:
     // return never completes it, writes a save or removes the companion.
     std::optional<ReturnDestination> returnDestination() const noexcept {
         if(!awake_ || screen_!=Screen::ReturnPending || !transferLocked_ ||
-           !walkingPokemon_ || companionState_.generated) return std::nullopt;
+           (!registeredEmpty_&&(!walkingPokemon_||companionState_.generated)))return std::nullopt;
         return connectSelection_==0?ReturnDestination::LocalSave:ReturnDestination::AnotherDevice;
     }
+    // Adapter-only capability: an empty route document does not authorize
+    // returns. Set only for a verified, durable registration interval.
+    void setRegisteredEmpty(bool value) noexcept {registeredEmpty_=value;if(value)transferLocked_=true;}
+    bool registeredEmpty() const noexcept {return registeredEmpty_;}
     void localReturnAvailable(bool value) noexcept {localReturnAvailable_=value;}
     void remoteReturnAvailable(bool value) noexcept {remoteReturnAvailable_=value;}
     const WalkDiary& diary() const noexcept { return diary_; }
@@ -106,7 +110,7 @@ public:
 
     void setReceiveAvailable(bool enabled) noexcept { receiveAvailable_=enabled; }
     bool receiveRequested() const noexcept {
-        return awake_&&receiveAvailable_&&!transferLocked_&&screen_==Screen::ReceivePending;
+        return awake_&&receiveAvailable_&&(!transferLocked_||registeredEmpty_)&&screen_==Screen::ReceivePending;
     }
     Screen screen() const noexcept { return screen_; }
     std::string_view trainerName() const noexcept { return trainerName_; }
@@ -218,7 +222,7 @@ private:
     int settingsSelected_=0;
     AudioOutput* audio_=nullptr;
     bool awake_=true, wakeNeedsRelease_=false;
-    bool noSleep_=false, transferLocked_=false, localReturnAvailable_=false, remoteReturnAvailable_=false, receiveAvailable_=false;
+    bool noSleep_=false, transferLocked_=false, localReturnAvailable_=false, remoteReturnAvailable_=false, receiveAvailable_=false, registeredEmpty_=false;
     std::uint32_t displayMs_=kWakeDisplayMs, holdMs_=0;
     void sound(SoundCue cue) noexcept { if(audio_) audio_->play(cue,settings_.volume); }
     void sound(Button button) noexcept { sound(button==Button::Confirm?SoundCue::Confirm:SoundCue::Move); }

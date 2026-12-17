@@ -617,6 +617,14 @@ int main(int argc,char** argv){
               "native return review is read-only, accepts moved save");
         check(!hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error),
               "no write before user approval");
+        // A valid MAC alone is not a return commit: the preceding native
+        // publication must exist before the registered successor is admitted.
+        auto hypothetical=makeReturnReceipt(*gameHost->record(),received,[](const auto&){return true;});
+        check(hypothetical.has_value(),"test pre-commit hypothetical receipt");
+        auto premature=makeEmptyReturnOffer(*gameWalker->record(),*hypothetical,ReturnResults{100,3,{17},{},{}});
+        check(premature&&!hg::reviewNativeEmptyReturn(*gameHost->record(),*hypothetical,*premature,journal,
+            moved.string(),stage->image,{2026,12,15},error),"uncommitted predecessor rejected");
+
         check(!hg::commitNativeReturn(*gameHost->record(),received,journal,backups,&*returned,error,
             [](hg::HgssWriteBoundary b){return b!=hg::HgssWriteBoundary::ImageFlushed;}),
               "receipt withheld when return interrupted");
@@ -632,6 +640,78 @@ int main(int argc,char** argv){
         check(hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error).has_value()&&
             hg::readHgssSaveFile(moved.string(),error)==std::optional<std::vector<std::uint8_t>>(returned->summary.image),
               "duplicate offer returns same receipt, never applies rewards twice");
+        // Registered empty strolls retain the original root identity, but
+        // distinct interval IDs and the preceding receipt prevent re-credit.
+        const auto& rh=*gameHost->record();const auto& rw=*gameWalker->record();
+        auto first=makeEmptyReturnOffer(rw,*receipt,ReturnResults{200,10,{17},{},{}});
+        check(first&&first->emptySequence==1&&!verifyReturnOffer(rh,*first),"separate OWR2 domain");
+        auto emptyWire=encodeReturn(*first);
+        check(emptyWire&&emptyWire->size()==kReturnFrameSize&&(*emptyWire)[3]=='2',"fixed-size versioned registered return");
+        auto noncanonical=*emptyWire;noncanonical[79]=1;
+        check(!decodeReturn(noncanonical.data(),noncanonical.size()),"unused byte must be zero");
+        auto forged=*first;forged.results.watts++;check(!verifyEmptyReturnOffer(rh,*receipt,forged),"tampered empty rewards rejected");
+        forged=*first;forged.emptySequence++;check(!verifyEmptyReturnOffer(rh,*receipt,forged),"skipped interval rejected");
+        auto wrongPrior=*receipt;wrongPrior.proof[0]^=1;
+        check(!makeEmptyReturnOffer(rw,wrongPrior,first->results),"forged occupied predecessor rejected");
+        check(returnTransactionId(rh.offer.walkId,0)!=returnTransactionId(rh.offer.walkId,1)&&
+            returnTransactionId(rh.offer.walkId,1)!=returnTransactionId(rh.offer.walkId,2),"unique journal per interval");
+        Pair emptyLink(ReceivePurpose::Return);emptyLink.pair();
+        auto firstWire=transferReturn(emptyLink,*first,true);
+        auto emptyReview=hg::reviewNativeEmptyReturn(rh,*receipt,firstWire,journal,moved.string(),
+            returned->summary.image,{2026,12,16},error);
+        check(emptyReview&&emptyReview->summary.capturedSpecies.empty()&&emptyReview->summary.xpAdded==0,
+            "empty walk without joined Pokemon returns watts and items only");
+        check(!hg::commitNativeEmptyReturn(rh,*receipt,firstWire,journal,backups,nullptr,error),"empty return review before commit");
+        check(!hg::commitNativeEmptyReturn(rh,*receipt,firstWire,journal,backups,&*emptyReview,error,
+            [](hg::HgssWriteBoundary b){return b!=hg::HgssWriteBoundary::Footer;}),"empty return interruption retains frozen result");
+        auto firstReceipt=hg::commitNativeEmptyReturn(rh,*receipt,firstWire,journal,backups,nullptr,error);
+        check(firstReceipt&&verifyEmptyReturnReceipt(rw,*receipt,*first,transferReturn(emptyLink,*firstReceipt,false)),
+            "exact registered return receipt after interrupted commit");
+        auto repeated=makeEmptyReturnOffer(rw,*receipt,ReturnResults{201,10,{17},{},{}});
+        check(repeated&&!hg::commitNativeEmptyReturn(rh,*receipt,*repeated,journal,backups,nullptr,error),
+            "new MAC for altered committed interval cannot re-credit");
+        check(hg::commitNativeEmptyReturn(rh,*receipt,*first,journal,backups,nullptr,error).has_value(),
+            "exact first interval is idempotent");
+        auto second=makeEmptyReturnOffer(rw,*firstReceipt,ReturnResults{900,20,{},{},{0,1,2},true});
+        check(second&&second->emptySequence==2&&second->results.joined&&!verifyEmptyReturnOffer(rh,*receipt,*second),
+            "second interval requires committed first receipt");
+        auto secondWire=encodeReturn(*second);auto secondDecoded=decodeReturn(secondWire->data(),secondWire->size());
+        check(secondDecoded&&secondDecoded->results.joined&&secondDecoded->results.captures==std::vector<unsigned>({0,1,2}),
+            "wild join separate from all three radar catches");
+        auto secondReview=hg::reviewNativeEmptyReturn(rh,*firstReceipt,*second,journal,moved.string(),
+            emptyReview->summary.image,{2026,12,16},error);
+        check(secondReview&&secondReview->summary.capturedSpecies.size()==4&&secondReview->summary.xpAdded==0,
+            "four captures stage without touching original companion");
+        auto secondReceipt=hg::commitNativeEmptyReturn(rh,*firstReceipt,*second,journal,backups,&*secondReview,error);
+        check(secondReceipt&&verifyEmptyReturnReceipt(rw,*firstReceipt,*second,*secondReceipt),"second chained receipt verified");
+        check(!verifyEmptyReturnReceipt(rw,*firstReceipt,*second,*firstReceipt),"old receipt cannot retire later empty interval");
+        check(hg::commitNativeEmptyReturn(rh,*receipt,*first,journal,backups,nullptr,error).has_value()&&
+            hg::readHgssSaveFile(moved.string(),error)==std::optional<std::vector<std::uint8_t>>(secondReview->summary.image),
+            "retry of old interval preserves newer save");
+        ReturnFileHistory hostHistory((copy.parent_path()/"host-return-history").string(),PairSide::Sender);
+        ReturnFileHistory walkerHistory((copy.parent_path()/"walker-return-history").string(),PairSide::Receiver);
+        const auto historyTest=[&](ReturnFileHistory& history,const HandoffRecord& root){
+            check(history.inspect(root,error)->empty(),"fresh receipt history");
+            check(!history.remember(root,*first,error),"no successor before original receipt");
+            check(history.remember(root,*offer,error),"freeze original exact offer");
+            check(!history.remember(root,*first,error),"cannot skip frozen original");
+            check(history.remember(root,*receipt,error)&&history.remember(root,*receipt,error),"persist initial receipt exactly once");
+            check(history.remember(root,*first,error),"freeze empty offer");
+            check(!history.remember(root,*repeated,error),"altered frozen offer rejected");
+            check(!history.remember(root,*second,error),"cannot skip frozen empty interval");
+            check(history.remember(root,*firstReceipt,error)&&history.remember(root,*second,error),"persist prior receipt then next interval");
+            const auto pending=history.inspect(root,error);
+            check(pending&&pending->size()==3&&!pending->back().receipt,"frozen last interval reconstructed");
+            check(history.remember(root,*secondReceipt,error),"persist exact successor receipt");
+            const auto complete=history.inspect(root,error);
+            check(complete&&complete->size()==3&&complete->back().receipt&&
+                complete->back().receipt->emptySequence==2,"entire authenticated receipt chain verified");
+        };
+        historyTest(hostHistory,rh);historyTest(walkerHistory,rw);
+        // No silent rollback to a prior registration if a final file vanishes.
+        const auto histPath=copy.parent_path()/"walker-return-history";
+        fs::remove(histPath/"r00000001.receipt");
+        check(!walkerHistory.inspect(rw,error),"detached later receipt rejected, no rollback");
         std::cout<<"Native HGSS copy and verified journal publication coupled to encrypted handoff; interrupted receipt recovered.\n";
     }
     std::cout<<"Bounded TLS departure framing, durable two-phase handoff, proof separation, reboot/retry and cancellation passed.\n";

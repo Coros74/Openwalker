@@ -397,4 +397,62 @@ std::unique_ptr<WalkSession> prepareSession(LocalProfile& profile,bool loaded,
     if(!loaded) profile.walker.walkingPokemon=session->view().walkingPokemon;
     return session;
 }
+bool retainEmptySuccessor(const std::string& previousBase,const WalkSession& previousSession,
+    const LocalProfile& previous,const std::string& successorBase,std::string& error){
+    error.clear();
+    if(previousBase.empty()||successorBase.empty()||previousBase==successorBase){
+        error="Successor must use a distinct private profile.";return false;
+    }
+    auto next=startEmptyWalk(previousSession,previous.walker,previous.sessionFingerprint,error);
+    if(!next)return false;
+    const auto document=next->session->document();
+    const auto cache=successorBase+".session.json";
+    std::string existing;
+    const auto status=readDocument(cache,existing);
+    if(status==ReadStatus::Invalid||(status==ReadStatus::Read&&existing!=document)){
+        error="Retained successor package differs.";return false;
+    }
+    ProfileStore store(successorBase);
+    LocalProfile stored{};
+    const auto loaded=store.load(stored);
+    if(loaded==LoadProfile::Invalid||(loaded==LoadProfile::Loaded&&status!=ReadStatus::Read)){
+        error="Retained successor checkpoint is damaged.";return false;
+    }
+    if(loaded==LoadProfile::Loaded){
+        if(stored.sessionFingerprint!=next->session->fingerprint()){
+            error="Retained successor fingerprint differs.";return false;
+        }
+        auto verify=std::make_unique<WalkerGame>(next->session->view());
+        if(!verify->restore(stored.walker)){
+            error="Retained successor checkpoint is invalid.";return false;
+        }
+        // Never clear an already initialized or subsequently played profile.
+        return true;
+    }
+    if(status==ReadStatus::Missing&&!retainDocument(cache,document)){
+        error="Could not retain empty successor package.";return false;
+    }
+    if(readDocument(cache,existing)!=ReadStatus::Read||existing!=document){
+        error="Empty successor package readback failed.";return false;
+    }
+    LocalProfile init=previous;
+    init.generation=0;init.sessionFingerprint=next->session->fingerprint();
+    init.walker=std::move(next->checkpoint);
+    if(!store.save(init)){error="Could not save empty successor checkpoint.";return false;}
+    ProfileStore reopened(successorBase);
+    if(reopened.load(stored)!=LoadProfile::Loaded||encodeProfile(stored)!=encodeProfile(init)){
+        error="Empty successor checkpoint readback failed.";return false;
+    }
+    return true;
+}
+bool cleanEmptyInterval(const WalkSession& session,const LocalProfile& profile) noexcept{
+    const auto& checkpoint=profile.walker;
+    return !session.transfer()&&!session.view().walkingPokemon&&
+        profile.sessionFingerprint==session.fingerprint()&&!checkpoint.walkingPokemon&&
+        !checkpoint.companion.generated&&!checkpoint.walk.totalSteps&&!checkpoint.walk.watts&&
+        std::all_of(checkpoint.items.begin(),checkpoint.items.end(),[](auto v){return v==0;})&&
+        std::all_of(checkpoint.captures.begin(),checkpoint.captures.end(),[](auto v){return v==kEmptyCapture;})&&
+        !checkpoint.peer.giftCount();
+}
+
 }

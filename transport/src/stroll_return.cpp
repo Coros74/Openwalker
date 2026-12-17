@@ -6,7 +6,7 @@ namespace pwx::transport {
 namespace {
 using Bytes=std::vector<std::uint8_t>;
 constexpr std::size_t proofOffset=kReturnFrameSize-32;
-constexpr std::array<std::uint8_t,4> magic{{'O','W','R','1'}};
+constexpr std::array<std::uint8_t,4> magic{{'O','W','R','1'}},emptyMagic{{'O','W','R','2'}};
 bool token(std::string_view s){
     return s.size()==32&&s.find_first_not_of("0123456789abcdef")==std::string_view::npos&&
         s.find_first_not_of('0')!=std::string_view::npos;
@@ -21,12 +21,16 @@ bool nonzero(const HandoffDigest& v){return std::any_of(v.begin(),v.end(),[](aut
 bool equal(const HandoffDigest& a,const HandoffDigest& b){
     unsigned mismatch=0;for(std::size_t i=0;i<a.size();++i)mismatch|=a[i]^b[i];return mismatch==0;
 }
-std::optional<HandoffDigest> mac(const HandoffRecord& r,const ReturnMessage& m){
-    if(!nonzero(r.receiverToken)||!nonzero(r.secret)||m.walkId!=r.offer.walkId)return {};
+std::optional<HandoffDigest> mac(const HandoffRecord& r,const ReturnMessage& m,const ReturnMessage* previous=nullptr){
+    if(!nonzero(r.receiverToken)||!nonzero(r.secret)||m.walkId!=r.offer.walkId||
+        bool(m.emptySequence)!=bool(previous))return {};
     auto wire=encodeReturn(m);if(!wire)return {};
     wire->resize(proofOffset);
     wire->insert(wire->end(),r.offer.documentHash.begin(),r.offer.documentHash.end());
     wire->insert(wire->end(),r.offer.departureHash.begin(),r.offer.departureHash.end());
+    if(previous)wire->insert(wire->end(),previous->proof.begin(),previous->proof.end());
+    // OWR1/OWR2 have distinct authenticated magic. For OWR2, the
+    // preceding committed receipt binds this result to its registration.
     // Domain-separated keyed hash via standard HMAC(SHA256). The departure
     // token is scoped to the pair; requiring activation secret also excludes
     // a receiver that only prepared but never received the activation.
@@ -50,8 +54,20 @@ std::optional<HandoffDigest> mac(const HandoffRecord& r,const ReturnMessage& m){
     if(status!=PSA_SUCCESS||destroyed!=PSA_SUCCESS||size!=result.size())return {};
     return result;
 }
-bool verify(const HandoffRecord& r,const ReturnMessage& m){
-    const auto expected=mac(r,m);return expected&&equal(*expected,m.proof);
+bool verify(const HandoffRecord& r,const ReturnMessage& m,const ReturnMessage* previous=nullptr){
+    const auto expected=mac(r,m,previous);return expected&&equal(*expected,m.proof);
+}
+bool predecessor(const HandoffRecord& root,const ReturnMessage& previous){
+    // The first receipt is independently verifiable; later ones rely on
+    // the platform's protected, verified receipt chain. No current peer
+    // message is authority to manufacture a predecessor.
+    return previous.kind==ReturnKind::Committed&&previous.walkId==root.offer.walkId&&
+        previous.emptySequence!=UINT32_MAX&&nonzero(previous.proof)&&encodeReturn(previous)&&
+        (previous.emptySequence||verify(root,previous));
+}
+bool exactReceipt(const ReturnMessage& offer,const ReturnMessage& receipt){
+    auto comparable=receipt;comparable.kind=ReturnKind::Results;comparable.proof=offer.proof;
+    return encodeReturn(comparable)==encodeReturn(offer);
 }
 bool timeout(std::uint64_t now,std::uint64_t since){return now<since||now-since>=30000;}
 }
@@ -60,38 +76,52 @@ std::optional<Bytes> encodeReturn(const ReturnMessage& m){
     const auto& r=m.results;
     if(!token(m.walkId)||(m.kind!=ReturnKind::Results&&m.kind!=ReturnKind::Committed)||
         r.steps>9999999||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
+        (!m.emptySequence&&r.joined)||(m.emptySequence&&!r.joined&&!r.captures.empty())||
         std::any_of(r.items.begin(),r.items.end(),[](unsigned i){return i>65535;})||
         std::any_of(r.friendGifts.begin(),r.friendGifts.end(),[](unsigned i){return i>65535;})||
         std::any_of(r.captures.begin(),r.captures.end(),[](unsigned i){return i>2;}))return {};
     Bytes b(kReturnFrameSize);
-    std::copy(magic.begin(),magic.end(),b.begin());
+    const auto& version=m.emptySequence?emptyMagic:magic;
+    std::copy(version.begin(),version.end(),b.begin());
     b[4]=static_cast<std::uint8_t>(m.kind);
     b[5]=static_cast<std::uint8_t>(r.items.size());b[6]=static_cast<std::uint8_t>(r.friendGifts.size());
-    b[7]=static_cast<std::uint8_t>(r.captures.size());
+    b[7]=static_cast<std::uint8_t>(r.captures.size()|(r.joined?0x80:0));
     std::copy(m.walkId.begin(),m.walkId.end(),b.begin()+8);
     put32(b,40,r.steps);put32(b,44,r.watts);
     auto put=[&](std::size_t p,const std::vector<unsigned>& list){
         for(auto v:list){b[p++]=static_cast<std::uint8_t>(v>>8);b[p++]=static_cast<std::uint8_t>(v);}
     };
-    put(48,r.items);put(54,r.friendGifts);put(74,r.captures);
+    put(48,r.items);put(54,r.friendGifts);
+    if(m.emptySequence){
+        // Pack three 2-bit encounter indices into byte 74. This leaves
+        // room for the full 32-bit interval counter, without changing
+        // ReturnChannel's frame length or any existing OWR1 bytes.
+        for(std::size_t i=0;i<r.captures.size();++i)b[74]|=static_cast<std::uint8_t>(r.captures[i]<<(2*i));
+        put32(b,75,m.emptySequence);
+    }else put(74,r.captures);
     std::copy(m.proof.begin(),m.proof.end(),b.begin()+proofOffset);return b;
 }
 std::optional<ReturnMessage> decodeReturn(const std::uint8_t* b,std::size_t n){
-    if(!b||n!=kReturnFrameSize||!std::equal(magic.begin(),magic.end(),b)||b[5]>3||b[6]>10||b[7]>3)return {};
+    if(!b||n!=kReturnFrameSize||b[5]>3||b[6]>10)return {};
+    const bool empty=std::equal(emptyMagic.begin(),emptyMagic.end(),b);
+    if(!(empty||std::equal(magic.begin(),magic.end(),b))||(b[7]&0x7f)>3||(!empty&&(b[7]&0x80)))return {};
     ReturnMessage m;
+    if(empty){m.emptySequence=get32(b+75);if(!m.emptySequence)return {};m.results.joined=(b[7]&0x80)!=0;}
     m.kind=static_cast<ReturnKind>(b[4]);m.walkId.assign(b+8,b+40);
     m.results.steps=get32(b+40);m.results.watts=get32(b+44);
     auto get=[&](std::size_t p,unsigned count,std::vector<unsigned>& list){
         for(unsigned i=0;i<count;++i,p+=2)list.push_back((unsigned(b[p])<<8)|b[p+1]);
     };
-    get(48,b[5],m.results.items);get(54,b[6],m.results.friendGifts);get(74,b[7],m.results.captures);
+    get(48,b[5],m.results.items);get(54,b[6],m.results.friendGifts);
+    if(empty){for(unsigned i=0;i<(b[7]&0x7f);++i)m.results.captures.push_back((b[74]>>(i*2))&3u);}
+    else get(74,b[7],m.results.captures);
     std::copy_n(b+proofOffset,32,m.proof.begin());
     auto canonical=encodeReturn(m);
     if(!canonical||!nonzero(m.proof)||!std::equal(canonical->begin(),canonical->end(),b))return {};
     return m;
 }
 std::optional<ReturnMessage> makeReturnOffer(const HandoffRecord& walker,const ReturnResults& r){
-    if(walker.phase!=HandoffPhase::WalkerActive)return {};
+    if(walker.phase!=HandoffPhase::WalkerActive||r.joined)return {};
     ReturnMessage m{ReturnKind::Results,walker.offer.walkId,r,{}};
     const auto proof=mac(walker,m);if(!proof)return {};
     m.proof=*proof;return m;
@@ -103,7 +133,7 @@ std::optional<ReturnMessage> makeReturnOffer(const HandoffRecord& walker,std::st
 }
 bool verifyReturnOffer(const HandoffRecord& host,const ReturnMessage& m){
     return (host.phase==HandoffPhase::HostCommitted||host.phase==HandoffPhase::HostDone)&&
-        m.kind==ReturnKind::Results&&verify(host,m);
+        !m.emptySequence&&m.kind==ReturnKind::Results&&verify(host,m);
 }
 std::optional<ReturnMessage> makeReturnReceipt(const HandoffRecord& host,const ReturnMessage& offer,const ReturnCommit& commit){
     if(!verifyReturnOffer(host,offer)||!commit)return {};
@@ -115,8 +145,42 @@ std::optional<ReturnMessage> makeReturnReceipt(const HandoffRecord& host,const R
 bool verifyReturnReceipt(const HandoffRecord& walker,const ReturnMessage& offer,const ReturnMessage& receipt){
     if(walker.phase!=HandoffPhase::WalkerActive||offer.kind!=ReturnKind::Results||
        receipt.kind!=ReturnKind::Committed||!verify(walker,offer)||!verify(walker,receipt))return false;
-    auto comparable=receipt;comparable.kind=ReturnKind::Results;comparable.proof=offer.proof;
-    return encodeReturn(comparable)==encodeReturn(offer);
+    return exactReceipt(offer,receipt);
+}
+std::optional<ReturnMessage> makeEmptyReturnOffer(const HandoffRecord& walker,
+    const ReturnMessage& previous,const ReturnResults& results){
+    if(walker.phase!=HandoffPhase::WalkerActive||!predecessor(walker,previous))return {};
+    ReturnMessage offer{ReturnKind::Results,walker.offer.walkId,results,{},previous.emptySequence+1};
+    const auto proof=mac(walker,offer,&previous);if(!proof)return {};
+    offer.proof=*proof;return offer;
+}
+bool verifyEmptyReturnOffer(const HandoffRecord& host,const ReturnMessage& previous,
+    const ReturnMessage& offer){
+    return (host.phase==HandoffPhase::HostCommitted||host.phase==HandoffPhase::HostDone)&&
+        predecessor(host,previous)&&offer.kind==ReturnKind::Results&&
+        offer.emptySequence==previous.emptySequence+1&&verify(host,offer,&previous);
+}
+std::optional<ReturnMessage> makeEmptyReturnReceipt(const HandoffRecord& host,const ReturnMessage& previous,
+    const ReturnMessage& offer,const ReturnCommit& commit){
+    if(!verifyEmptyReturnOffer(host,previous,offer)||!commit)return {};
+    auto response=offer;response.kind=ReturnKind::Committed;
+    const auto proof=mac(host,response,&previous);
+    if(!proof||!commit(offer))return {};
+    response.proof=*proof;return response;
+}
+bool verifyEmptyReturnReceipt(const HandoffRecord& walker,const ReturnMessage& previous,
+    const ReturnMessage& offer,const ReturnMessage& receipt){
+    return walker.phase==HandoffPhase::WalkerActive&&predecessor(walker,previous)&&
+        offer.kind==ReturnKind::Results&&receipt.kind==ReturnKind::Committed&&
+        offer.emptySequence==previous.emptySequence+1&&verify(walker,offer,&previous)&&
+        verify(walker,receipt,&previous)&&exactReceipt(offer,receipt);
+}
+std::optional<std::string> returnTransactionId(std::string_view id,std::uint32_t sequence){
+    if(!token(id))return {};
+    std::string domain=sequence?"OpenWalker/EmptyReturn/v1/":"OpenWalker/Return/v1/";
+    domain+=id;
+    if(sequence){domain+='/';domain+=std::to_string(sequence);}
+    return handoffSha256(reinterpret_cast<const std::uint8_t*>(domain.data()),domain.size());
 }
 void ReturnChannel::fail() noexcept{failed_=true;link_.cancel();}
 bool ReturnChannel::queue(const ReturnMessage& m,std::uint64_t now){

@@ -15,7 +15,7 @@ struct Files {
     ~Files(){cleanup();}
     void cleanup(){
         for(const auto* ext:{".a",".b",".session.json",".session.json.tmp",".incoming.json"})
-            std::remove((base+ext).c_str());
+            {std::remove((base+ext).c_str());std::remove((base+".next"+ext).c_str());}
     }
 };
 void write(const std::string& path,std::string_view data) {
@@ -134,10 +134,11 @@ int main(int argc,char** argv) {
     auto linkedDoc=example;
     auto close=linkedDoc.rfind('}');
     linkedDoc.insert(close,",\"transfer\":{\"schema\":1,\"walk_id\":\"0123456789abcdef0123456789abcdef\",\"departure_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}");
+    linkedDoc.insert(linkedDoc.rfind('}'),",\"walk_rules\":{\"schema\":1,\"no_sleep\":true}");
     auto linked=parseWalkSession(linkedDoc,error);
     check(linked&&linked->transfer(),"test activated session");
     const auto linkedEmpty=startEmptyWalk(*linked,*game.checkpoint(),linked->fingerprint(),error);
-    check(linkedEmpty&&!linkedEmpty->session->transfer()&&
+    check(linkedEmpty&&linkedEmpty->session->view().noSleep&&!linkedEmpty->session->transfer()&&
           linkedEmpty->session->document().find("0123456789abcdef")==std::string_view::npos,
           "former outgoing transfer identity is never reused");
     const auto previous=*game.checkpoint();
@@ -157,12 +158,31 @@ int main(int argc,char** argv) {
           next->checkpoint.items[0]==0&&next->checkpoint.captures[0]==kEmptyCapture&&
           next->checkpoint.peer.giftCount()==0,"no previously credited rewards are retained");
     WalkerGame freshEmpty(nv);check(freshEmpty.restore(next->checkpoint),"start the new checkpoint");
+    auto preJoin=emptyWalkReturnData(*next->session,next->checkpoint,next->session->fingerprint(),error);
+    check(preJoin&&!preJoin->joined&&!preJoin->steps&&preJoin->captures.empty(),"empty result before join");
+    check(!emptyWalkReturnData(*session,previous,session->fingerprint(),error),"ordinary result cannot be treated as empty");
+    // The route-only document itself has no return authority. An adapter
+    // that validates the retained registration enables both empty returns
+    // and (when clean) receipt of a new walking Pokemon.
+    WalkerGame registered(nv);check(registered.restore(next->checkpoint),"registered menu checkpoint");
+    registered.setRegisteredEmpty(true);registered.localReturnAvailable(true);registered.setReceiveAvailable(true);
+    registered.press(Button::Confirm);registered.press(Button::Confirm);
+    check(registered.screen()==Screen::ConnectMenu,"registered empty Connect available before joining");
+    registered.press(Button::Right);registered.press(Button::Confirm);registered.press(Button::Confirm);
+    check(registered.returnDestination()==ReturnDestination::LocalSave,"empty rewards can return without a Pokemon");
+    registered.press(Button::Confirm);registered.press(Button::Left);registered.press(Button::Confirm);
+    check(registered.screen()==Screen::ConnectMenu,"back to registered Connect");
+    registered.press(Button::Right);registered.press(Button::Confirm);
+    check(registered.receiveRequested(),"clean registered walker can receive a new Pokemon");
     freshEmpty.addSteps(300);
     for(unsigned seed=0;;++seed){WalkerRandom r(seed);if(r.next()%100<40){freshEmpty.seedRandom(seed);break;}}
     freshEmpty.tick(kWakeDisplayMs);freshEmpty.tick(kWakeHoldMs,true);
     check(freshEmpty.socialOffer()==SocialEvent::Join,"new empty walk can attract a companion");
     freshEmpty.press(Button::Confirm);
     check(freshEmpty.companionState().generated&&freshEmpty.walkState().totalSteps==300,"only new steps accrue");
+    auto joinedResult=emptyWalkReturnData(*next->session,*freshEmpty.checkpoint(),next->session->fingerprint(),error);
+    check(joinedResult&&joinedResult->joined&&joinedResult->steps==300&&joinedResult->captures.empty(),
+        "joining separate from captured slots");
     auto afterJoin=startEmptyWalk(*next->session,*freshEmpty.checkpoint(),next->session->fingerprint(),error);
     check(afterJoin&& !afterJoin->checkpoint.walkingPokemon&&afterJoin->checkpoint.walk.totalSteps==0,
           "subsequent completed empty walk can restart without re-crediting companion or steps");
@@ -179,6 +199,20 @@ int main(int argc,char** argv) {
     check(retained && profile.sessionFingerprint==session->fingerprint(),"cache exact session");
     profile.walker=*game.checkpoint();
     check(store.save(profile),"save custom checkpoint");
+    const auto successor=files.base+".next";
+    check(retainEmptySuccessor(files.base,*retained,profile,successor,error),"retain new empty profile");
+    check(!retainEmptySuccessor(files.base,*retained,profile,files.base,error),"refuse reuse of preceding profile");
+    LocalProfile emptyProfile;ProfileStore nextStore(successor);
+    check(nextStore.load(emptyProfile)==LoadProfile::Loaded,"reopen empty profile");
+    auto emptyPackage=prepareSession(emptyProfile,true,successor.c_str(),nullptr,false,"",error);
+    check(emptyPackage&&cleanEmptyInterval(*emptyPackage,emptyProfile),"fresh retained empty interval can accept a new walk");
+    WalkerGame retainedEmpty(emptyPackage->view());check(retainedEmpty.restore(emptyProfile.walker),"restore registered empty profile");
+    retainedEmpty.addSteps(50);emptyProfile.walker=*retainedEmpty.checkpoint();
+    check(nextStore.save(emptyProfile)&&!cleanEmptyInterval(*emptyPackage,emptyProfile),"pending empty rewards block replacement");
+    check(retainEmptySuccessor(files.base,*retained,profile,successor,error),"repeat interrupted transition idempotent");
+    LocalProfile afterRetry;ProfileStore readRetry(successor);
+    check(readRetry.load(afterRetry)==LoadProfile::Loaded&&afterRetry.walker.walk.totalSteps==50,
+        "idempotent transition does not reset advanced successor");
     // Host file disappears; walker retains all chosen records/images.
     std::remove(input.c_str());
     LocalProfile reopened; ProfileStore reader(files.base);

@@ -1,5 +1,6 @@
 #pragma once
 #include "pwx/transport/stroll_handoff.hpp"
+#include "pwx/transport/stroll_return.hpp"
 
 namespace pwx::transport {
 // Private, role-specific, append-only durable state. Use app-private storage
@@ -35,4 +36,27 @@ private:
     std::optional<HandoffRecord> current_;
     bool loaded_=false;
 };
+// Append-only result/receipt pairs for one original registration. The root
+// pairing is stable; sequence zero is the initial occupied return. The
+// caller must authorize and verify host save publication before saving
+// a receipt. Never transmit a receipt or activate a successor until stored.
+struct StoredReturnInterval {
+    ReturnMessage offer;
+    std::optional<ReturnMessage> receipt;
+};
+class ReturnFileHistory {
+public:
+    ReturnFileHistory(std::string directory,PairSide role):directory_(std::move(directory)),role_(role){}
+    // Scan the complete contiguous chain and reject detached/torn/mutated
+    // final records. A missing directory is an empty history. Temporary
+    // files are not published state. All successful reads are re-flushed.
+    std::optional<std::vector<StoredReturnInterval>> inspect(const HandoffRecord& root,std::string& error) const;
+    // Idempotent exact replays allowed. Cannot append another interval past
+    // an unacknowledged one, skip a sequence, or replace an existing frame.
+    bool remember(const HandoffRecord& root,const ReturnMessage&,std::string& error) const;
+private:
+    std::string directory_;
+    PairSide role_;
+};
+
 }

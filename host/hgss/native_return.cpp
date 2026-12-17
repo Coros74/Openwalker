@@ -21,8 +21,7 @@ std::optional<Context> context(const HandoffRecord& host,const ReturnMessage& of
     const auto sessionHash=transport::handoffSha256(
         reinterpret_cast<const std::uint8_t*>(host.offer.document.data()),host.offer.document.size());
     if(!sessionHash||*sessionHash!=options.sessionSha256){error="Departure session differs.";return {};}
-    auto resultId=std::string("OpenWalker/Return/v1/")+offer.walkId;
-    auto id=transport::handoffSha256(reinterpret_cast<const std::uint8_t*>(resultId.data()),resultId.size());
+    auto id=transport::returnTransactionId(offer.walkId);
     if(!id||*id==offer.walkId){error="Return transaction identity failed.";return {};}
     Context c{*id,{departure->binding,{}}};
     auto& r=c.recipe.rewards;
@@ -49,6 +48,42 @@ std::optional<Context> context(const HandoffRecord& host,const ReturnMessage& of
         }
         r.friendshipRolls=rolls;
     }
+    return c;
+}
+struct EmptyContext {
+    std::string id;
+    HgssEmptyReturnRecipe recipe;
+};
+std::optional<EmptyContext> emptyContext(const HandoffRecord& host,const ReturnMessage& previous,
+    const ReturnMessage& offer,const std::string& root,std::string& error){
+    if(!transport::verifyEmptyReturnOffer(host,previous,offer)||host.hostContextHash.empty()){
+        error="Wrong empty return registration or authentication.";return {};
+    }
+    const auto priorId=transport::returnTransactionId(offer.walkId,previous.emptySequence);
+    if(!priorId){error="Invalid predecessor identity.";return {};}
+    const auto prior=readHgssTransactionIdentity(root,*priorId,error);
+    if(!prior||!hasHgssCommitReceipt(*prior)){error="Preceding return has not committed.";return {};}
+    const auto t=readHgssTransactionIdentity(root,offer.walkId,error);
+    if(!t)return {};
+    const auto departure=inspectHgssDepartureJournal(*t,error);
+    if(!departure||!departure->recipe.remote){error="Missing original registered departure.";return {};}
+    const auto& options=*departure->recipe.remote;
+    const auto sessionHash=transport::handoffSha256(
+        reinterpret_cast<const std::uint8_t*>(host.offer.document.data()),host.offer.document.size());
+    if(!sessionHash||*sessionHash!=options.sessionSha256){error="Registration session differs.";return {};}
+    auto id=transport::returnTransactionId(offer.walkId,offer.emptySequence);
+    if(!id||*id==offer.walkId||*id==*priorId){error="Empty return transaction identity failed.";return {};}
+    EmptyContext c{*id,{departure->binding,{}}};
+    auto& e=c.recipe.rewards;auto& r=e.rewards;
+    r.steps=offer.results.steps;r.watts=offer.results.watts;r.items=offer.results.items;
+    r.friendGifts=offer.results.friendGifts;r.captures=offer.results.captures;
+    r.encounterSeed=options.encounterSeed;
+    e.joined=offer.results.joined;
+    for(std::size_t i=0;i<r.captures.size();++i)
+        r.natureStarts[i]=(unsigned(offer.proof[2*i])*256+offer.proof[2*i+1])%24;
+    e.joiningNatureStart=(unsigned(offer.proof[6])*256+offer.proof[7])%24;
+    std::uint32_t seed=0;for(std::size_t i=8;i<12;++i)seed=(seed<<8)|offer.proof[i];
+    e.captureSeed=seed%86400;
     return c;
 }
 bool sameBinding(const HgssWalkBinding& a,const HgssWalkBinding& b){
@@ -95,4 +130,40 @@ std::optional<ReturnMessage> commitNativeReturn(const HandoffRecord& host,
         return published==HgssPublication::Committed||published==HgssPublication::AlreadyCommitted;
     });
 }
+std::optional<NativeReturnReview> reviewNativeEmptyReturn(const HandoffRecord& host,
+    const ReturnMessage& previous,const ReturnMessage& offer,const std::string& root,const std::string& path,
+    const std::vector<std::uint8_t>& bytes,NativeReturnDate date,std::string& error){
+    auto c=emptyContext(host,previous,offer,root,error);if(!c)return {};
+    auto& r=c->recipe.rewards.rewards;r.year=date.year;r.month=date.month;r.day=date.day;
+    auto result=stageHgssEmptyReturn(bytes.data(),bytes.size(),c->recipe.priorBinding,c->recipe.rewards,error);
+    if(!result)return {};
+    return NativeReturnReview{path,bytes,std::move(*result),date};
+}
+std::optional<ReturnMessage> commitNativeEmptyReturn(const HandoffRecord& host,
+    const ReturnMessage& previous,const ReturnMessage& offer,const std::string& root,
+    const std::string& backup,const NativeReturnReview* review,std::string& error,const HgssWriteObserver& observe){
+    auto c=emptyContext(host,previous,offer,root,error);if(!c)return {};
+    return transport::makeEmptyReturnReceipt(host,previous,offer,[&](const ReturnMessage&){
+        auto t=readHgssTransactionIdentity(root,c->id,error);
+        if(!t){
+            if(!review)return false;
+            auto& r=c->recipe.rewards.rewards;r.year=review->date.year;r.month=review->date.month;r.day=review->date.day;
+            auto exact=stageHgssEmptyReturn(review->reviewedBytes.data(),review->reviewedBytes.size(),
+                c->recipe.priorBinding,c->recipe.rewards,error);
+            if(!exact||exact->image!=review->summary.image){error="Empty return review differs from authenticated rewards.";return false;}
+            HgssTransaction created{c->id,review->sourcePath,root};
+            if(!prepareHgssTransaction(created,backup,review->reviewedBytes,c->recipe,error))return false;
+            t=std::move(created);
+        }
+        const auto published=publishHgssTransaction(*t,error,observe,[&](const HgssRecipe& recipe,const auto&,const auto&){
+            const auto* accepted=std::get_if<HgssEmptyReturnRecipe>(&recipe);
+            const auto& expected=c->recipe.rewards;
+            return accepted&&sameBinding(accepted->priorBinding,c->recipe.priorBinding)&&
+                sameRewards(accepted->rewards.rewards,expected.rewards)&&accepted->rewards.joined==expected.joined&&
+                accepted->rewards.joiningNatureStart==expected.joiningNatureStart&&accepted->rewards.captureSeed==expected.captureSeed;
+        });
+        return published==HgssPublication::Committed||published==HgssPublication::AlreadyCommitted;
+    });
+}
+
 }

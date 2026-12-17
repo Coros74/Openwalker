@@ -341,6 +341,15 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
             return fail("invalid local enhancement flag");
         session->noSleep_=local.noSleep;
     }
+    if(const auto* rules=root.at("empty_walk_rules")){
+        std::uint32_t schema=0;
+        const auto* noSleep=rules->at("no_sleep");
+        if(session->hasCompanion_||session->transfer_||rules->kind!=Json::Kind::Object||
+           rules->obj.size()!=2||!number(rules->at("schema"),schema)||schema!=1||
+           !noSleep||noSleep->kind!=Json::Kind::Boolean||!noSleep->number)
+            return fail("invalid empty walk rules");
+        session->noSleep_=true;
+    }
     session->document_=std::string(json);
     std::uint64_t h=UINT64_C(14695981039346656037);
     for(unsigned char c:json) h=(h^c)*UINT64_C(1099511628211);
@@ -470,7 +479,9 @@ std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     if(pos==std::string::npos){error="Unable to retain empty route.";return {};}
     document.resize(pos);
     document+=",\"companion\":null,";
-    field(document,"species_namespace",completed.speciesNamespace());document+='}';
+    field(document,"species_namespace",completed.speciesNamespace());
+    if(v.noSleep)document+=",\"empty_walk_rules\":{\"schema\":1,\"no_sleep\":true}";
+    document+='}';
     auto empty=parseWalkSession(document,error);
     if(!empty)return {};
     WalkerCheckpoint next{};
@@ -490,6 +501,28 @@ std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     auto check=std::make_unique<WalkerGame>(empty->view());
     if(!check->restore(next)){error="Invalid empty walk checkpoint.";return {};}
     return EmptyWalkStart{std::move(empty),std::move(next)};
+}
+std::optional<EmptyWalkReturnData> emptyWalkReturnData(const WalkSession& session,
+    const WalkerCheckpoint& checkpoint,std::uint64_t fingerprint,std::string& error){
+    error.clear();
+    if(session.transfer()||session.view().walkingPokemon||fingerprint!=session.fingerprint()||
+        (checkpoint.walkingPokemon!=checkpoint.companion.generated)){
+        error="Checkpoint does not belong to a retained empty route.";return {};
+    }
+    auto verifier=std::make_unique<WalkerGame>(session.view());
+    if(!verifier->restore(checkpoint)||checkpoint.walk.totalSteps>9999999||checkpoint.walk.watts>9999){
+        error="Invalid empty stroll checkpoint.";return {};
+    }
+    EmptyWalkReturnData data{};
+    data.steps=checkpoint.walk.totalSteps;data.watts=checkpoint.walk.watts;
+    data.joined=checkpoint.companion.generated;
+    for(auto i:checkpoint.items)if(i)data.items.push_back(i);
+    for(auto i:checkpoint.peer.gifts)if(i)data.friendGifts.push_back(i);
+    for(auto i:checkpoint.captures)if(i!=kEmptyCapture)data.captures.push_back(i);
+    if(!data.joined&&(!data.captures.empty()||!data.friendGifts.empty())){
+        error="Empty stroll has rewards that require a companion.";return {};
+    }
+    return data;
 }
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {

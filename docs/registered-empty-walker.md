@@ -70,3 +70,45 @@ joined Pokémon must still be able to credit Watts and items.
    merging; physical hardware testing remains required.
 
 The foundation alone is not a usable feature or a release.
+
+## Wire and retained-profile foundation
+
+The original OWR1 return frame remains byte-for-byte compatible. OWR2
+uses the same 112-byte frame size, root walk ID, role and TLS purpose, but
+has a positive 32-bit interval sequence, a separate joined flag, and packs
+the three two-bit capture indices. The MAC binds the original root document
+and departure hash plus the previous committed receipt proof. Each interval
+has a distinct deterministic domain-separated native transaction ID derived
+from the root ID and sequence, not the reward contents. Altered retries
+therefore cannot allocate new transactions.
+
+`ReturnFileHistory` stores exact offer/receipt pairs in a separate private
+directory, checks all contiguous proofs using the original role/record and
+rejects detached records. Host code must call it only after explicit approval
+for offers and verified native/SAF publication for receipts. Walker code
+stores the frozen offer before transmission and the verified exact receipt
+before activating a successor. Transfer recovery retries the same pair.
+The per-registration history is bounded at 8192 intervals; no silent
+deletion or reuse at that limit.
+
+`retainEmptySuccessor` uses a separate private profile base for each
+interval and retains exactly the derived route package plus a fresh reward
+checkpoint. It preserves the saved hardware counter baseline and existing
+settings, including No Sleep in the retained empty content. It is idempotent
+on restart and will never reset an already-advanced successor. The adapter
+must explicitly enable `setRegisteredEmpty` and provide return/receive
+capabilities after verifying registration ownership; arbitrary route-only
+packages do not become eligible for live returns.
+
+The 3DS host receives OWR2 using the same graphical wireless workflow, with
+guarded native save publication and a separate per-root return history.
+Existing occupied OWR1 sends remain accepted; replay of an old committed
+OWR1 transaction can populate the history from its exact verified receipt.
+This is still a development branch: the platform walker successor selection
+and Android/local adapters must be integrated before the feature is usable.
+
+For replacement with a new Pokémon, preserve an empty registration if a
+new departure/receive is cancelled. Keep prior records archived and select
+only one durable active/registered profile. Do not expose a frozen interval
+as playable or silently drop outstanding new steps, Watts, a joined Pokémon,
+or inventory when switching.

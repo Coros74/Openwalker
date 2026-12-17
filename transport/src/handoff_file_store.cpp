@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <set>
+#include <map>
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <direct.h>
@@ -357,4 +358,142 @@ std::optional<HandoffRecord> HandoffFileStore::cancelledTombstone(std::string_vi
     if(!loaded_||s.next!=next_||s.chain!=chain_||s.status!=HandoffStoreStatus::Ready||!s.tombstone||!cancelled(s.tombstone->phase))return std::nullopt;
     return s.tombstone;
 }
+namespace {
+constexpr std::size_t returnLimit=8192;
+struct ReturnFiles {bool offer=false,receipt=false;};
+std::string returnName(std::uint32_t sequence,ReturnKind kind){
+    char prefix[12]{};std::snprintf(prefix,sizeof(prefix),"r%08x",static_cast<unsigned>(sequence));
+    return std::string(prefix)+(kind==ReturnKind::Results?".offer":".receipt");
+}
+bool registerReturnName(std::map<std::uint32_t,ReturnFiles>& files,std::string n){
+    if(n=="."||n=="..")return true;
+#if defined(_WIN32) || defined(__3DS__)
+    for(auto& c:n)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+#endif
+    bool temp=n.size()>=4&&n.substr(n.size()-4)==".tmp";
+    if(temp)n.resize(n.size()-4);
+    if(n.size()<9||n[0]!='r')return false;
+    std::uint32_t seq=0;
+    for(unsigned i=1;i<=8;++i){
+        const char c=n[i];if(!((c>='a'&&c<='f')||(c>='0'&&c<='9')))return false;
+        seq=(seq<<4)|static_cast<unsigned>(c<='9'?c-'0':c-'a'+10);
+    }
+    bool isOffer=n.substr(9)==".offer",isReceipt=n.substr(9)==".receipt";
+    if(!isOffer&&!isReceipt)return false;
+    if(seq>=returnLimit)return false;
+    if(temp)return true;
+    auto& f=files[seq];auto& slot=isOffer?f.offer:f.receipt;
+    if(slot)return false;slot=true;return true;
+}
+bool listReturns(const std::string& dir,std::map<std::uint32_t,ReturnFiles>& files){
+#ifdef _WIN32
+    struct _finddata_t info{};
+    const auto handle=_findfirst(join(dir,"*").c_str(),&info);
+    if(handle==-1)return errno==ENOENT;
+    bool ok=true;do{if(!registerReturnName(files,info.name)){ok=false;break;}}while(_findnext(handle,&info)==0);
+    if(ok&&errno!=ENOENT)ok=false;
+    return _findclose(handle)==0&&ok;
+#else
+    DIR* d=opendir(dir.c_str());if(!d)return false;
+    bool ok=true;for(;;){errno=0;auto* entry=readdir(d);if(!entry){if(errno)ok=false;break;}
+        if(!registerReturnName(files,entry->d_name)){ok=false;break;}}
+    return closedir(d)==0&&ok;
+#endif
+}
+std::optional<ReturnMessage> readReturnFile(const std::string& dir,std::uint32_t seq,ReturnKind kind){
+    const auto path=join(dir,returnName(seq,kind));
+    auto raw=readBounded(path,kReturnFrameSize);
+    if(!raw||!flushFile(path))return {};
+    auto msg=decodeReturn(raw->data(),raw->size());
+    return msg&&msg->kind==kind&&msg->emptySequence==seq?msg:std::nullopt;
+}
+bool sameReturn(const ReturnMessage& a,const ReturnMessage& b){
+    const auto aa=encodeReturn(a),bb=encodeReturn(b);
+    return aa&&bb&&aa==bb;
+}
+bool offerVerified(PairSide role,const HandoffRecord& root,const ReturnMessage* previous,const ReturnMessage& offer){
+    if(role==PairSide::Sender)return previous?verifyEmptyReturnOffer(root,*previous,offer):verifyReturnOffer(root,offer);
+    if(role!=PairSide::Receiver||offer.kind!=ReturnKind::Results)return false;
+    const auto expected=previous?makeEmptyReturnOffer(root,*previous,offer.results):makeReturnOffer(root,offer.results);
+    return expected&&sameReturn(offer,*expected);
+}
+bool receiptVerified(PairSide role,const HandoffRecord& root,const ReturnMessage* previous,
+    const ReturnMessage& offer,const ReturnMessage& receipt){
+    if(role==PairSide::Receiver)return previous?verifyEmptyReturnReceipt(root,*previous,offer,receipt):verifyReturnReceipt(root,offer,receipt);
+    if(role!=PairSide::Sender)return false;
+    // Compute the expected receipt without side effects. The caller has
+    // separately checked/committed the durable native/SAF transaction.
+    const ReturnCommit check=[](const auto&){return true;};
+    const auto expected=previous?makeEmptyReturnReceipt(root,*previous,offer,check):makeReturnReceipt(root,offer,check);
+    return expected&&sameReturn(receipt,*expected);
+}
+bool writeReturnFile(const std::string& path,const Bytes& bytes){
+    const auto temp=path+".tmp";
+    Stat st{};
+    if(statPath(path.c_str(),&st)==0)return isFile(st)&&readBounded(path,bytes.size())==bytes&&
+        flushFile(path)&&flushDir(parent(path));
+    if(errno!=ENOENT)return false;
+    // Temporary files alone are never authority to commit or award rewards.
+    // A prior torn temporary can be discarded; exact durable final frames
+    // may never be overwritten. Callers serialize this private store.
+    if(statPath(temp.c_str(),&st)==0){
+        if(!isFile(st)||std::remove(temp.c_str())!=0)return false;
+    }else if(errno!=ENOENT)return false;
+    if(!writeExclusive(temp,bytes))return false;
+    if(statPath(path.c_str(),&st)==0||errno!=ENOENT||std::rename(temp.c_str(),path.c_str())!=0)return false;
+    return readBounded(path,bytes.size())==bytes&&flushFile(path)&&flushDir(parent(path))&&flushDir(parent(parent(path)));
+}
+}
+std::optional<std::vector<StoredReturnInterval>> ReturnFileHistory::inspect(const HandoffRecord& root,std::string& error) const{
+    error.clear();std::vector<StoredReturnInterval> out;
+    const auto fail=[&](const char* why)->std::optional<std::vector<StoredReturnInterval>>{error=why;return {};};
+    if(!safePath(directory_)||(role_!=PairSide::Sender&&role_!=PairSide::Receiver))return fail("Invalid return history path or role.");
+    Stat st{};
+    if(statPath(directory_.c_str(),&st)!=0){
+        if(errno==ENOENT)return out;
+        return fail("Cannot inspect return history.");
+    }
+    if(!isDir(st))return fail("Return history is not a private directory.");
+    std::map<std::uint32_t,ReturnFiles> files;
+    if(!listReturns(directory_,files))return fail("Cannot enumerate return history.");
+    for(const auto& [seq,flags]:files){
+        if(seq!=out.size()||!flags.offer||(!out.empty()&&!out.back().receipt))
+            return fail("Missing or detached registered return interval.");
+        auto offer=readReturnFile(directory_,seq,ReturnKind::Results);
+        const auto* predecessor=out.empty()?nullptr:&*out.back().receipt;
+        if(!offer||!offerVerified(role_,root,predecessor,*offer))return fail("Stored return offer did not authenticate.");
+        std::optional<ReturnMessage> receipt;
+        if(flags.receipt){
+            receipt=readReturnFile(directory_,seq,ReturnKind::Committed);
+            if(!receipt||!receiptVerified(role_,root,predecessor,*offer,*receipt))return fail("Stored return receipt did not authenticate.");
+        }
+        out.push_back({std::move(*offer),std::move(receipt)});
+    }
+    if(!flushDir(directory_)||!flushDir(parent(directory_)))return fail("Cannot verify durability of return history.");
+    return out;
+}
+bool ReturnFileHistory::remember(const HandoffRecord& root,const ReturnMessage& msg,std::string& error) const{
+    auto history=inspect(root,error);if(!history)return false;
+    const auto fail=[&](const char* why){error=why;return false;};
+    if(msg.emptySequence>=returnLimit||msg.emptySequence>history->size())return fail("Return interval is out of sequence.");
+    if(msg.emptySequence<history->size()){
+        const auto& interval=(*history)[msg.emptySequence];
+        if(msg.kind==ReturnKind::Results)return sameReturn(msg,interval.offer)||fail("Return offer differs from frozen results.");
+        if(msg.kind!=ReturnKind::Committed)return fail("Invalid return message type.");
+        if(interval.receipt)return sameReturn(msg,*interval.receipt)||fail("Return receipt differs from committed results.");
+        // The only possible uncommitted entry is the final interval.
+        const auto* previous=msg.emptySequence?&*(*history)[msg.emptySequence-1].receipt:nullptr;
+        if(!receiptVerified(role_,root,previous,interval.offer,msg))return fail("Return receipt authentication failed.");
+    }else{
+        const auto* previous=history->empty()?nullptr:(history->back().receipt?&*history->back().receipt:nullptr);
+        if(msg.kind!=ReturnKind::Results||(!history->empty()&&!previous)||
+            !offerVerified(role_,root,previous,msg))return fail("Return offer has no matching committed predecessor.");
+    }
+    if(makeDir(directory_.c_str())!=0&&errno!=EEXIST)return fail("Cannot create return history.");
+    Stat st{};if(statPath(directory_.c_str(),&st)!=0||!isDir(st))return fail("Invalid return history directory.");
+    const auto raw=encodeReturn(msg);
+    if(!raw||!writeReturnFile(join(directory_,returnName(msg.emptySequence,msg.kind)),*raw))return fail("Cannot durably store return frame.");
+    return true;
+}
+
 }
