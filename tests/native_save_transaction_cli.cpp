@@ -30,18 +30,27 @@ int main(int argc,char** argv){
         }
         return std::cout?0:3;
     }
-    if(argc!=7&&argc!=8&&argc!=9&&argc!=20)return 2;
+    if(argc!=7&&argc!=8&&argc!=9&&argc!=10&&argc!=20&&argc!=21)return 2;
     auto input=read(argv[1]);
     BoxSlot selected{static_cast<unsigned>(std::stoul(argv[2])),static_cast<unsigned>(std::stoul(argv[3]))};
     std::string error;
     auto staged=stageHgssDeparture(input.data(),input.size(),selected,static_cast<unsigned>(std::stoul(argv[4])),error);
     if(!staged){std::cerr<<error<<'\n';return 3;}
     if(!write(argv[5],staged->image))return 2;
-    if(argc==9){
+    auto trainerCards=[&](const char* path,HgssRewards& r){
+        auto cards=read(path);
+        if(cards.empty()||cards.size()%HgssTrainerCard{}.size())return false;
+        r.trainerCards.resize(cards.size()/HgssTrainerCard{}.size());
+        for(unsigned i=0;i<r.trainerCards.size();++i)
+            std::copy_n(cards.begin()+i*HgssTrainerCard{}.size(),HgssTrainerCard{}.size(),r.trainerCards[i].begin());
+        return true;
+    };
+    if(argc==9||argc==10){
         const std::string mode=argv[7];
         auto prior=stageHgssReturn(staged->image.data(),staged->image.size(),staged->binding,{},error);
         if(!prior){std::cerr<<error<<'\n';return 4;}
         HgssEmptyRewards r{};
+        if(argc==10&&!trainerCards(argv[9],r.rewards))return 2;
         r.rewards.steps=500;r.rewards.watts=9;r.rewards.items={17};
         r.rewards.encounterSeed=12;r.captureSeed=177;r.rewards.year=2026;r.rewards.month=12;r.rewards.day=16;
         if(mode=="joined"||mode=="invalid"||mode=="empty-oracle"){
@@ -61,7 +70,7 @@ int main(int argc,char** argv){
             result->captures.size()!=(r.joined?4:0))return 5;
         return write(argv[6],result->image)?0:2;
     }
-    if(argc==20){
+    if(argc==20||argc==21){
         auto list=[](const char* csv){
             std::vector<unsigned> nums;std::stringstream stream(csv);std::string part;
             while(std::getline(stream,part,','))if(!part.empty())nums.push_back(static_cast<unsigned>(std::stoul(part)));
@@ -72,6 +81,7 @@ int main(int argc,char** argv){
         r.year=number(10);r.month=number(11);r.day=number(12);r.uncappedXp=number(13)!=0;
         if(std::string(argv[14])!="-")r.friendshipRolls=number(14);
         r.items=list(argv[15]);r.friendGifts=list(argv[16]);r.captures=list(argv[17]);
+        if(argc==21&&!trainerCards(argv[20],r))return 2;
         auto nature=list(argv[18]);if(nature.size()!=3)return 2;
         std::copy(nature.begin(),nature.end(),r.natureStarts.begin());
         auto source=std::string(argv[19])=="-"?staged->image:read(argv[19]);

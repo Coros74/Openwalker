@@ -27,7 +27,7 @@ type/version pairs and invalid lengths are rejected.
 For instance, a future adapter could supply `hgss:trainer-house` schema 1
 and `emerald:secret-base` schema 1 together. An HGSS-only host selects
 `extensions.find("hgss:trainer-house", 1)` and ignores everything else.
-These illustrative type names are not actual save schemas yet. A future
+HGSS Trainer House schema 1 is implemented; the Emerald example is reserved for future work. A future
 schema 2 can coexist with schema 1 if needed for old clients; advancing an
 optional record's schema does not change the envelope major. Within the
 established limits, adding optional record types or versions requires no
@@ -145,3 +145,31 @@ trainer exchange keeps it as opaque bytes. At this stage the receiver
 stores the record in the walker checkpoint; writing it to HGSS on a
 return is a separate step. Existing old sessions may lack a party
 snapshot; their trainer encounters and gifts are still usable.
+
+
+## Returning Trainer House cards
+
+An English HGSS departure may attach a compact stock party snapshot with
+up to six able-to-battle, non-Egg Pokémon. During an encounter this typed
+record travels alongside the normal trainer preview and gift. On a
+return, only recognized HGSS v1 cards from the current interval are
+included (at most ten, oldest first). The successor keeps the daily
+deduplication list, not the already-returned cards.
+
+The optional return supplement is `HGT1`, a one-byte nonzero count, then
+that many stock 384-byte cards. `OWR3` uses the same fixed 112-byte prefix
+with packed captures and interval number, then a two-byte big-endian
+supplement length and 1–4096 bytes. The MAC and exact receipt include the
+length and supplement. Unextended OWR1/OWR2 messages and existing
+journals stay byte-identical. Both devices need OWR3 support when a
+return carries cards; an older receiver cannot acknowledge a partial
+return. Unknown supplements are not interpreted as native save data.
+
+The save adapter validates native fields and ignores unsafe incoming
+cards, leaving ordinary rewards available. Accepted cards are staged
+with the verified save transaction and its backup, including replay
+recovery. Existing trainers are moved to the end when refreshed; a
+full roster evicts the oldest slot and shifts the native daily battle
+flags, matching stock HGSS. No native save changes during an encounter
+or merely reviewing a return. Layout and shifting behavior were checked
+against the pret/pokeheartgold Trainer House structs and overlay 112.

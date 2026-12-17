@@ -537,6 +537,7 @@ std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     next.companion.lastSecond=settled.companion.lastSecond;
     next.peer=settled.peer;
     next.peer.gifts={};
+    next.peer.history={}; // already transferred; retain the daily peer replay guard
     auto check=std::make_unique<WalkerGame>(empty->view());
     if(!check->restore(next)){error="Invalid empty walk checkpoint.";return {};}
     return EmptyWalkStart{std::move(empty),std::move(next)};

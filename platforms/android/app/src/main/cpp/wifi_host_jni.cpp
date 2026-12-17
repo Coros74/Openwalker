@@ -1,3 +1,4 @@
+#include "result_supplement.hpp"
 #include <jni.h>
 #include "wifi_walk_store.hpp"
 #include "ble_stream.hpp"
@@ -33,8 +34,8 @@ std::string list(const std::vector<unsigned>& a){
 // Migrate the legacy OWR1 files into the authenticated history. A stored
 // host receipt can only have been written after verified SAF publication.
 bool migrateReturnHistory(const std::string& base,const HandoffRecord& root,std::string& error){
-    auto offerBytes=ow::wifi::read(base+"/return.offer",kReturnFrameSize,error);if(!error.empty())return false;
-    auto receiptBytes=ow::wifi::read(base+"/return.receipt",kReturnFrameSize,error);if(!error.empty())return false;
+    auto offerBytes=ow::wifi::read(base+"/return.offer",kReturnWireLimit,error);if(!error.empty())return false;
+    auto receiptBytes=ow::wifi::read(base+"/return.receipt",kReturnWireLimit,error);if(!error.empty())return false;
     if(!offerBytes&&!receiptBytes)return true;
     ReturnFileHistory history(base+"/returns",PairSide::Sender);
     auto offer=offerBytes?decodeReturn(offerBytes->data(),offerBytes->size()):std::nullopt;
@@ -166,6 +167,7 @@ struct Host {
         json+=next.walkId+"\",\"departure_sha256\":\""+d+"\",\"total_steps\":"+std::to_string(r.steps)+
             ",\"watts\":"+std::to_string(r.watts)+",\"items\":"+list(r.items)+
             ",\"friend_gifts\":"+list(r.friendGifts)+",\"captures\":"+list(r.captures)+"}";
+        ow::appendReturnSupplement(json,r.supplement);
         auto cls=env->GetObjectClass(owner);
         auto fn=env->GetMethodID(cls,"reviewReturn","(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
         auto result=fn?static_cast<jstring>(env->CallObjectMethod(owner,fn,env->NewStringUTF(next.walkId.c_str()),

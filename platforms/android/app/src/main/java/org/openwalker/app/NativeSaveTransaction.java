@@ -14,13 +14,25 @@ final class NativeSaveTransaction {
             friendshipRolls,seed,natureStarts,year,month,day,null);
     }
     // summary: Watts actually credited, original/new levels, three species ID slots, XP actually credited.
-    static native byte[] stageReturn(byte[] source,byte[] binding,int steps,int watts,
+    static byte[] stageReturn(byte[] source,byte[] binding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
-        int seed,int[] natureStarts,int year,int month,int day,int[] summary);
+        int seed,int[] natureStarts,int year,int month,int day,int[] summary) {
+        return stageReturnWithTrainer(source,binding,steps,watts,items,gifts,captures,uncappedXp,
+            friendshipRolls,seed,natureStarts,year,month,day,summary,null);
+    }
+    static native byte[] stageReturnWithTrainer(byte[] source,byte[] binding,int steps,int watts,
+        int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
+        int seed,int[] natureStarts,int year,int month,int day,int[] summary,byte[] supplement);
     // Empty registered interval, with no native outgoing slot. Summary
     // retains the original layout plus a fourth species at index 7.
-    static native byte[] stageEmptyReturn(byte[] source,byte[] previousBinding,int steps,int watts,
+    static byte[] stageEmptyReturn(byte[] source,byte[] previousBinding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean joined,int encounterSeed,int[] natureStarts,
-        int joiningNatureStart,int captureSeed,int year,int month,int day,int[] summary);
+        int joiningNatureStart,int captureSeed,int year,int month,int day,int[] summary){
+        return stageEmptyReturnWithTrainer(source,previousBinding,steps,watts,items,gifts,captures,
+            joined,encounterSeed,natureStarts,joiningNatureStart,captureSeed,year,month,day,summary,null);
+    }
+    static native byte[] stageEmptyReturnWithTrainer(byte[] source,byte[] previousBinding,int steps,int watts,
+        int[] items,int[] gifts,int[] captures,boolean joined,int encounterSeed,int[] natureStarts,
+        int joiningNatureStart,int captureSeed,int year,int month,int day,int[] summary,byte[] supplement);
     static native boolean validSession(byte[] json);
 }

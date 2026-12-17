@@ -1,3 +1,4 @@
+#include "pwx/host/save_preview.hpp"
 #include "native_remote_walker.hpp"
 #include "pwx/transport/departure_exchange.hpp"
 #include "pwx/transport/handoff_file_store.hpp"
@@ -131,15 +132,19 @@ struct Interval {
     std::optional<ReturnMessage> previous,offer;
 };
 std::optional<ReturnMessage> checkpointOffer(const HandoffRecord& r,const Interval& interval,const NativeStartup& saved,std::string& error){
+    auto supplement=pwx::host::encodeHgssTrainerCards(pwx::host::pendingHgssTrainerCards(saved.profile.walker.peer));
     if(interval.sequence==0){
         const auto doc=makeWalkReturnResult(*saved.session,saved.profile.walker,saved.profile.sessionFingerprint,error);
-        return doc?makeReturnOffer(r,*doc):std::nullopt;
+        const auto data=doc?parseWalkReturnResult(*doc):std::nullopt;
+        if(!data)return {};
+        return makeReturnOffer(r,ReturnResults{
+            data->steps,data->watts,data->items,data->friendGifts,data->captures,false,std::move(supplement)});
     }
     if(!interval.previous){error="Missing committed predecessor receipt.";return {};}
     const auto data=emptyWalkReturnData(*saved.session,saved.profile.walker,saved.profile.sessionFingerprint,error);
     if(!data)return {};
     return makeEmptyReturnOffer(r,*interval.previous,ReturnResults{
-        data->steps,data->watts,data->items,data->friendGifts,data->captures,data->joined});
+        data->steps,data->watts,data->items,data->friendGifts,data->captures,data->joined,std::move(supplement)});
 }
 std::optional<Interval> interval(const std::string& root,const HandoffRecord& r,std::string& error){
     if(!importLegacyReturn(root,r,error))return {};

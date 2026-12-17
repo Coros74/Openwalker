@@ -403,7 +403,7 @@ bool listReturns(const std::string& dir,std::map<std::uint32_t,ReturnFiles>& fil
 }
 std::optional<ReturnMessage> readReturnFile(const std::string& dir,std::uint32_t seq,ReturnKind kind){
     const auto path=join(dir,returnName(seq,kind));
-    auto raw=readBounded(path,kReturnFrameSize);
+    auto raw=readBounded(path,kReturnWireLimit);
     if(!raw||!flushFile(path))return {};
     auto msg=decodeReturn(raw->data(),raw->size());
     return msg&&msg->kind==kind&&msg->emptySequence==seq?msg:std::nullopt;

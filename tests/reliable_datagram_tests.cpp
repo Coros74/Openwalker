@@ -150,12 +150,13 @@ int main(int argc,char** argv){
     {
         ConnectionPilot a(ReceivePurpose::Return),b(ReceivePurpose::Return);pair(a,b);
         ReturnChannel sender(*a.pairedLink(),PairSide::Sender),receiver(*b.pairedLink(),PairSide::Receiver);
-        auto offer=makeReturnOffer(*walker.record(),ReturnResults{500,10,{},{},{},false});
+        auto offer=makeReturnOffer(*walker.record(),ReturnResults{500,10,{},{},{},false,std::vector<std::uint8_t>(3845,117)});
         check(offer&&sender.queue(*offer,now),"queue authenticated walk rewards");
         unsigned writes=0;bool received=false;
         for(auto end=now+30000;now<end;now+=16){
             a.tick(now);b.tick(now);
             if(auto r=receiver.tick(now)){
+                check(r->results.supplement==offer->results.supplement,"exact authenticated supplementary records");
                 auto receipt=makeReturnReceipt(*host.record(),*r,[&](const auto&){++writes;return true;});
                 check(receipt&&receiver.queue(*receipt,now),"verify and commit return before issuing receipt");
             }

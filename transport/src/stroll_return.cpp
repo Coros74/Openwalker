@@ -6,7 +6,7 @@ namespace pwx::transport {
 namespace {
 using Bytes=std::vector<std::uint8_t>;
 constexpr std::size_t proofOffset=kReturnFrameSize-32;
-constexpr std::array<std::uint8_t,4> magic{{'O','W','R','1'}},emptyMagic{{'O','W','R','2'}};
+constexpr std::array<std::uint8_t,4> magic{{'O','W','R','1'}},emptyMagic{{'O','W','R','2'}},extendedMagic{{'O','W','R','3'}};
 bool token(std::string_view s){
     return s.size()==32&&s.find_first_not_of("0123456789abcdef")==std::string_view::npos&&
         s.find_first_not_of('0')!=std::string_view::npos;
@@ -25,12 +25,12 @@ std::optional<HandoffDigest> mac(const HandoffRecord& r,const ReturnMessage& m,c
     if(!nonzero(r.receiverToken)||!nonzero(r.secret)||m.walkId!=r.offer.walkId||
         bool(m.emptySequence)!=bool(previous))return {};
     auto wire=encodeReturn(m);if(!wire)return {};
-    wire->resize(proofOffset);
+    wire->erase(wire->begin()+proofOffset,wire->begin()+kReturnFrameSize);
     wire->insert(wire->end(),r.offer.documentHash.begin(),r.offer.documentHash.end());
     wire->insert(wire->end(),r.offer.departureHash.begin(),r.offer.departureHash.end());
     if(previous)wire->insert(wire->end(),previous->proof.begin(),previous->proof.end());
-    // OWR1/OWR2 have distinct authenticated magic. For OWR2, the
-    // preceding committed receipt binds this result to its registration.
+    // The distinct magic is authenticated, as is any OWR3 extension.
+    // Registered intervals also bind the preceding committed receipt.
     // Domain-separated keyed hash via standard HMAC(SHA256). The departure
     // token is scoped to the pair; requiring activation secret also excludes
     // a receiver that only prepared but never received the activation.
@@ -75,13 +75,13 @@ bool timeout(std::uint64_t now,std::uint64_t since){return now<since||now-since>
 std::optional<Bytes> encodeReturn(const ReturnMessage& m){
     const auto& r=m.results;
     if(!token(m.walkId)||(m.kind!=ReturnKind::Results&&m.kind!=ReturnKind::Committed)||
-        r.steps>9999999||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
+        r.steps>9999999||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||r.supplement.size()>kReturnSupplementLimit||
         (!m.emptySequence&&r.joined)||(m.emptySequence&&!r.joined&&!r.captures.empty())||
         std::any_of(r.items.begin(),r.items.end(),[](unsigned i){return i>65535;})||
         std::any_of(r.friendGifts.begin(),r.friendGifts.end(),[](unsigned i){return i>65535;})||
         std::any_of(r.captures.begin(),r.captures.end(),[](unsigned i){return i>2;}))return {};
     Bytes b(kReturnFrameSize);
-    const auto& version=m.emptySequence?emptyMagic:magic;
+    const auto& version=!r.supplement.empty()?extendedMagic:m.emptySequence?emptyMagic:magic;
     std::copy(version.begin(),version.end(),b.begin());
     b[4]=static_cast<std::uint8_t>(m.kind);
     b[5]=static_cast<std::uint8_t>(r.items.size());b[6]=static_cast<std::uint8_t>(r.friendGifts.size());
@@ -92,32 +92,47 @@ std::optional<Bytes> encodeReturn(const ReturnMessage& m){
         for(auto v:list){b[p++]=static_cast<std::uint8_t>(v>>8);b[p++]=static_cast<std::uint8_t>(v);}
     };
     put(48,r.items);put(54,r.friendGifts);
-    if(m.emptySequence){
+    if(m.emptySequence||!r.supplement.empty()){
         // Pack three 2-bit encounter indices into byte 74. This leaves
         // room for the full 32-bit interval counter, without changing
         // ReturnChannel's frame length or any existing OWR1 bytes.
         for(std::size_t i=0;i<r.captures.size();++i)b[74]|=static_cast<std::uint8_t>(r.captures[i]<<(2*i));
         put32(b,75,m.emptySequence);
     }else put(74,r.captures);
-    std::copy(m.proof.begin(),m.proof.end(),b.begin()+proofOffset);return b;
+    std::copy(m.proof.begin(),m.proof.end(),b.begin()+proofOffset);
+    if(!r.supplement.empty()){
+        b.push_back(static_cast<std::uint8_t>(r.supplement.size()>>8));
+        b.push_back(static_cast<std::uint8_t>(r.supplement.size()));
+        b.insert(b.end(),r.supplement.begin(),r.supplement.end());
+    }
+    return b;
 }
 std::optional<ReturnMessage> decodeReturn(const std::uint8_t* b,std::size_t n){
-    if(!b||n!=kReturnFrameSize||b[5]>3||b[6]>10)return {};
+    if(!b||n<kReturnFrameSize||n>kReturnWireLimit||b[5]>3||b[6]>10)return {};
+    const bool extended=std::equal(extendedMagic.begin(),extendedMagic.end(),b);
     const bool empty=std::equal(emptyMagic.begin(),emptyMagic.end(),b);
-    if(!(empty||std::equal(magic.begin(),magic.end(),b))||(b[7]&0x7f)>3||(!empty&&(b[7]&0x80)))return {};
+    if(!(extended||empty||std::equal(magic.begin(),magic.end(),b))||(b[7]&0x7f)>3)return {};
     ReturnMessage m;
-    if(empty){m.emptySequence=get32(b+75);if(!m.emptySequence)return {};m.results.joined=(b[7]&0x80)!=0;}
+    if(extended){
+        if(n<=kReturnFrameSize+2||
+            ((std::size_t(b[kReturnFrameSize])<<8)|b[kReturnFrameSize+1])!=n-kReturnFrameSize-2)return {};
+        m.results.supplement.assign(b+kReturnFrameSize+2,b+n);
+    }else if(n!=kReturnFrameSize)return {};
+    if(empty||extended)m.emptySequence=get32(b+75);
+    if(empty&&!m.emptySequence)return {};
+    m.results.joined=(b[7]&0x80)!=0;
+    if(!m.emptySequence&&m.results.joined)return {};
     m.kind=static_cast<ReturnKind>(b[4]);m.walkId.assign(b+8,b+40);
     m.results.steps=get32(b+40);m.results.watts=get32(b+44);
     auto get=[&](std::size_t p,unsigned count,std::vector<unsigned>& list){
         for(unsigned i=0;i<count;++i,p+=2)list.push_back((unsigned(b[p])<<8)|b[p+1]);
     };
     get(48,b[5],m.results.items);get(54,b[6],m.results.friendGifts);
-    if(empty){for(unsigned i=0;i<(b[7]&0x7f);++i)m.results.captures.push_back((b[74]>>(i*2))&3u);}
+    if(empty||extended){for(unsigned i=0;i<(b[7]&0x7f);++i)m.results.captures.push_back((b[74]>>(i*2))&3u);}
     else get(74,b[7],m.results.captures);
     std::copy_n(b+proofOffset,32,m.proof.begin());
     auto canonical=encodeReturn(m);
-    if(!canonical||!nonzero(m.proof)||!std::equal(canonical->begin(),canonical->end(),b))return {};
+    if(!canonical||canonical->size()!=n||!nonzero(m.proof)||!std::equal(canonical->begin(),canonical->end(),b))return {};
     return m;
 }
 std::optional<ReturnMessage> makeReturnOffer(const HandoffRecord& walker,const ReturnResults& r){
@@ -129,7 +144,7 @@ std::optional<ReturnMessage> makeReturnOffer(const HandoffRecord& walker,const R
 std::optional<ReturnMessage> makeReturnOffer(const HandoffRecord& walker,std::string_view document){
     auto r=parseWalkReturnResult(document);
     if(!r||r->walkId!=walker.offer.walkId||r->departureHash!=walker.offer.departureHash)return {};
-    return makeReturnOffer(walker,ReturnResults{r->steps,r->watts,r->items,r->friendGifts,r->captures});
+    return makeReturnOffer(walker,ReturnResults{r->steps,r->watts,r->items,r->friendGifts,r->captures,false,{}});
 }
 bool verifyReturnOffer(const HandoffRecord& host,const ReturnMessage& m){
     return (host.phase==HandoffPhase::HostCommitted||host.phase==HandoffPhase::HostDone)&&
@@ -195,14 +210,22 @@ std::optional<ReturnMessage> ReturnChannel::tick(std::uint64_t now){
     if(!link_.pairedFor(side_,ReceivePurpose::Return)){fail();return {};}
     if(writing_&&!pending())writing_=false;
     if((writing_&&timeout(now,sent_))||(used_&&timeout(now,started_))){fail();return {};}
-    const auto io=link_.read(in_.data()+used_,in_.size()-used_);
+    const auto io=link_.read(in_.data()+used_,expected_-used_);
     if(io.status==IoStatus::WouldBlock)return {};
-    if(io.status!=IoStatus::Progress||!io.count||io.count>in_.size()-used_){fail();return {};}
+    if(io.status!=IoStatus::Progress||!io.count||io.count>expected_-used_){fail();return {};}
     if(!used_)started_=now;
     used_+=io.count;
-    if(used_!=in_.size())return {};
-    used_=0;
-    auto m=decodeReturn(in_.data(),in_.size());
+    if(used_!=expected_)return {};
+    if(expected_==kReturnFrameSize&&std::equal(extendedMagic.begin(),extendedMagic.end(),in_.begin())){
+        expected_+=2;return {};
+    }
+    if(expected_==kReturnFrameSize+2){
+        auto extra=(unsigned(in_[kReturnFrameSize])<<8)|in_[kReturnFrameSize+1];
+        if(!extra||extra>kReturnSupplementLimit){fail();return {};}
+        expected_+=extra;return {};
+    }
+    auto m=decodeReturn(in_.data(),used_);
+    used_=0;expected_=kReturnFrameSize;
     if(!m||(m->kind==ReturnKind::Results)!=(side_==PairSide::Receiver)){fail();return {};}
     return m;
 }

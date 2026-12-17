@@ -596,6 +596,28 @@ int main(int argc,char** argv){
         fs::rename(copy,moved);
         auto offer=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{}});
         check(offer.has_value(),"walker signs settled results");
+        const auto oldWire=encodeReturn(*offer);
+        check(oldWire&&oldWire->size()==kReturnFrameSize&&(*oldWire)[3]=='1',"legacy return stays fixed");
+        auto badLegacy=*oldWire;badLegacy[7]=0x80;
+        check(!decodeReturn(badLegacy.data(),badLegacy.size()),"legacy joined flag rejected before captures");
+        hg::HgssTrainerCard card{};
+        card[0]=0x44;card[1]=0x91;card[4]=3;card[5]=2;card[6]=7;
+        card[8]=0x2b;card[9]=1;
+        std::fill(card.begin()+10,card.begin()+24,0xff);
+        for(auto i:{0x18,0x20,0x28}){
+            card[i]=4;card[i+2]=5;
+            std::fill(card.begin()+i+4,card.begin()+i+8,0xff);
+        }
+        for(unsigned i=0;i<6;++i)
+            std::fill_n(card.begin()+0x54+i*0x38,20,0xff);
+        card[0x30]=25;card[0x4f]=2;card[0x50]=9;card[0x52]=25;
+        auto extended=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{},false,hg::encodeHgssTrainerCards({card})});
+        const auto extendedWire=encodeReturn(*extended);
+        check(extendedWire&&(*extendedWire)[3]=='3'&&decodeReturn(extendedWire->data(),extendedWire->size())&&
+              !decodeReturn(extendedWire->data(),extendedWire->size()-1),"extended return strict size");
+        auto edited=*extended;edited.results.supplement[0]^=1;
+        check(!verifyReturnOffer(*gameHost->record(),edited),"changed optional records invalidate proof");
+        offer=extended;
         auto transferReturn=[](Pair& pair,const ReturnMessage& msg,bool outgoing){
             ReturnChannel sending(pair.sender,PairSide::Sender),receiving(pair.receiver,PairSide::Receiver);
             auto& tx=outgoing?sending:receiving;auto& rx=outgoing?receiving:sending;
@@ -615,6 +637,9 @@ int main(int argc,char** argv){
         auto returned=hg::reviewNativeReturn(*gameHost->record(),received,journal,moved.string(),stage->image,{2026,12,15},error);
         check(returned&&hg::readHgssSaveFile(moved.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image),
               "native return review is read-only, accepts moved save");
+        auto planned=hg::previewHgss(returned->summary.image.data(),returned->summary.image.size(),error);
+        check(planned&&std::equal(card.begin(),card.end(),
+            returned->summary.image.begin()+planned->sector*0x40000+0xe714),"authenticated card reaches stock Trainer House");
         check(!hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error),
               "no write before user approval");
         // A valid MAC alone is not a return commit: the preceding native
@@ -634,7 +659,7 @@ int main(int argc,char** argv){
         auto receipt=hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error);
         check(receipt&&verifyReturnReceipt(*gameWalker->record(),*offer,transferReturn(retry,*receipt,false)),
               "reconnect resumes native return and delivers authenticated receipt");
-        auto different=makeReturnOffer(*gameWalker->record(),ReturnResults{501,5,{},{},{}});
+        auto different=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{},false,{}});
         check(different&&!hg::commitNativeReturn(*gameHost->record(),*different,journal,backups,nullptr,error),
               "second valid but different offer cannot receive a committed receipt");
         check(hg::commitNativeReturn(*gameHost->record(),received,journal,backups,nullptr,error).has_value()&&

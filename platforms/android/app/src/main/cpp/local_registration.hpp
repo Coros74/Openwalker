@@ -1,5 +1,7 @@
 #pragma once
 #include "local_profile.hpp"
+#include "pwx/host/save_preview.hpp"
+#include "result_supplement.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -69,7 +71,12 @@ inline bool clean(const std::string& root,std::string& error){
 }
 inline std::optional<std::string> result(const std::string& root,const std::string& id,std::uint32_t seq,std::string& error){
     auto p=load(root,Registration{id,seq},error);if(!p)return {};
-    if(!seq)return pwx::makeWalkReturnResult(*p->session,p->profile.walker,p->profile.sessionFingerprint,error);
+    const auto supplement=pwx::host::encodeHgssTrainerCards(pwx::host::pendingHgssTrainerCards(p->profile.walker.peer));
+    if(!seq){
+        auto json=pwx::makeWalkReturnResult(*p->session,p->profile.walker,p->profile.sessionFingerprint,error);
+        if(json)ow::appendReturnSupplement(*json,supplement);
+        return json;
+    }
     const auto data=pwx::emptyWalkReturnData(*p->session,p->profile.walker,p->profile.sessionFingerprint,error);
     auto original=load(root,Registration{id,0},error);
     if(!data||!original||!original->session->transfer())return {};
@@ -79,12 +86,14 @@ inline std::optional<std::string> result(const std::string& root,const std::stri
         return out+"]";
     };
     const auto& binding=*original->session->transfer();
-    return "{\"schema\":2,\"kind\":\"empty_walk_result\",\"empty_sequence\":"+
+    auto json="{\"schema\":2,\"kind\":\"empty_walk_result\",\"empty_sequence\":"+
         std::to_string(seq)+",\"joined\":"+(data->joined?"true":"false")+
         ",\"walk_id\":\""+binding.walkId+"\",\"departure_sha256\":\""+binding.departureHash+
         "\",\"total_steps\":"+std::to_string(data->steps)+",\"watts\":"+std::to_string(data->watts)+
         ",\"items\":"+list(data->items)+",\"friend_gifts\":"+list(data->friendGifts)+
         ",\"captures\":"+list(data->captures)+"}";
+    ow::appendReturnSupplement(json,supplement);
+    return json;
 }
 inline bool successor(const std::string& root,const std::string& id,std::uint32_t seq,std::string_view frozen,std::string& error){
     if(!validId(id)||seq==UINT32_MAX){error="Invalid local successor identity.";return false;}

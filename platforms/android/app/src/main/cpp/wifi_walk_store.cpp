@@ -1,3 +1,4 @@
+#include "pwx/host/save_preview.hpp"
 #include "wifi_walk_store.hpp"
 #include <cerrno>
 #include <fcntl.h>
@@ -122,9 +123,9 @@ std::optional<Profile> openProfile(const std::string& root,const HandoffRecord& 
 }
 bool migrate(const std::string& root,const HandoffRecord& r,std::string& error){
     const auto p=folder(root,r.offer.walkId);
-    auto raw=read(p+"/return.offer",kReturnFrameSize,error);
+    auto raw=read(p+"/return.offer",kReturnWireLimit,error);
     if(!error.empty())return false;
-    auto receipt=read(p+"/return.receipt",kReturnFrameSize,error);
+    auto receipt=read(p+"/return.receipt",kReturnWireLimit,error);
     if(!error.empty())return false;
     if(!raw&&!receipt)return true;
     ReturnFileHistory history(returnDirectory(root,r),PairSide::Receiver);
@@ -198,15 +199,19 @@ bool moveChain(const std::string& a,const std::string& b){
 std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Saved& saved,std::string& error){
     if(!saved.record)return {};
     auto profile=openProfile(root,*saved.record,saved.sequence,error);if(!profile)return {};
+    auto supplement=pwx::host::encodeHgssTrainerCards(pwx::host::pendingHgssTrainerCards(profile->state.walker.peer));
     if(!saved.sequence){
         auto doc=pwx::makeWalkReturnResult(*profile->session,profile->state.walker,profile->state.sessionFingerprint,error);
-        return doc?makeReturnOffer(*saved.record,*doc):std::nullopt;
+        const auto data=doc?pwx::parseWalkReturnResult(*doc):std::nullopt;
+        if(!data)return {};
+        return makeReturnOffer(*saved.record,ReturnResults{
+            data->steps,data->watts,data->items,data->friendGifts,data->captures,false,std::move(supplement)});
     }
     if(!saved.previous){error="Missing committed predecessor.";return {};}
     auto data=pwx::emptyWalkReturnData(*profile->session,profile->state.walker,profile->state.sessionFingerprint,error);
     if(!data)return {};
     return makeEmptyReturnOffer(*saved.record,*saved.previous,ReturnResults{
-        data->steps,data->watts,data->items,data->friendGifts,data->captures,data->joined});
+        data->steps,data->watts,data->items,data->friendGifts,data->captures,data->joined,std::move(supplement)});
 }
 Saved inspect(const std::string& root,bool recoverTail){
     auto saved=inspectChain(root,live(root),recoverTail);

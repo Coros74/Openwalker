@@ -228,6 +228,14 @@ final class LocalWalkJournal {
             !id().equals(result.getString("walk_id"))||!record.getString("departed").equals(result.getString("departure_sha256")))
             throw new IOException("Return result does not match the active local walk.");
     }
+    static final int RESULT_LIMIT=10240;
+    static byte[] returnSupplement(JSONObject data)throws Exception{
+        if(!data.has("supplement"))return null;
+        String hex=data.getString("supplement");
+        if(hex.length()>8192||(hex.length()&1)!=0||!hex.matches("[0-9a-f]+"))
+            throw new IOException("Invalid optional return data.");
+        return unhex(hex);
+    }
     static int[] list(JSONObject data,String name,int cap)throws Exception{
         JSONArray a=data.getJSONArray(name);if(a.length()>cap)throw new IOException("Walk inventory exceeds its limit.");
         int[] out=new int[a.length()];for(int i=0;i<a.length();i++)out[i]=a.getInt(i);return out;
@@ -284,6 +292,7 @@ final class LocalWalkJournal {
     }
     ReturnReview reviewReturn(Uri target,String json)throws Exception{
         synchronized(LOCK){reload();
+        if(json==null||json.length()>RESULT_LIMIT)throw new IOException("Invalid walk reward payload.");
         JSONObject result=new JSONObject(json);checkResult(result);byte[] key=unhex(record.getString("key"));
         int[] captures=list(result,"captures",3),nature=new int[3];
         for(int i=0;i<captures.length;i++){
@@ -302,9 +311,9 @@ final class LocalWalkJournal {
         int[] items=list(result,"items",3),gifts=list(result,"friend_gifts",10),summary=new int[7];
         byte[] before=saveAt(target).read();
         int walkWatts=result.getInt("watts");
-        byte[] after=NativeSaveTransaction.stageReturn(before,bindingBytes(),steps,walkWatts,
+        byte[] after=NativeSaveTransaction.stageReturnWithTrainer(before,bindingBytes(),steps,walkWatts,
                 items,gifts,captures,record.getBoolean("uncapped"),rolls,
-                record.getInt("seed"),nature,now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH),summary);
+                record.getInt("seed"),nature,now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH),summary,returnSupplement(result));
         JSONObject selected=new JSONObject(new String(session(),StandardCharsets.UTF_8));
         ReturnReview review=new ReturnReview(target,id(),new LocalImagePlan(before,after),summary,items,gifts,captures,steps,walkWatts,selected);
         review.frozenResult=json;return review;

@@ -27,6 +27,7 @@ std::optional<Context> context(const HandoffRecord& host,const ReturnMessage& of
     auto& r=c.recipe.rewards;
     r.steps=offer.results.steps;r.watts=offer.results.watts;r.items=offer.results.items;
     r.friendGifts=offer.results.friendGifts;r.captures=offer.results.captures;
+    r.trainerCards=decodeHgssTrainerCards(offer.results.supplement);
     r.uncappedXp=options.uncappedXp;r.encounterSeed=options.encounterSeed;
     for(std::size_t i=0;i<r.captures.size();++i)
         r.natureStarts[i]=(unsigned(offer.proof[2*i])*256+offer.proof[2*i+1])%24;
@@ -77,6 +78,7 @@ std::optional<EmptyContext> emptyContext(const HandoffRecord& host,const ReturnM
     auto& e=c.recipe.rewards;auto& r=e.rewards;
     r.steps=offer.results.steps;r.watts=offer.results.watts;r.items=offer.results.items;
     r.friendGifts=offer.results.friendGifts;r.captures=offer.results.captures;
+    r.trainerCards=decodeHgssTrainerCards(offer.results.supplement);
     r.encounterSeed=options.encounterSeed;
     e.joined=offer.results.joined;
     for(std::size_t i=0;i<r.captures.size();++i)
@@ -95,7 +97,7 @@ bool sameBinding(const HgssWalkBinding& a,const HgssWalkBinding& b){
 bool sameRewards(const HgssRewards& a,const HgssRewards& b){
     return a.steps==b.steps&&a.watts==b.watts&&a.items==b.items&&a.friendGifts==b.friendGifts&&
         a.captures==b.captures&&a.uncappedXp==b.uncappedXp&&a.friendshipRolls==b.friendshipRolls&&
-        a.encounterSeed==b.encounterSeed&&a.natureStarts==b.natureStarts;
+        a.encounterSeed==b.encounterSeed&&a.natureStarts==b.natureStarts&&a.trainerCards==b.trainerCards;
 }
 }
 std::optional<NativeReturnReview> reviewNativeReturn(const HandoffRecord& host,

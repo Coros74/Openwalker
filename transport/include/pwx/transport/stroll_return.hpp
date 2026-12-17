@@ -6,6 +6,7 @@ struct ReturnResults {
     std::uint32_t steps=0, watts=0;
     std::vector<unsigned> items,friendGifts,captures;
     bool joined=false; // only a registered empty interval; separate Group C companion
+    std::vector<std::uint8_t> supplement={}; // bounded, opaque and authenticated
 };
 enum class ReturnKind:std::uint8_t { Results=1, Committed=2 };
 struct ReturnMessage {
@@ -15,7 +16,9 @@ struct ReturnMessage {
     HandoffDigest proof{};
     std::uint32_t emptySequence=0; // 0: original occupied return; 1+: registered successors
 };
-constexpr std::size_t kReturnFrameSize=112;
+constexpr std::size_t kReturnFrameSize=112; // legacy frames and fixed prefix
+constexpr std::size_t kReturnSupplementLimit=4096;
+constexpr std::size_t kReturnWireLimit=kReturnFrameSize+2+kReturnSupplementLimit;
 std::optional<std::vector<std::uint8_t>> encodeReturn(const ReturnMessage&);
 std::optional<ReturnMessage> decodeReturn(const std::uint8_t*,std::size_t);
 // The walker must freeze gameplay and durably keep the exact offer before
@@ -56,8 +59,8 @@ public:
 private:
     void fail() noexcept;
     SecureLink& link_; PairSide side_;
-    std::array<std::uint8_t,kReturnFrameSize> in_{};
-    std::size_t used_=0;
+    std::array<std::uint8_t,kReturnWireLimit> in_{};
+    std::size_t used_=0, expected_=kReturnFrameSize;
     std::uint64_t started_=0, sent_=0;
     bool failed_=false, writing_=false;
 };

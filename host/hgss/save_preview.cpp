@@ -62,6 +62,27 @@ char lcdGlyph(unsigned n) noexcept {
     default:return '?';
     }
 }
+bool safeTrainerGlyph(unsigned c) noexcept {
+    return c==0x1ac||lcdGlyph(c)!='?';
+}
+unsigned stockAvatar(unsigned avatar,bool female) noexcept {
+    constexpr unsigned classes[2][8]{{3,5,11,31,50,51,62,70},{6,7,13,14,35,37,42,63}};
+    const auto& row=classes[female];
+    return std::find(std::begin(row),std::end(row),avatar)!=std::end(row)?avatar:row[0];
+}
+unsigned stockFormLimit(unsigned species) noexcept {
+    switch(species) {
+    case 201:return 28; // Unown
+    case 351:case 386:return 4;
+    case 412:case 413:return 3;
+    case 479:return 6;
+    case 172:case 421:case 422:case 423:case 487:return 2;
+    default:return 1;
+    }
+}
+bool stockLanguage(unsigned lang) noexcept {
+    return lang>=1&&lang<=8&&lang!=6;
+}
 std::string lcdName(const std::uint8_t* p,unsigned size,std::string fallback) {
     std::string name;
     for(unsigned i=0;i<size;i+=2) {
@@ -229,13 +250,13 @@ PeerExtensions snapshotHgssTrainerRecords(const std::uint8_t* data,std::size_t s
     if(!party||party>6)return records;
     std::array<std::uint8_t,0x180> record{};
     put32(record.data(),u32(g+0x74));
-    record[4]=g[0x7f];record[5]=g[0x7d];record[6]=g[0x80];record[7]=g[0x7c];
+    record[4]=static_cast<std::uint8_t>(stockAvatar(g[0x7f],g[0x7c]!=0));record[5]=g[0x7d];record[6]=g[0x80];record[7]=g[0x7c];
     const auto nativeName=[](std::uint8_t* dst,const std::uint8_t* src,unsigned count,unsigned maxChars){
         bool end=false;
         for(unsigned i=0;i<count;++i){
             auto value=i<maxChars?u16(src+2*i):0xffff;
             if(!value||value==0xffff)end=true;
-            put16(dst+2*i,end?0xffff:value);
+            put16(dst+2*i,end?0xffff:safeTrainerGlyph(value)?value:0x1ac);
         }
     };
     nativeName(record.data()+8,g+0x64,8,7);
@@ -254,7 +275,7 @@ PeerExtensions snapshotHgssTrainerRecords(const std::uint8_t* data,std::size_t s
         if(u32(d+0x38)&0x40000000u)continue; // eggs do not participate in Trainer House
         const auto species=u16(d+8);auto form=unsigned(d[0x40]>>3);
         if(species==492)form=0; // native snapshot uses land Shaymin
-        if(u16(d+0xa)>536||d[0x15]>123)continue;
+        if(form>=stockFormLimit(species)||u16(d+0xa)>536||d[0x15]>123||!stockLanguage(d[0x17]))continue;
         bool movesValid=true;
         for(unsigned n=0;n<4;++n)if(u16(d+0x28+2*n)>467||d[0x34+n]>3)movesValid=false;
         if(!movesValid)continue;
@@ -715,12 +736,123 @@ void registerCapture(std::vector<std::uint8_t>& g,const Pk4& raw){
     }
     g[dex+0x144+species]|=2;g[caught]|=mask;g[seen]|=mask;
 }
+constexpr unsigned houseOffset=0xe714, eventFlagsOffset=0x10c4, houseFirstFlag=0xaaa;
+static_assert(houseOffset+kHgssTrainerHouseLimit*HgssTrainerCard{}.size()+4==generalSize-footerSize);
+bool validCardName(const std::uint8_t* p,unsigned units,bool needsTerminator) noexcept {
+    bool end=false;
+    for(unsigned i=0;i<units;++i){
+        auto c=u16(p+i*2);
+        if(c==0xffff)end=true;
+        else if(end||!safeTrainerGlyph(c))return false;
+    }
+    return !needsTerminator||end;
 }
+bool validTrainerCard(const HgssTrainerCard& card) noexcept {
+    const auto* p=card.data();
+    if(p[5]!=2||(p[6]!=7&&p[6]!=8)||p[7]>1||p[4]!=stockAvatar(p[4],p[7]!=0)||
+        u16(p+8)==0xffff||!validCardName(p+8,8,true))return false;
+    for(unsigned i=0;i<3;++i){
+        const auto* m=p+0x18+i*8;
+        if(u16(m)!=4||u16(m+2)!=5||u32(m+4)!=0xffffffffu)return false;
+    }
+    bool empty=false;
+    for(unsigned i=0;i<6;++i){
+        const auto* m=p+0x30+i*0x38;
+        auto packed=u16(m),species=packed&0x7ff;
+        if(!species){
+            if(i==0||!std::all_of(m,m+0x24,[](auto n){return n==0;})||
+                !std::all_of(m+0x24,m+0x38,[](auto n){return n==0xff;}))return false;
+            empty=true;continue;
+        }
+        if(empty||species>493||(packed>>11)>=stockFormLimit(species)||u16(m+2)>536||
+            u32(m+0x14)>0x3fffffffu||!stockLanguage(m[0x1f])||m[0x20]>123||
+            m[0x22]<1||m[0x22]>100||m[0x23]||!validCardName(m+0x24,10,false))return false;
+        for(unsigned j=0;j<4;++j)if(u16(m+4+2*j)>467)return false;
+    }
+    return true;
+}
+bool sameTrainerCard(const std::uint8_t* a,const std::uint8_t* b) noexcept {
+    if(u32(a)!=u32(b)||a[5]!=b[5]||a[6]!=b[6]||a[7]!=b[7])return false;
+    for(unsigned i=8;i<24;i+=2){
+        const auto x=u16(a+i),y=u16(b+i);
+        const bool end=x==0||x==0xffff;
+        if(end)return y==0||y==0xffff;
+        if(x!=y)return false;
+    }
+    return true;
+}
+void applyTrainerHouse(std::vector<std::uint8_t>& g,const std::vector<HgssTrainerCard>& cards) {
+    if(cards.empty())return;
+    const auto record=[&](std::size_t i){return g.data()+houseOffset+i*HgssTrainerCard{}.size();};
+    const auto flag=[&](std::size_t i){return houseFirstFlag+i;};
+    const auto beaten=[&](std::size_t i){return (g[eventFlagsOffset+flag(i)/8]&(1u<<(flag(i)%8)))!=0;};
+    const auto setBeaten=[&](std::size_t i,bool yes){
+        const auto mask=1u<<(flag(i)%8);
+        auto& value=g[eventFlagsOffset+flag(i)/8];
+        value=static_cast<std::uint8_t>(yes?value|mask:value&~mask);
+    };
+    const auto occupied=[&](std::size_t i){return (u16(record(i)+0x30)&0x7ff)!=0;};
+    std::size_t size=0;
+    while(size<kHgssTrainerHouseLimit&&occupied(size))++size;
+    // Do not rewrite an unfamiliar/sparse roster. Ordinary rewards still apply.
+    for(auto i=size;i<kHgssTrainerHouseLimit;++i)if(occupied(i))return;
+    HgssTrainerCard self{};
+    put32(self.data(),u32(g.data()+0x74));
+    self[5]=g[0x7d];self[6]=g[0x80];self[7]=g[0x7c];
+    std::copy_n(g.data()+0x64,16,self.data()+8);
+    for(const auto& card:cards){
+        if(!validTrainerCard(card)||sameTrainerCard(card.data(),self.data()))continue;
+        auto index=std::size_t{0};
+        while(index<size&&!sameTrainerCard(record(index),card.data()))++index;
+        if(index==size&&size==kHgssTrainerHouseLimit)index=0;
+        // Stock HGSS moves the replaced slot’s daily flag along with the append.
+        const bool carry=index<size&&beaten(index);
+        if(index<size){
+            for(auto i=index;i+1<size;++i){
+                std::copy_n(record(i+1),card.size(),record(i));
+                setBeaten(i,beaten(i+1));
+            }
+            --size;
+        }
+        std::copy(card.begin(),card.end(),record(size));
+        setBeaten(size++,carry);
+    }
+}
+
+}
+std::vector<HgssTrainerCard> pendingHgssTrainerCards(const PeerState& peers){
+    std::vector<HgssTrainerCard> result;
+    for(auto i=peers.history.rbegin();i!=peers.history.rend();++i) {
+        const auto card=i->extensions.find("hgss:trainer-house",1);
+        if(!card||card.size!=HgssTrainerCard{}.size())continue;
+        HgssTrainerCard native{};
+        std::copy_n(card.bytes,card.size,native.data());
+        if(validTrainerCard(native))result.push_back(native);
+    }
+    return result;
+}
+std::vector<std::uint8_t> encodeHgssTrainerCards(const std::vector<HgssTrainerCard>& cards){
+    if(cards.empty()||cards.size()>kHgssTrainerHouseLimit)return {};
+    std::vector<std::uint8_t> data{'H','G','T','1',static_cast<std::uint8_t>(cards.size())};
+    for(const auto& c:cards)data.insert(data.end(),c.begin(),c.end());
+    return data;
+}
+std::vector<HgssTrainerCard> decodeHgssTrainerCards(const std::vector<std::uint8_t>& data){
+    constexpr std::array<std::uint8_t,4> magic{'H','G','T','1'};
+    if(data.size()<5||!std::equal(magic.begin(),magic.end(),data.begin())||
+        !data[4]||data[4]>kHgssTrainerHouseLimit||data.size()!=5+data[4]*HgssTrainerCard{}.size())return {};
+    std::vector<HgssTrainerCard> cards(data[4]);
+    for(std::size_t i=0;i<cards.size();++i)
+        std::copy_n(data.begin()+5+i*cards[i].size(),cards[i].size(),cards[i].begin());
+    return cards;
+}
+
 std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t size,
     const HgssWalkBinding& b,const HgssRewards& r,std::string& error){
     try{
         error.clear();auto input=checkedImage(bytes,size);validateBinding(input,b);
         if(r.steps>counterCap||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
+            r.trainerCards.size()>kHgssTrainerHouseLimit||
             (r.friendshipRolls&&*r.friendshipRolls>r.steps/128))
             throw std::runtime_error("Walk rewards exceed native limits.");
         auto chosen=hgss::course(b.course);if(!chosen)throw std::runtime_error("Invalid stock course.");
@@ -737,6 +869,7 @@ std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t 
             registerCapture(pending.general,raw);
         }
         applyBag(pending.general,*chosen,r);applyProgress(pending.general,r);
+        applyTrainerHouse(pending.general,r.trainerCards);
         put16(pending.general.data()+walker,b.priorState);put16(pending.general.data()+walker+2,b.priorBox);
         std::fill_n(pending.general.data()+outgoing,pk4Size,0);put16(pending.general.data()+courseOffset,b.priorCourse);
         std::vector<Pk4> records{returned};records.insert(records.end(),caught.begin(),caught.end());
@@ -778,6 +911,7 @@ std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::si
         if(!chosen||std::find(input.preview.unlockedRoutes.begin(),input.preview.unlockedRoutes.end(),prior.course)==input.preview.unlockedRoutes.end())
             throw std::runtime_error("Retained course is not unlocked.");
         if(r.steps>counterCap||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
+            r.trainerCards.size()>kHgssTrainerHouseLimit||
             r.uncappedXp||r.friendshipRolls||(!empty.joined&&!r.captures.empty())||
             (empty.joined&&empty.joiningNatureStart>=24)||empty.captureSeed>=86400)
             throw std::runtime_error("Invalid empty walk rewards.");
@@ -797,6 +931,7 @@ std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::si
             std::copy(raw.begin(),raw.end(),pending.storage.data()+boxOffset(targets[n]));
         }
         applyBag(pending.general,*chosen,r);applyProgress(pending.general,r);
+        applyTrainerHouse(pending.general,r.trainerCards);
         auto wattsAdded=u32(pending.general.data()+wattOffset)-input.preview.watts;
         HgssReturn result{pending.publish(dirty),{},targets,wattsAdded,0,0,{},0};
         auto verified=checkedImage(result.image.data(),result.image.size());

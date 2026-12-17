@@ -428,6 +428,7 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_localReturnResult
     if(!runtime->session->transfer())return nullptr;
     auto result=makeWalkReturnResult(*runtime->session,runtime->profile.walker,
         runtime->profile.sessionFingerprint,error);
+    if(result)ow::appendReturnSupplement(*result,pwx::host::encodeHgssTrainerCards(pwx::host::pendingHgssTrainerCards(runtime->profile.walker.peer)));
     return result?env->NewStringUTF(result->c_str()):nullptr;
 }
 JNIEXPORT jintArray JNICALL Java_org_openwalker_app_NativeWalker_journalArt(JNIEnv* env,jclass,jint kind,jint encounter,jint frame) {

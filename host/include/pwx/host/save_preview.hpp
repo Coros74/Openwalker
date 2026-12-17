@@ -72,6 +72,12 @@ std::optional<HgssDeparture> stageHgssDeparture(const std::uint8_t* bytes,std::s
 std::optional<HgssRestored> stageHgssRecovery(const std::uint8_t* bytes,std::size_t size,
     const HgssWalkBinding& binding,std::string& error);
 
+inline constexpr std::size_t kHgssTrainerHouseLimit=10;
+using HgssTrainerCard=std::array<std::uint8_t,0x180>;
+std::vector<HgssTrainerCard> pendingHgssTrainerCards(const PeerState&);
+std::vector<std::uint8_t> encodeHgssTrainerCards(const std::vector<HgssTrainerCard>&);
+// Unrecognized/malformed optional data does not prevent ordinary rewards.
+std::vector<HgssTrainerCard> decodeHgssTrainerCards(const std::vector<std::uint8_t>&);
 struct HgssRewards {
     std::uint32_t steps=0,watts=0;
     std::vector<unsigned> items,friendGifts,captures;
@@ -83,6 +89,8 @@ struct HgssRewards {
     std::uint32_t encounterSeed=0;
     std::array<unsigned,3> natureStarts{};
     unsigned year=0,month=0,day=0;
+    // Authenticated, recognized v1 peer records, oldest encounter first.
+    std::vector<HgssTrainerCard> trainerCards;
 };
 struct HgssReturn {
     std::vector<std::uint8_t> image;

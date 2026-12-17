@@ -58,6 +58,7 @@ host::HgssRewards rewards(const WalkerCheckpoint& c,host::HgssRewards r,LocalWal
         r.friendshipRolls=rolls;
     }
     for(auto item:c.items)if(item)r.items.push_back(item);
+    r.trainerCards=host::pendingHgssTrainerCards(c.peer);
     for(auto item:c.peer.gifts)if(item)r.friendGifts.push_back(item);
     for(auto slot:c.captures)if(slot!=kEmptyCapture)r.captures.push_back(slot);
     auto rng=c.rng;
@@ -87,7 +88,7 @@ bool sameEmpty(const host::HgssEmptyRewards& a,const host::HgssEmptyRewards& b){
     return a.joined==b.joined&&a.joiningNatureStart==b.joiningNatureStart&&a.captureSeed==b.captureSeed&&
         x.steps==y.steps&&x.watts==y.watts&&x.items==y.items&&x.friendGifts==y.friendGifts&&
         x.captures==y.captures&&x.uncappedXp==y.uncappedXp&&x.friendshipRolls==y.friendshipRolls&&
-        x.encounterSeed==y.encounterSeed&&x.natureStarts==y.natureStarts;
+        x.encounterSeed==y.encounterSeed&&x.natureStarts==y.natureStarts&&x.trainerCards==y.trainerCards;
 }
 bool sameMove(const std::string& from,const std::string& to){
     return !profileFilePresent(to)&&std::rename(from.c_str(),to.c_str())==0;

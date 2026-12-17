@@ -93,6 +93,58 @@ def main(command):
                 assert after.walker["state"]==before.walker["state"]
                 assert after.walker["steps"]==before.walker["steps"]+500
                 assert after.walker["watts"]==before.walker["watts"]+9
+        # Exact Trainer House layout, dense/same-trainer replacement, full
+        # roster eviction, and native daily flags. All inputs are fictional.
+        house, flag_base = 0xe714, 0x10c4
+        def card_for(identity, level=None):
+            c=bytearray(card)
+            struct.pack_into("<I",c,0,identity)
+            if level is not None:
+                c[0x52]=level
+            return bytes(c)
+        def flags_general(g):
+            return [(g[flag_base+(i>>3)]>>(i&7))&1 for i in range(0xaaa,0xab4)]
+        def check_cards(actual, baseline, expected, flags):
+            sector=HGSSSave(actual).sector*0x40000
+            assert sector==HGSSSave(baseline).sector*0x40000
+            a=actual[sector:sector+0xf618]
+            b=baseline[sector:sector+0xf618]
+            assert a[house:house+384*len(expected)]==b"".join(expected)
+            assert a[house+384*len(expected):house+3840]==b[house+384*len(expected):house+3840]
+            assert flags_general(a)==flags
+            normalized=bytearray(actual)
+            normalized[sector+house:sector+house+3840]=b[house:house+3840]
+            normalized[sector+flag_base+0xaaa//8:sector+flag_base+0xab3//8+1]=b[flag_base+0xaaa//8:flag_base+0xab3//8+1]
+            finish(normalized,sector,0xf628,HGSSSave(actual).counter,0)
+            assert normalized==baseline
+        cards=root/'cards.bin'
+        invalid=bytearray(card_for(1234));invalid[0x18]=255
+        raw_house=bytearray(raw)
+        for i in range(10):
+            raw_house[base+house+i*384:base+house+(i+1)*384]=card_for(900+i)
+        for i in (0,4):
+            flag=0xaaa+i
+            raw_house[base+flag_base+flag//8]|=1<<(flag%8)
+        finish(raw_house,base,0xf628,ref.counter,0)
+        source.write_bytes(raw_house)
+        args=[*command,str(source),"18","30","0",str(departure),str(recovered),
+              "500","3","12","2026","12","16","0","-","17","","","0,0,0","-"]
+        subprocess.run(args,check=True,capture_output=True)
+        baseline=recovered.read_bytes()
+        cards.write_bytes(card+bytes(invalid)+card_for(904,30)+card_for(910,42))
+        subprocess.run(args+[str(cards)],check=True,capture_output=True)
+        check_cards(recovered.read_bytes(),baseline,
+                    [card_for(i) for i in [901,902,903,905,906,907,908,909]]+[card_for(904,30),card_for(910,42)],
+                    [0]*8+[1,1])
+        assert source.read_bytes()==raw_house
+        source.write_bytes(raw)
+        args=[*command,str(source),"18","30","0",str(departure),str(recovered),"empty",str(progress)]
+        subprocess.run(args,check=True,capture_output=True)
+        baseline=recovered.read_bytes()
+        cards.write_bytes(bytes(invalid)+card_for(999))
+        subprocess.run(args+[str(cards)],check=True,capture_output=True)
+        check_cards(recovered.read_bytes(),baseline,[card_for(999)],[0]*10)
+        assert source.read_bytes()==raw
         # Every stock encounter group, each possible side. Match the same
         # HMAC-derived nature start and RTC seed against the verified Python
         # reference (its independent PKHeX oracle covers all 162 entries).

@@ -137,11 +137,11 @@ final class RegisteredReturnJournal {
     String result()throws Exception{
         synchronized(LocalWalkJournal.LOCK){
             JSONObject m=metadata();if(m==null)throw new IOException("No frozen registered result.");
-            return new String(verify(file("result.json"),m.getString("result"),2048),StandardCharsets.UTF_8);
+            return new String(verify(file("result.json"),m.getString("result"),LocalWalkJournal.RESULT_LIMIT),StandardCharsets.UTF_8);
         }
     }
     private JSONObject checkResult(String raw)throws Exception{
-        if(raw==null||raw.length()>2048)throw new IOException("Invalid registered reward payload.");
+        if(raw==null||raw.length()>LocalWalkJournal.RESULT_LIMIT)throw new IOException("Invalid registered reward payload.");
         JSONObject r=new JSONObject(raw);
         if(r.getInt("schema")!=2||!"empty_walk_result".equals(r.getString("kind"))||
            !id.equals(r.getString("walk_id"))||sequence!=r.getInt("empty_sequence")||
@@ -170,10 +170,10 @@ final class RegisteredReturnJournal {
             int captureSeed=draw(key,"OpenWalker/empty/IV/v1",0,86400);
             Calendar now=Calendar.getInstance();
             byte[] before=target(uri).read();
-            byte[] after=NativeSaveTransaction.stageEmptyReturn(before,
+            byte[] after=NativeSaveTransaction.stageEmptyReturnWithTrainer(before,
                 verify(new File(root,"binding.bin"),registration.getString("binding_hash"),187),
                 steps,watts,items,gifts,captures,joined,registration.getInt("seed"),nature,joinNature,captureSeed,
-                now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH),summary);
+                now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH),summary,LocalWalkJournal.returnSupplement(r));
             JSONObject session=new JSONObject(new String(verify(new File(root,"session.json"),registration.getString("session_hash"),128*1024),StandardCharsets.UTF_8));
             return new LocalWalkJournal.ReturnReview(uri,id,new LocalImagePlan(before,after),summary,
                 items,gifts,captures,steps,watts,session,sequence,joined,LocalWalkJournal.hash(raw.getBytes(StandardCharsets.UTF_8)));

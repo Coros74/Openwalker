@@ -98,13 +98,14 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_recov
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
-JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturn(JNIEnv* env,jclass,
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturnWithTrainer(JNIEnv* env,jclass,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
-    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary){
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement){
     try{
         if(steps<0||watts<0||rolls< -1||seed<0||year<0||month<0||day<0)throw std::runtime_error("Invalid reward parameters.");
         auto input=bytes(env,source,kHgssSaveSize);auto b=decode(bytes(env,binding,bindingBytes));
         HgssRewards r{};r.steps=steps;r.watts=watts;r.items=integers(env,items,3);r.friendGifts=integers(env,gifts,10);
+        if(supplement)r.trainerCards=decodeHgssTrainerCards(bytes(env,supplement,4096,false));
         r.captures=integers(env,captures,3);r.uncappedXp=uncapped;
         if(rolls>=0)r.friendshipRolls=static_cast<unsigned>(rolls);
         r.encounterSeed=seed;r.year=year;r.month=month;r.day=day;
@@ -123,15 +124,16 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
-JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageEmptyReturn(JNIEnv* env,jclass,
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageEmptyReturnWithTrainer(JNIEnv* env,jclass,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
-    jboolean joined,jint seed,jintArray nature,jint joinNature,jint captureSeed,jint year,jint month,jint day,jintArray summary){
+    jboolean joined,jint seed,jintArray nature,jint joinNature,jint captureSeed,jint year,jint month,jint day,jintArray summary,jbyteArray supplement){
     try{
         if(steps<0||watts<0||seed<0||joinNature<0||captureSeed<0||year<0||month<0||day<0)
             throw std::runtime_error("Invalid empty reward parameters.");
         auto input=bytes(env,source,kHgssSaveSize);auto prior=decode(bytes(env,binding,bindingBytes));
         HgssEmptyRewards empty{};auto& r=empty.rewards;
         r.steps=steps;r.watts=watts;r.items=integers(env,items,3);r.friendGifts=integers(env,gifts,10);
+        if(supplement)r.trainerCards=decodeHgssTrainerCards(bytes(env,supplement,4096,false));
         r.captures=integers(env,captures,3);r.encounterSeed=seed;r.year=year;r.month=month;r.day=day;
         empty.joined=joined;empty.joiningNatureStart=joinNature;empty.captureSeed=captureSeed;
         auto draws=integers(env,nature,3);if(draws.size()!=3)throw std::runtime_error("Missing host nature draws.");

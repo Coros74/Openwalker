@@ -257,6 +257,20 @@ std::optional<HgssRewards> readRewards(Reader& r){
     if(!r.ok)return std::nullopt;
     return w;
 }
+// Optional suffix: old immutable recipes stay byte-identical.
+void putTrainerCards(Bytes& data,const std::vector<HgssTrainerCard>& cards){
+    if(cards.empty())return;
+    put(data,static_cast<std::uint32_t>(cards.size()));
+    for(const auto& card:cards)data.insert(data.end(),card.begin(),card.end());
+}
+bool readTrainerCards(Reader& r,std::vector<HgssTrainerCard>& cards){
+    if(r.pos==r.b.size())return r.ok;
+    auto count=r.number();
+    if(!count||count>kHgssTrainerHouseLimit)return false;
+    cards.resize(count);
+    for(auto& card:cards)r.array(card);
+    return r.ok;
+}
 Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRecipe& recipe){
     Bytes data;putString(data,"OPENWALKER-HGSS-TRANSACTION-1");putString(data,t.id);
     putString(data,t.sourcePath);putString(data,t.journalRoot);putString(data,backup);
@@ -272,11 +286,13 @@ Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRe
     }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe))putBinding(data,r->binding);
     else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
         putBinding(data,returned->binding);putRewards(data,returned->rewards);
+        putTrainerCards(data,returned->rewards.trainerCards);
     }else{
         const auto& empty=std::get<HgssEmptyReturnRecipe>(recipe);
         putBinding(data,empty.priorBinding);putRewards(data,empty.rewards.rewards);
         put(data,empty.rewards.joined?1:0);put(data,empty.rewards.joiningNatureStart);
         put(data,empty.rewards.captureSeed);
+        putTrainerCards(data,empty.rewards.rewards.trainerCards);
     }
     return data;
 }
@@ -301,7 +317,9 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
         case 2:{
             HgssReturnRecipe x{};x.binding=r.binding();
             auto w=readRewards(r);if(!w)return std::nullopt;
-            x.rewards=std::move(*w);recipe=std::move(x);break;
+            x.rewards=std::move(*w);
+            if(!readTrainerCards(r,x.rewards.trainerCards))return std::nullopt;
+            recipe=std::move(x);break;
         }
         case 3:{
             HgssEmptyReturnRecipe x{};x.priorBinding=r.binding();
@@ -309,7 +327,9 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
             x.rewards.rewards=std::move(*w);
             const auto joined=r.number();if(joined>1)return std::nullopt;
             x.rewards.joined=joined!=0;x.rewards.joiningNatureStart=r.number();
-            x.rewards.captureSeed=r.number();recipe=std::move(x);break;
+            x.rewards.captureSeed=r.number();
+            if(!readTrainerCards(r,x.rewards.rewards.trainerCards))return std::nullopt;
+            recipe=std::move(x);break;
         }
         default:return std::nullopt;
     }
