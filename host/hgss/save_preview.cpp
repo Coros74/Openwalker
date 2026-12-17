@@ -219,6 +219,61 @@ std::optional<SavePreview> previewHgss(const std::uint8_t* data,std::size_t size
     return result;
 }
 
+PeerExtensions snapshotHgssTrainerRecords(const std::uint8_t* data,std::size_t size){
+    PeerExtensions records;
+    std::string error;
+    auto save=previewHgss(data,size,error);
+    if(!save||save->language!=2||save->gender>1)return records;
+    const auto* g=data+save->sector*sectorSize;
+    const auto party=u32(g+0x9c);
+    if(!party||party>6)return records;
+    std::array<std::uint8_t,0x180> record{};
+    put32(record.data(),u32(g+0x74));
+    record[4]=g[0x7f];record[5]=g[0x7d];record[6]=g[0x80];record[7]=g[0x7c];
+    const auto nativeName=[](std::uint8_t* dst,const std::uint8_t* src,unsigned count,unsigned maxChars){
+        bool end=false;
+        for(unsigned i=0;i<count;++i){
+            auto value=i<maxChars?u16(src+2*i):0xffff;
+            if(!value||value==0xffff)end=true;
+            put16(dst+2*i,end?0xffff:value);
+        }
+    };
+    nativeName(record.data()+8,g+0x64,8,7);
+    // Stock, field-free defaults (bank 0295, entry 5). Do not publish
+    // external mail template identifiers from a save without validation.
+    for(unsigned n=0;n<3;++n){
+        auto* mail=record.data()+0x18+n*8;
+        put16(mail,4);put16(mail+2,5);put16(mail+4,0xffff);put16(mail+6,0xffff);
+    }
+    for(unsigned i=0;i<6;++i)for(unsigned n=0;n<10;++n)put16(record.data()+0x30+i*0x38+0x24+n*2,0xffff);
+    unsigned used=0;
+    for(unsigned i=0;i<party;++i){
+        const auto* raw=g+0xa0+i*236;Pk4 mon{};const char* why=nullptr;
+        if(decodeRecord(raw,mon,why)!=Record::Valid)continue;
+        const auto* d=mon.data();
+        if(u32(d+0x38)&0x40000000u)continue; // eggs do not participate in Trainer House
+        const auto species=u16(d+8);auto form=unsigned(d[0x40]>>3);
+        if(species==492)form=0; // native snapshot uses land Shaymin
+        if(u16(d+0xa)>536||d[0x15]>123)continue;
+        bool movesValid=true;
+        for(unsigned n=0;n<4;++n)if(u16(d+0x28+2*n)>467||d[0x34+n]>3)movesValid=false;
+        if(!movesValid)continue;
+        auto* out=record.data()+0x30+used*0x38;
+        put16(out,species|(form<<11));put16(out+2,u16(d+0xa));
+        std::copy_n(d+0x28,8,out+4);put32(out+0xc,u32(d+0xc));put32(out+0x10,u32(d));
+        put32(out+0x14,u32(d+0x38)&0x3fffffff);
+        std::copy_n(d+0x18,6,out+0x18);
+        for(unsigned n=0;n<4;++n)out[0x1e]|=d[0x34+n]<<(n*2);
+        out[0x1f]=d[0x17];out[0x20]=d[0x15];out[0x21]=d[0x14];
+        unsigned level=100;
+        while(level>1&&u32(d+0x10)<experience(growth[species],level))--level;
+        out[0x22]=static_cast<std::uint8_t>(level);
+        nativeName(out+0x24,d+0x48,10,10);++used;
+    }
+    if(used)records.append("hgss:trainer-house",1,record.data(),record.size());
+    return records;
+}
+
 std::string previewHgssJson(const std::uint8_t* data,std::size_t size) {
     std::string err;
     const auto save=previewHgss(data,size,err);

@@ -33,6 +33,18 @@ int main(int argc,char** argv) {
     auto session=parseWalkSession(example,error);
     check(session!=nullptr,error.c_str());
     auto view=session->view();
+    {
+        PeerExtensions records;const std::uint8_t packed[]={0x00,0x55,0xff};
+        check(records.append("future:secret-base",2,packed,sizeof(packed)),"fixture trainer extension");
+        auto doc=makeSelectedSessionJson(session->catalog(),session->routeId(),view.trainerName,view.companion,
+            view.friendship,view.route,view.encounters,view.sprites.route);
+        check(appendSessionTrainerRecords(doc,records),"append typed trainer snapshot");
+        auto attached=parseWalkSession(doc,error);
+        check(attached&&attached->trainerRecords().find("future:secret-base",2).size==3,"opaque snapshot survives session parse");
+        WalkerGame w(attached->view());auto empty=startEmptyWalk(*attached,*w.checkpoint(),attached->fingerprint(),error);
+        check(empty&&empty->session->trainerRecords().find("future:secret-base",2).bytes[2]==0xff,"retained route preserves outgoing trainer snapshot");
+        check(appendSessionTrainerRecords(doc,records)&&!parseWalkSession(doc,error),"duplicate malformed trainer records refused");
+    }
     auto builtin=parseWalkSession(makeDemoSessionJson("example","route",view.route,
         view.encounters,placeholderBackground(4)),error);
     check(builtin!=nullptr,"built-in artwork session parses");

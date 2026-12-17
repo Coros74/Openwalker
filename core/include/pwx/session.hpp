@@ -32,6 +32,7 @@ public:
     std::uint64_t fingerprint() const noexcept { return fingerprint_; }
     std::string_view document() const noexcept { return document_; }
     const std::optional<WalkTransferBinding>& transfer() const noexcept { return transfer_; }
+    const PeerExtensions& trainerRecords() const noexcept {return trainerRecords_;}
     LocalWalkRules localRules() const noexcept { return localRules_; }
 private:
     WalkSession()=default;
@@ -48,6 +49,7 @@ private:
     std::optional<WalkTransferBinding> transfer_;
     bool hasCompanion_=false,hasRouteArt_=false,noSleep_=false;
     LocalWalkRules localRules_{};
+    PeerExtensions trainerRecords_;
     Encounter companion_{};
     std::uint8_t friendship_=70;
     Art companionArt_;
@@ -108,6 +110,9 @@ struct EmptyWalkReturnData {
 };
 std::optional<EmptyWalkReturnData> emptyWalkReturnData(const WalkSession& session,
     const WalkerCheckpoint& checkpoint,std::uint64_t fingerprint,std::string& error);
+
+// Append the bounded optional peer records to a freshly built session.
+bool appendSessionTrainerRecords(std::string& document,const PeerExtensions& records);
 
 // Convenience for host-side demos only: serialize already selected entries.
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,

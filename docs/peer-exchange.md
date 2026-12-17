@@ -135,3 +135,13 @@ name is discoverable only on that explicit screen; BLE advertises up
 to eight printable characters and a short random suffix, not IDs,
 party details, steps, or a save. The original encounter animation
 plays after the verified reward returns to the walker.
+
+An English HGSS departure can snapshot up to six valid party members
+(not eggs) from the verified source sector into the optional
+`hgss:trainer-house` schema 1 record. It contains the game’s 384-byte
+Trainer House profile and party format, not a save image. The canonical
+session preserves it through retained empty walks, and the authenticated
+trainer exchange keeps it as opaque bytes. At this stage the receiver
+stores the record in the walker checkpoint; writing it to HGSS on a
+return is a separate step. Existing old sessions may lack a party
+snapshot; their trainer encounters and gifts are still usable.

@@ -267,7 +267,7 @@ struct TrainerFlow {
                 owner->healthy=reader.load(verified)==platform::LoadProfile::Loaded&&
                     platform::encodeProfile(verified)==platform::encodeProfile(owner->profile);
                 return owner->healthy;
-            },[this]{if(current())owner->time();});
+            },[this]{if(current())owner->time();},owner->session?owner->session->trainerRecords():PeerExtensions{});
         if(!controller->initialize()){error=controller->error();return;}
         if(radio)pilot.startConnected(std::make_unique<ow::ble::Stream>(env,radio),side,now);
         else if(side==PairSide::Receiver)pilot.startReceive(ip,mask,broadcast,owner->game->trainerName(),now);

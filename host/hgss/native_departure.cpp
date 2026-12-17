@@ -68,7 +68,7 @@ std::optional<NativeDeparture> prepareNativeDeparture(const std::string& sourceP
     if(!routeArt.pixels&&!routeArt.width&&!routeArt.height&&!routeArt.count)routeArt=placeholderBackground(course->backgroundId);
     auto document=makeSelectedSessionJson("hgss",std::to_string(options.course),preview->trainerName,encounter(c),
         static_cast<std::uint8_t>(c.friendship),course->route(),entries,routeArt,&options.creatureArt);
-    if(document.empty()){error="Invalid selected session or supplied artwork.";return std::nullopt;}
+    if(document.empty()||!appendSessionTrainerRecords(document,snapshotHgssTrainerRecords(reviewed.data(),reviewed.size()))){error="Invalid selected session, trainer records or supplied artwork.";return std::nullopt;}
     document.insert(document.size()-1,",\"transfer\":{\"schema\":1,\"walk_id\":\""+*id+"\",\"departure_sha256\":\""+*hash+"\"}");
     if(options.noSleep)document.insert(document.size()-1,",\"walk_rules\":{\"schema\":1,\"no_sleep\":true}");
     auto session=parseWalkSession(document,error);

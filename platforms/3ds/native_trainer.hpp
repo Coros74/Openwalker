@@ -7,7 +7,7 @@
 namespace pwx::platform {
 inline bool runNativeTrainerEncounter(WalkerGame& game,const std::string& root,const std::string& profileScope,
     std::string name,const transport::WalkerPeerExchange::Save& save,
-    const transport::WalkerPeerExchange::Refresh& refresh,std::string& error){
+    const transport::WalkerPeerExchange::Refresh& refresh,const PeerExtensions& records,std::string& error){
     using namespace transport;
     class Task final:public NativeWirelessTask {
         WalkerPeerExchange& owner_;std::unique_ptr<PeerExchange> exchange_;
@@ -40,7 +40,7 @@ inline bool runNativeTrainerEncounter(WalkerGame& game,const std::string& root,c
     if(role<0||role==2)return role!=-2;
     auto scope=handoffSha256(reinterpret_cast<const std::uint8_t*>(profileScope.data()),profileScope.size());
     if(!scope){error="Unable to identify this walker profile.";return true;}
-    WalkerPeerExchange encounter(game,root+"/peer-exchanges",*scope,save,refresh);
+    WalkerPeerExchange encounter(game,root+"/peer-exchanges",*scope,save,refresh,records);
     if(!encounter.initialize()){error=encounter.error();return true;}
     const auto side=role==0?PairSide::Sender:PairSide::Receiver;
     return runNativeWireless(ReceivePurpose::TrainerExchange,side,[&](SecureLink& link)->std::unique_ptr<NativeWirelessTask>{

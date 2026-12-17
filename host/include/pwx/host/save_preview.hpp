@@ -1,4 +1,5 @@
 #pragma once
+#include "pwx/peer.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,9 @@ struct SavePreview {
 constexpr std::size_t kHgssSaveSize=512*1024;
 std::optional<SavePreview> previewHgss(const std::uint8_t* bytes,std::size_t size,
                                        std::string& error);
+// Read-only departure snapshot; no native save modification. An absent or
+// unsupported party leaves the optional trainer record empty.
+PeerExtensions snapshotHgssTrainerRecords(const std::uint8_t* bytes,std::size_t size);
 // JSON transport for frontend boundaries, not a send/return protocol.
 std::string previewHgssJson(const std::uint8_t* bytes,std::size_t size);
 // Native local transaction primitives. These only stage new byte images;

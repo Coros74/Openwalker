@@ -517,7 +517,8 @@ int main() {
             };
             const auto scope=startup->store->basePath()+":"+std::to_string(startup->profile.sessionFingerprint);
             const auto stay=pwx::platform::runNativeTrainerEncounter(*game,current,scope,
-                std::string(startup->view().trainerName),verifiedSave,readSteps,error);
+                std::string(startup->view().trainerName),verifiedSave,readSteps,
+                startup->session?startup->session->trainerRecords():pwx::PeerExtensions{},error);
             if(saveFailed)return quitWithError("Could not verify trainer checkpoint. Reopen to recover.");
             if(game->peerRequested())game->press(pwx::Button::Confirm);
             if(!stay)break;

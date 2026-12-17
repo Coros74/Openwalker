@@ -265,6 +265,25 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
        !label(route->at("name"),session->routeName_) ||
        !trainer || trainer->kind!=Json::Kind::Object || !label(trainer->at("name"),session->trainer_))
         return fail("invalid route, content namespace or trainer");
+    if(const auto* records=trainer->at("records")){
+        if(records->kind!=Json::Kind::Array||records->arr.size()>kPeerRecordLimit)return fail("invalid trainer records");
+        const auto nibble=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};
+        for(const auto& record:records->arr){
+            std::string type;std::uint16_t version=0;
+            const auto* payload=record.at("hex");
+            if(record.kind!=Json::Kind::Object||!label(record.at("type"),type,80)||
+               !number(record.at("version"),version)||!version||!payload||payload->kind!=Json::Kind::String||
+               payload->str.empty()||payload->str.size()>2*kPeerPayloadLimit||(payload->str.size()&1))
+                return fail("invalid trainer record");
+            std::vector<std::uint8_t> bytes;
+            for(std::size_t n=0;n<payload->str.size();n+=2){
+                const int a=nibble(payload->str[n]),b=nibble(payload->str[n+1]);
+                if(a<0||b<0)return fail("invalid trainer record bytes");
+                bytes.push_back(static_cast<std::uint8_t>(a*16+b));
+            }
+            if(!session->trainerRecords_.append(type,version,bytes.data(),bytes.size()))return fail("duplicate or oversized trainer record");
+        }
+    }
     session->speciesNamespace_=session->catalog_;
     if(const auto* ns=root.at("species_namespace"))
         if(!label(ns,session->speciesNamespace_,80)) return fail("invalid species namespace");
@@ -452,6 +471,26 @@ std::string makeSelectedSessionJson(std::string_view catalog,std::string_view ro
     s+=',';field(s,"friendship",friendship);s+="}}";
     return s;
 }
+bool appendSessionTrainerRecords(std::string& document,const PeerExtensions& records){
+    if(!records.valid())return false;
+    if(!records.count)return true;
+    // The canonical serializer puts trainer first and route immediately
+    // after; do not accept arbitrary JSON text at this write boundary.
+    const auto position=document.find("},\"route\":");
+    if(position==std::string::npos)return false;
+    std::string out=",\"records\":[";
+    constexpr char hex[]="0123456789abcdef";
+    for(std::size_t i=0;i<records.count;++i){
+        const auto item=records.at(i);
+        if(i)out+=',';
+        out+='{';field(out,"type",item.type);out+=',';field(out,"version",item.version);out+=",\"hex\":\"";
+        for(std::size_t n=0;n<item.size;++n){out+=hex[item.bytes[n]>>4];out+=hex[item.bytes[n]&15];}
+        out+="\"}";
+    }
+    out+=']';
+    if(document.size()+out.size()>kMaxSessionBytes)return false;
+    document.insert(position,out);return true;
+}
 std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     const WalkerCheckpoint& settled,std::uint64_t completedFingerprint,std::string& error) {
     error.clear();
@@ -474,7 +513,7 @@ std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     art.encounters[2].large=v.sprites.joiningLarge;
     auto document=makeSelectedSessionJson(completed.catalog(),completed.routeId(),v.trainerName,
         v.companion, v.friendship,v.route,v.encounters,v.sprites.route,&art);
-    if(document.empty()){error="Unable to retain empty route artwork.";return {};}
+    if(document.empty()||!appendSessionTrainerRecords(document,completed.trainerRecords())){error="Unable to retain empty route artwork or trainer records.";return {};}
     const auto pos=document.rfind(",\"companion\":");
     if(pos==std::string::npos){error="Unable to retain empty route.";return {};}
     document.resize(pos);

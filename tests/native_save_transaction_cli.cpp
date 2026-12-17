@@ -21,6 +21,15 @@ bool write(const char* path,const std::vector<std::uint8_t>& bytes){
 }
 int main(int argc,char** argv){
     // Fictional test fixture only. Not exposed in production save adapter.
+    if(argc==3&&std::string(argv[2])=="trainer-snapshot"){
+        auto input=read(argv[1]);
+        auto records=snapshotHgssTrainerRecords(input.data(),input.size());
+        if(auto record=records.find("hgss:trainer-house",1)){
+            constexpr char digits[]="0123456789abcdef";
+            for(std::size_t i=0;i<record.size;++i)std::cout<<digits[record.bytes[i]>>4]<<digits[record.bytes[i]&15];
+        }
+        return std::cout?0:3;
+    }
     if(argc!=7&&argc!=8&&argc!=9&&argc!=20)return 2;
     auto input=read(argv[1]);
     BoxSlot selected{static_cast<unsigned>(std::stoul(argv[2])),static_cast<unsigned>(std::stoul(argv[3]))};

@@ -82,7 +82,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_dep
         auto entries=hgss::selectEncounters(*route,static_cast<std::uint32_t>(seed),static_cast<std::uint8_t>(c.type1),static_cast<std::uint8_t>(c.type2));
         auto session=makeSelectedSessionJson("hgss",std::to_string(course),preview->trainerName,companion(c),
             static_cast<std::uint8_t>(c.friendship),route->route(),entries,placeholderBackground(route->backgroundId));
-        if(!parseWalkSession(session,why))throw std::runtime_error(why);
+        if(!appendSessionTrainerRecords(session,snapshotHgssTrainerRecords(input.data(),input.size()))||!parseWalkSession(session,why))throw std::runtime_error(why);
         auto out=env->NewObjectArray(3,env->FindClass("[B"),nullptr);
         if(!out)return nullptr;
         auto put=[&](int i,const Bytes& data){auto a=javaBytes(env,data);if(a){env->SetObjectArrayElement(out,i,a);env->DeleteLocalRef(a);}};

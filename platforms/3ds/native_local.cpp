@@ -199,6 +199,7 @@ bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>
     if(loadArt)loadArt(mon,picks,course->backgroundId,sprites,route);
     auto doc=makeSelectedSessionJson("hgss",std::to_string(courseId),preview->trainerName,mon,
         static_cast<std::uint8_t>(c.friendship),course->route(),picks,route,&sprites);
+    if(doc.empty()||!appendSessionTrainerRecords(doc,host::snapshotHgssTrainerRecords(bytes.data(),bytes.size()))){error="Invalid local trainer snapshot.";return false;}
     if(rules.noSleep||rules.uncappedXp||rules.walkingFriendship){
         const auto jsonBool=[](bool flag){return flag?"true":"false";};
         doc.insert(doc.size()-1,std::string(",\"local_walk_rules\":{\"schema\":1,\"no_sleep\":")+

@@ -28,6 +28,26 @@ def main(command):
             assert source.read_bytes()==data
             return r
         raw=bytes(fixture());ref=HGSSSave(raw);sent=stage_native_departure(ref,18,30,0)
+        # Read-only native trainer party snapshot: stable body, eggs and
+        # invalid party records skipped, no accidental full-save export.
+        snapshot=bytearray(raw)
+        base=ref.sector*0x40000
+        struct.pack_into("<II",snapshot,base+0x98,6,3)
+        p1, party1=pk4(8<<13,species=25)
+        _, egg=pk4(9<<13,species=1,egg=True)
+        _, shaymin=pk4(10<<13,species=492,form=1)
+        for i,mon in enumerate((party1,egg,shaymin)):
+            offset=base+0xa0+i*236
+            snapshot[offset:offset+136]=mon
+        finish(snapshot,base,0xf628,ref.counter,0)
+        source.write_bytes(snapshot)
+        card=bytes.fromhex(subprocess.check_output([*command,str(source),"trainer-snapshot"],text=True))
+        assert len(card)==0x180 and source.read_bytes()==snapshot
+        assert card[:4]==snapshot[base+0x74:base+0x78]
+        assert struct.unpack_from("<HH4HII",card,0x30)==(25,149,84,86,98,0,123|(456<<16),8<<13)
+        assert card[0x30+0x18:0x30+0x1e]==p1[0x18:0x1e]
+        assert struct.unpack_from("<H",card,0x68)[0]==492
+        assert card[0xa0:0xa2]==b"\x00\x00"
         w=ref.walker
         def recover(s):
             return return_native_fixture(s,expected_trainer=trainer_identity(ref),expected_pk4=ref.mon(18,30).raw,
