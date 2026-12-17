@@ -85,7 +85,7 @@ $(BUILD)/native_uds.o: native_uds.cpp | $(BUILD)
 $(BUILD)/native_wireless.o: native_wireless.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/native_remote_walker.o: native_remote_walker.cpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/native_remote_host.o: native_remote_host.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -I$(HOST)/include -MMD -MP -c $< -o $@
 $(BUILD)/wifi_pilot.o: wifi_pilot.cpp | $(BUILD)
