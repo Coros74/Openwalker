@@ -122,11 +122,16 @@ allows a fresh encounter. An interrupted connection can leave one side
 committed while the other needs recovery; there is no distributed rollback
 or claim of an atomic simultaneous write.
 
-The secure stream protocol and journal are device agnostic; platform UI,
-clock/checkpoint callbacks and HGSS-specific Trainer House extraction
-and save import are separate integration steps. The current tests drive
+The secure stream protocol and journal are device agnostic. HGSS-specific
+Trainer House extraction and save import are separate integration steps. The current tests drive
 the actual core over a TLS loopback, with both independent consent, a
 failed receipt following a real checkpoint, role-reversed retry, future
-opaque extension retention and no duplicate gift. Wi-Fi, BLE and UDS
-can all carry this exact protocol once their respective UI adapter is
-connected.
+opaque extension retention and no duplicate gift. Choose **Connect → Trainer Exchange** while walking with a Pokémon.
+One player chooses **Wait for trainer** and the other **Find trainer**.
+Both choose the same transport (Wi-Fi across platforms, Bluetooth between
+Android devices, or local wireless between 3DS devices), compare six
+digits, review the trainer and confirm. The waiting trainer’s display
+name is discoverable only on that explicit screen; BLE advertises up
+to eight printable characters and a short random suffix, not IDs,
+party details, steps, or a save. The original encounter animation
+plays after the verified reward returns to the walker.

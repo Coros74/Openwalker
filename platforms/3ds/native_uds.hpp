@@ -22,7 +22,7 @@ public:
     ~NativeUds(){close();}
     NativeUds(const NativeUds&)=delete;
     NativeUds& operator=(const NativeUds&)=delete;
-    bool open(transport::ReceivePurpose purpose,bool receiver);
+    bool open(transport::ReceivePurpose purpose,bool receiver,std::string_view alias={});
     bool scan(std::vector<LocalWirelessPeer>& peers);
     std::unique_ptr<transport::ByteStream> join(const LocalWirelessPeer& peer);
     std::unique_ptr<transport::ByteStream> accept();
@@ -34,7 +34,7 @@ private:
     transport::ReceivePurpose purpose_=transport::ReceivePurpose::Diagnostic;
     udsBindContext bind_{};
     transport::DatagramSessionId id_{};
-    std::string error_;
+    std::string error_,name_;
     bool fail(const char*,Result result=0);
 };
 }

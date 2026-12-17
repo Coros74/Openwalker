@@ -16,6 +16,10 @@
 #include <stdexcept>
 #ifdef OW_WIFI_WALK
 #include "wifi_walk_store.hpp"
+#include "ble_stream.hpp"
+#include "pwx/transport/connection_pilot.hpp"
+#include "pwx/transport/walker_peer_exchange.hpp"
+#include "pwx/transport/stroll_handoff.hpp"
 #endif
 
 namespace {
@@ -239,7 +243,101 @@ ProfilePath profilePath(const std::string& dir) {
     return {folder+"/walker",folder+"/session.json",true,false,std::string(id.data(),32)};
 }
 }
+#ifdef OW_WIFI_WALK
+namespace {
+using namespace pwx::transport;
+struct TrainerFlow {
+    Runtime* const owner=runtime.get();
+    PairSide side;
+    ConnectionPilot pilot{ReceivePurpose::TrainerExchange};
+    std::unique_ptr<WalkerPeerExchange> controller;
+    std::unique_ptr<PeerExchange> exchange;
+    std::string error;
+    explicit TrainerFlow(bool receiver):side(receiver?PairSide::Receiver:PairSide::Sender){}
+    bool current()const{return ready()&&owner==runtime.get();}
+    void start(JNIEnv* env,jobject radio,jint ip,jint mask,jint broadcast,jlong now){
+        if(!current()||!owner->game->peerRequested()){error="Open Connect from the walker first.";return;}
+        const auto key=owner->base+":"+std::to_string(owner->profile.sessionFingerprint);
+        auto scope=handoffSha256(reinterpret_cast<const std::uint8_t*>(key.data()),key.size());
+        if(!scope){error="Cannot verify walker profile.";return;}
+        controller=std::make_unique<WalkerPeerExchange>(*owner->game,owner->root+"/peer-exchanges",*scope,
+            [this]{
+                if(!current()||!owner->save())return false;
+                platform::ProfileStore reader(owner->base);platform::LocalProfile verified;
+                owner->healthy=reader.load(verified)==platform::LoadProfile::Loaded&&
+                    platform::encodeProfile(verified)==platform::encodeProfile(owner->profile);
+                return owner->healthy;
+            },[this]{if(current())owner->time();});
+        if(!controller->initialize()){error=controller->error();return;}
+        if(radio)pilot.startConnected(std::make_unique<ow::ble::Stream>(env,radio),side,now);
+        else if(side==PairSide::Receiver)pilot.startReceive(ip,mask,broadcast,owner->game->trainerName(),now);
+        else pilot.startBrowse(ip,mask,now);
+    }
+    void approve(jlong now){
+        if(!current())return;
+        if(exchange)exchange->approve(now);else pilot.approve(now);
+    }
+    std::vector<std::string> tick(jlong now){
+        if(!error.empty()||!current())return {"9",error.empty()?"Walker checkpoint unavailable. Reopen the walker.":error,"","",""};
+        auto state=pilot.tick(now);
+        if(!exchange&&state==PilotState::Paired){
+            exchange=controller->connect(*pilot.pairedLink(),side);
+            if(!exchange)return {"9","Could not start trainer encounter.","","",""};
+        }
+        if(exchange){
+            switch(exchange->tick(now)){
+                case PeerExchangeState::Review:return {"11","","","",std::string(exchange->pair()->remote.record.trainer.trainer.view())+
+                    (controller->replayOnly()?"\nAlready met today. Verify the previous encounter?":"\nBoth trainers must accept.")};
+                case PeerExchangeState::Complete:return {"12",controller->replayOnly()?"Previous encounter verified. No extra reward.":"Trainer encounter complete.","","",""};
+                case PeerExchangeState::Error:return {"9",controller->error().empty()?exchange->error():controller->error(),"","",""};
+                default:return {"10","Waiting for both trainers to confirm...","","",""};
+            }
+        }
+        auto code=pilot.pairingCode();auto address=pilot.receiverEndpoint();
+        std::vector<std::string> out{std::to_string(int(state)),pilot.message(),address?formatEndpoint(*address):"",code?formatPairingCode(*code):"",""};
+        if(state==PilotState::Browsing)for(auto& c:pilot.candidates(now))if(auto e=endpointFor(c)){
+            out.push_back(c.beacon.deviceName);out.push_back(formatEndpoint(*e));
+        }
+        return out;
+    }
+};
+}
+#endif
 extern "C" {
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_peerName(JNIEnv* env,jclass){
+#ifdef OW_WIFI_WALK
+    if(ready()&&runtime->game->peerRequested())return env->NewStringUTF(std::string(runtime->game->trainerName()).c_str());
+#endif
+    (void)env;return nullptr;
+}
+#ifdef OW_WIFI_WALK
+JNIEXPORT jlong JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerStart(JNIEnv* env,jclass,jboolean receiver,
+    jobject adapter,jint ip,jint mask,jint broadcast,jlong now){
+    try{auto flow=std::make_unique<TrainerFlow>(receiver);flow->start(env,adapter,ip,mask,broadcast,now);
+        return reinterpret_cast<std::uintptr_t>(flow.release());}catch(...){return 0;}
+}
+JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerClose(JNIEnv*,jclass,jlong h){
+    delete reinterpret_cast<TrainerFlow*>(h);
+}
+JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerApprove(JNIEnv*,jclass,jlong h,jlong now){
+    try{reinterpret_cast<TrainerFlow*>(h)->approve(now);}catch(...){}
+}
+JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerConnect(JNIEnv* env,jclass,jlong h,jstring label,jlong now){
+    const char* chars=env->GetStringUTFChars(label,nullptr);
+    if(chars){try{reinterpret_cast<TrainerFlow*>(h)->pilot.connect(chars,now);}catch(...){} env->ReleaseStringUTFChars(label,chars);}
+}
+JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerTick(JNIEnv* env,jclass,jlong h,jlong now){
+    try{
+        const auto entries=reinterpret_cast<TrainerFlow*>(h)->tick(now);
+        auto cls=env->FindClass("java/lang/String");if(!cls)return nullptr;
+        auto out=env->NewObjectArray(static_cast<jsize>(entries.size()),cls,nullptr);if(!out)return nullptr;
+        for(std::size_t i=0;i<entries.size();++i){auto str=env->NewStringUTF(entries[i].c_str());if(!str)return nullptr;
+            env->SetObjectArrayElement(out,i,str);env->DeleteLocalRef(str);}
+        return out;
+    }catch(...){return nullptr;}
+}
+#endif
+
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,jclass,jstring directory) {
     if(!directory) return env->NewStringUTF("Missing application storage.");
     const char* chars=env->GetStringUTFChars(directory,nullptr);

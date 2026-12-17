@@ -27,6 +27,7 @@
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
 #include "native_remote_walker.hpp"
+#include "native_trainer.hpp"
 #include "wireless_board.hpp"
 #if PWX_WITH_HGSS_DEMO
 #include "native_remote_host.hpp"
@@ -505,6 +506,24 @@ int main() {
         }
 #if PWX_WITH_WIFI_TEST
         setReceiveAvailable();
+        if(!noticeWasOpen&&!frozenTransfer()&&game->peerRequested()){
+            bool saveFailed=false;
+            const auto verifiedSave=[&]{
+                pwx::platform::LocalProfile verify;
+                pwx::platform::ProfileStore reader(startup->store->basePath());
+                const bool ok=save()&&reader.load(verify)==pwx::platform::LoadProfile::Loaded&&
+                    pwx::platform::encodeProfile(verify)==pwx::platform::encodeProfile(startup->profile);
+                saveFailed=saveFailed||!ok;return ok;
+            };
+            const auto scope=startup->store->basePath()+":"+std::to_string(startup->profile.sessionFingerprint);
+            const auto stay=pwx::platform::runNativeTrainerEncounter(*game,current,scope,
+                std::string(startup->view().trainerName),verifiedSave,readSteps,error);
+            if(saveFailed)return quitWithError("Could not verify trainer checkpoint. Reopen to recover.");
+            if(game->peerRequested())game->press(pwx::Button::Confirm);
+            if(!stay)break;
+            beginWalkerMenu();if(!error.empty())menuNotice=error;
+            previous=osGetTime();readSteps();lastSample=previous;continue;
+        }
         const bool receiveRequest=!noticeWasOpen&&game->receiveRequested();
         const bool returnRequest=!noticeWasOpen&&remoteActive()&&
             game->returnDestination()==pwx::ReturnDestination::AnotherDevice;

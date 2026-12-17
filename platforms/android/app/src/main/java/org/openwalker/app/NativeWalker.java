@@ -12,6 +12,7 @@ final class NativeWalker {
     static native int returnDestination();
     static native void setReceiveAvailable(boolean available);
     static native boolean receiveRequested();
+    static native String peerName();
     static native boolean remoteWalk();
     static native boolean refreshRemoteWalk();
     static native String localReturnResult();

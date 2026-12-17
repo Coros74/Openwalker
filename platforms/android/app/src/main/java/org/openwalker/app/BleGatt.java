@@ -34,6 +34,7 @@ final class BleGatt {
     private final BluetoothManager manager;
     private final BluetoothAdapter adapter;
     private final UUID service;
+    private final String trainerAlias;
     private final boolean receiver;
     private final BlePipe pipe=new BlePipe(this::send);
     private BluetoothGattServer server;
@@ -50,8 +51,10 @@ final class BleGatt {
         final BluetoothDevice device;final String name;final long time;
         Seen(BluetoothDevice d,String n,long t){device=d;name=n;time=t;}
     }
-    BleGatt(Context context,Handler worker,int purpose,boolean receiver){
+    BleGatt(Context context,Handler worker,int purpose,boolean receiver,String trainerName){
         this.context=context.getApplicationContext();this.worker=worker;this.receiver=receiver;
+        String ascii=purpose==3&&trainerName!=null?trainerName.replaceAll("[^ -~]","?"):"";
+        trainerAlias=ascii.substring(0,Math.min(8,ascii.length()));
         service=service(purpose);manager=context.getSystemService(BluetoothManager.class);
         adapter=manager==null?null:manager.getAdapter();
     }
@@ -103,11 +106,19 @@ final class BleGatt {
         // No system name (may expose identity), trainer record or save data.
         // The short, random display suffix helps tell receivers apart.
         byte[] label=new byte[2];new java.security.SecureRandom().nextBytes(label);
-        alias=String.format(java.util.Locale.ROOT,"OpenWalker %02X%02X",label[0]&255,label[1]&255);
+        label=Arrays.copyOf(label,2+trainerAlias.length());
+        for(int n=0;n<trainerAlias.length();n++)label[n+2]=(byte)trainerAlias.charAt(n);
+        alias=displayAlias(label);
         AdvertiseData ad=new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(service)).build();
         AdvertiseData response=new AdvertiseData.Builder().addServiceData(new ParcelUuid(service),label).build();
         advertiser.startAdvertising(new AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setConnectable(true).setTimeout(0).build(),ad,response,adCallbacks);
+    }
+    private static String displayAlias(byte[] data){
+        if(data==null||data.length<2||data.length>10)return "OpenWalker";
+        StringBuilder name=new StringBuilder();
+        for(int n=2;n<data.length;n++){if(data[n]<32||data[n]>126){name.setLength(0);break;}name.append((char)data[n]);}
+        return (name.length()==0?"OpenWalker":name.toString())+String.format(java.util.Locale.ROOT," %02X%02X",data[0]&255,data[1]&255);
     }
     private final ScanCallback scanCallbacks=new ScanCallback(){
         @Override public void onScanFailed(int code){post(()->fail("Bluetooth scan failed ("+code+"). Use Wi-Fi."));}
@@ -117,7 +128,7 @@ final class BleGatt {
                 byte[] data=r.getScanRecord().getServiceData(new ParcelUuid(service));
                 if(data==null&&(r.getScanRecord().getServiceUuids()==null||
                     !r.getScanRecord().getServiceUuids().contains(new ParcelUuid(service))))return;
-                String name="OpenWalker"+(data!=null&&data.length==2?String.format(java.util.Locale.ROOT," %02X%02X",data[0]&255,data[1]&255):"");
+                String name=displayAlias(data);
                 String id=r.getDevice().getAddress();
                 Seen prior=seen.get(id);
                 if(data==null&&prior!=null)name=prior.name;

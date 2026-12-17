@@ -18,7 +18,7 @@ std::uint64_t nowMs(){
 }
 class WirelessScreen {
 public:
-    WirelessScreen(ReceivePurpose p,PairSide s,const NativeWirelessFactory& f,bool local):purpose_(p),side_(s),factory_(f),local_(local){}
+    WirelessScreen(ReceivePurpose p,PairSide s,const NativeWirelessFactory& f,bool local,std::string alias):purpose_(p),side_(s),factory_(f),local_(local),alias_(std::move(alias)){}
     ~WirelessScreen(){stop();}
     bool run(){
         aptHookCookie hook{};
@@ -78,6 +78,7 @@ public:
 private:
     ReceivePurpose purpose_;PairSide side_;const NativeWirelessFactory& factory_;
     const bool local_;
+    const std::string alias_;
     ThreeDSWifi wifi_;NativeUds uds_;std::unique_ptr<ConnectionPilot> pilot_;
     bool localActive_=false,localJoining_=false;
     std::uint64_t localStart_=0,lastScan_=0;
@@ -124,7 +125,7 @@ private:
         stop();error_.clear();
         if(local_){
             wireless_board::paint("Local wireless","Starting local wireless...",{},0);
-            localActive_=uds_.open(purpose_,side_==PairSide::Receiver);
+            localActive_=uds_.open(purpose_,side_==PairSide::Receiver,alias_);
             if(!localActive_)error_=uds_.error();
             localStart_=nowMs();return;
         }
@@ -132,7 +133,7 @@ private:
         const auto a=wifi_.address();
         if(!a){wifi_.close();error_="Connect to Wi-Fi in System Settings.";return;}
         pilot_=std::make_unique<ConnectionPilot>(purpose_);
-        if(side_==PairSide::Receiver)pilot_->startReceive(a->ipv4,a->netmask,a->broadcast,"OpenWalker 3DS",nowMs(),true);
+        if(side_==PairSide::Receiver)pilot_->startReceive(a->ipv4,a->netmask,a->broadcast,alias_.empty()?"OpenWalker 3DS":alias_,nowMs(),true);
         else pilot_->startBrowse(a->ipv4,a->netmask,nowMs());
     }
     void enterAddress(){
@@ -204,18 +205,18 @@ private:
         lastState_=stateId;lastOptions_=rows;
         selected_=rows.empty()?0:std::min(selected_,rows.size()-1);
         const auto sel=selected_;
-        wireless_board::paint(purpose_==ReceivePurpose::Walk?
+        wireless_board::paint(purpose_==ReceivePurpose::TrainerExchange?"Trainer encounter":purpose_==ReceivePurpose::Walk?
             (side_==PairSide::Sender?"Send to Walker":"Receive Pokemon"):
             (side_==PairSide::Sender?"Return Pokemon":"Receive Walk Results"),
             details,rows,sel,wireless_board::offsetFor(sel),codeText);
     }
 };
 }
-bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,const NativeWirelessFactory& factory){
+bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,const NativeWirelessFactory& factory,std::string alias){
     const auto choice=wireless_board::choose("Connection method",
         "Wi-Fi works across platforms. Local wireless connects two 3DS devices without a router.",
         {"Wi-Fi","Local wireless (3DS)","Back"});
     if(choice<0||choice==2)return choice!=-2;
-    return WirelessScreen(purpose,side,factory,choice==1).run();
+    return WirelessScreen(purpose,side,factory,choice==1,std::move(alias)).run();
 }
 }

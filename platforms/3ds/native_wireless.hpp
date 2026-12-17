@@ -23,6 +23,6 @@ using NativeWirelessFactory=std::function<std::unique_ptr<NativeWirelessTask>(tr
 // Return false for application exit; back, suspension and network failure
 // return true. The durable operation owner decides resume semantics.
 bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,
-                       const NativeWirelessFactory& factory);
+                       const NativeWirelessFactory& factory,std::string alias={});
 #endif
 }

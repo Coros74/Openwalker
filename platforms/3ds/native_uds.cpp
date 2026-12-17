@@ -74,7 +74,7 @@ bool NativeUds::fail(const char* msg,Result rc){
     error_=msg;if(R_FAILED(rc)){char detail[16]{};std::snprintf(detail,sizeof(detail)," (%08lX)",static_cast<unsigned long>(static_cast<u32>(rc)));error_+=detail;}
     close();return false;
 }
-bool NativeUds::open(ReceivePurpose p,bool receiver){
+bool NativeUds::open(ReceivePurpose p,bool receiver,std::string_view alias){
     close();error_.clear();purpose_=p;host_=receiver;
     auto rc=udsInit(0x10000,"OpenWalker");
     if(R_FAILED(rc))return fail("Local wireless unavailable. Turn wireless on or use Wi-Fi.",rc);
@@ -89,13 +89,18 @@ bool NativeUds::open(ReceivePurpose p,bool receiver){
     if(R_FAILED(rc))return fail("Could not host local wireless.",rc);
     network_=true;
     const auto b=encode(p,id_);
-    rc=udsSetApplicationData(b.data(),b.size());
+    std::vector<std::uint8_t> advertised(b.begin(),b.end());
+    if(p==ReceivePurpose::TrainerExchange){
+        for(unsigned char c:alias)if(c>=32&&c<=126&&name_.size()<22)name_+=char(c);
+        advertised.insert(advertised.end(),name_.begin(),name_.end());
+    }
+    rc=udsSetApplicationData(advertised.data(),advertised.size());
     if(R_FAILED(rc))return fail("Could not advertise local wireless.",rc);
     rc=udsUpdateNetworkAttribute(UDSNETATTR_DisableConnectSpectators,true);
     if(R_FAILED(rc))return fail("Could not limit local wireless to two devices.",rc);
     return true;
 }
-std::string NativeUds::alias()const{return label(id_);}
+std::string NativeUds::alias()const{return name_.empty()?label(id_):name_+" "+label(id_).substr(15);}
 bool NativeUds::scan(std::vector<LocalWirelessPeer>& peers){
     peers.clear();
     if(!init_||host_||network_)return false;
@@ -105,11 +110,16 @@ bool NativeUds::scan(std::vector<LocalWirelessPeer>& peers){
     if(R_FAILED(rc)){std::free(found);return fail("Could not search for local wireless receivers.",rc);}
     for(size_t i=0;i<count&&peers.size()<16;++i){
         const auto& network=found[i].network;
-        if(network.max_nodes!=2||network.total_nodes!=1||network.appdata_size!=Beacon{}.size())continue;
+        if(network.max_nodes!=2||network.total_nodes!=1||network.appdata_size<Beacon{}.size()||
+            network.appdata_size>Beacon{}.size()+(purpose_==ReceivePurpose::TrainerExchange?22:0))continue;
         Beacon b{};size_t actual=0;DatagramSessionId id{};
         if(R_FAILED(udsGetNetworkStructApplicationData(&network,b.data(),b.size(),&actual))||!decode(b,actual,purpose_,id))continue;
         if(std::any_of(peers.begin(),peers.end(),[&](const auto& p){return p.id==id;}))continue;
-        peers.push_back({network,id,label(id)});
+        std::string name;
+        for(std::size_t n=b.size();n<network.appdata_size;++n){
+            const auto c=network.appdata[n];if(c<32||c>126){name.clear();break;}name+=char(c);
+        }
+        peers.push_back({network,id,name.empty()?label(id):name+" "+label(id).substr(15)});
     }
     std::free(found);return true;
 }
@@ -142,7 +152,7 @@ std::unique_ptr<ByteStream> NativeUds::accept(){
         std::array<std::uint8_t,0xc8> appData{};size_t actual=0;DatagramSessionId claimed{};
         const auto dataResult=udsGetApplicationData(appData.data(),appData.size(),&actual);
         Beacon b{};std::copy_n(appData.begin(),b.size(),b.begin());
-        if(R_FAILED(dataResult)||!decode(b,actual,purpose_,claimed)||claimed!=id_){
+        if(R_FAILED(dataResult)||(actual<b.size()||actual>b.size()+(purpose_==ReceivePurpose::TrainerExchange?22:0))||!decode(b,b.size(),purpose_,claimed)||claimed!=id_){
             fail("Receiver changed; choose it again.",dataResult);return {};
         }
     }
@@ -158,7 +168,7 @@ void NativeUds::close() noexcept{
         if(host_)udsDestroyNetwork();else udsDisconnectNetwork();
         udsUnbind(&bind_);
     }
-    network_=false;issued_=false;bind_={};id_={};
+    network_=false;issued_=false;bind_={};id_={};name_.clear();
     if(init_)udsExit();
     init_=false;
 }

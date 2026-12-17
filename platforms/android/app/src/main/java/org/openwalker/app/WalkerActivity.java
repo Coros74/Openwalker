@@ -36,7 +36,7 @@ import java.util.ArrayList;
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
     static final String OPEN_SETTINGS="org.openwalker.app.OPEN_SETTINGS";
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26, WIFI_RETURN_REQUEST = 27, WIFI_RESUME_REQUEST = 28;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26, WIFI_RETURN_REQUEST = 27, WIFI_RESUME_REQUEST = 28, TRAINER_REQUEST = 29;
     private static final java.util.Set<File> ACTIVE_STAGING=new java.util.HashSet<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
@@ -535,6 +535,14 @@ public final class WalkerActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==TRAINER_REQUEST){
+            transferBusy=false;
+            if(NativeWalker.peerName()!=null)NativeWalker.press(1);
+            if(!NativeWalker.save()){fail("Could not verify the trainer checkpoint. Reopen OpenWalker to recover.");return;}
+            refreshAfterLocalConfiguration();
+            if(activityResumed&&!failed){visible=true;ui.removeCallbacks(loop);ui.post(loop);}
+            return;
+        }
         if(request==WIFI_RETURN_REQUEST){
             transferBusy=false;
             int state=WifiWalkActivity.state(this);
@@ -632,7 +640,10 @@ public final class WalkerActivity extends Activity {
         if (!NativeWalker.press(id)) fail("Unable to save the walker profile.");
         else {
             playSound();
-            if(NativeWalker.receiveRequested()){
+            if(NativeWalker.peerName()!=null){
+                pauseForRemoteReturn();
+                startActivityForResult(WifiWalkActivity.trainer(this),TRAINER_REQUEST);
+            }else if(NativeWalker.receiveRequested()){
                 pauseForRemoteReturn();
                 startActivityForResult(WifiWalkActivity.launch(this,false,null),WIFI_RESUME_REQUEST);
             }else if(NativeWalker.returnDestination()==1)offerLocalReturn();

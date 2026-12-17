@@ -62,6 +62,7 @@ enum class LoadProfile { Missing, Loaded, Invalid };
 class ProfileStore {
 public:
     explicit ProfileStore(std::string base):base_(std::move(base)){}
+    const std::string& basePath() const noexcept {return base_;}
     LoadProfile load(LocalProfile& out);
     bool save(LocalProfile& profile);
 private:
