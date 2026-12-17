@@ -92,6 +92,10 @@ public:
     // host extension records. No networking, discovery or save parsing here.
     bool setPeerIdentity(const PeerId& id) noexcept;
     std::optional<PeerPacket> outgoingPeer(const PeerExtensions& extensions={}) noexcept;
+    // Restore the exact locally frozen offer for the same walk/day on a
+    // reconnect. Caller verifies the private journal and activity day.
+    bool useFrozenPeerOffer(const PeerPacket&) noexcept;
+    bool peerRequested() const noexcept {return awake_&&screen_==Screen::Pending;}
     PeerStatus canAcceptPeer(const PeerPacket& packet) const noexcept;
     // Call only after a successful bidirectional adapter exchange.
     PeerStatus completePeer(const PeerPacket& packet) noexcept;

@@ -304,6 +304,15 @@ std::optional<PeerPacket> WalkerGame::outgoingPeer(const PeerExtensions& extensi
     peerOffer_=t;
     return packet;
 }
+bool WalkerGame::useFrozenPeerOffer(const PeerPacket& packet) noexcept {
+    if(!packet.valid()||!peerRequested()||!walkingPokemon_||!walk_.lastActivityDay||!peerOffer_)return false;
+    const auto& t=packet.record.trainer;const auto& current=*peerOffer_;
+    if(t.id!=current.id||t.trainer.view()!=current.trainer.view()||t.nickname.view()!=current.nickname.view()||
+       t.speciesNamespace.view()!=current.speciesNamespace.view()||t.species!=current.species||
+       t.form!=current.form||t.gender!=current.gender||t.shiny!=current.shiny||
+       t.fixedFacing!=current.fixedFacing||t.daySteps>walk_.steps)return false;
+    peerOffer_=t;return true;
+}
 PeerStatus WalkerGame::canAcceptPeer(const PeerPacket& packet) const noexcept {
     if(!packet.valid()) return PeerStatus::Invalid;
     if(screen_!=Screen::Pending || !awake_) return PeerStatus::NotConnecting;

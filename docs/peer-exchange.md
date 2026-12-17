@@ -91,17 +91,42 @@ new v7 local profile upgrades existing v6's single tagged team into an
 extension with the identical tag, schema 1 and bytes. Upgrading a local
 profile is separate from wire interoperability: older executables cannot
 read newer checkpoint formats. Keep backups if moving between builds.
-Transport-specific framing, authentication,
-privacy consent, timeout/retry policy and distributed settlement are not
-implemented. A remote packet is untrusted input; the core validates its
-shape and deduplicates stable IDs, but does not assert that a remote
-device's reported stats/identity are authentic. The adapter is responsible
-for matching acknowledgements to the current live exchange, not replaying
-previous-day packets into a new handshake. Local completion is atomic
-in memory; it is not a distributed transaction.
+## Authenticated exchange and exact recovery
 
-The Linux, Windows and 3DS demo frontends intentionally have no actual link
-adapter. They show the connection screen without simulating a network
-connection or fabricating a gift. `tests/peer_tests.cpp` walks two
-independent core instances through the complete bidirectional exchange;
-their namespaces and route item tables differ.
+The connection adapter first authenticates a `TrainerExchange`-purpose
+TLS channel, including the existing six-digit code comparison, before
+`PeerExchange` can exchange any bytes. Each side sends only its stable
+random app identity initially. The local journal then freezes its offer
+for that peer and activity day before the packet is transmitted.
+
+The pair is identified by SHA-256 over both canonical packets (sorted by
+identity, not by radio sender/receiver roles). Both sides independently
+review the other trainer and approve. Each approval must durably store
+the exact pair before sending a `Ready` frame. Only after both Ready
+frames does the adapter settle the reward. A `Committed` frame explicitly
+confirms the local checkpoint was written and the matching receipt
+persisted. The shared byte channel is bounded and rejects wrong purpose,
+identity, digest, frame order, size or duplicate control messages.
+
+`PeerFileJournal` stores a sealed installation identity and append-only
+per-peer/day offer, consent and committed receipt files. A local profile
+scope prevents an old unfinished encounter from being applied to a
+different walk. `WalkerPeerExchange` connects the real core to that
+journal: restore the exact frozen own snapshot, check daily eligibility,
+use `completePeer` only once and verify the checkpoint before returning a
+receipt. If the checkpoint was written but a receipt was lost, a same-day
+retry reuses the exact frozen packets even if steps have changed or the
+two participants swap connection roles. A completed previous encounter
+can replay a receipt but cannot grant another gift or Watts. A new day
+allows a fresh encounter. An interrupted connection can leave one side
+committed while the other needs recovery; there is no distributed rollback
+or claim of an atomic simultaneous write.
+
+The secure stream protocol and journal are device agnostic; platform UI,
+clock/checkpoint callbacks and HGSS-specific Trainer House extraction
+and save import are separate integration steps. The current tests drive
+the actual core over a TLS loopback, with both independent consent, a
+failed receipt following a real checkpoint, role-reversed retry, future
+opaque extension retention and no duplicate gift. Wi-Fi, BLE and UDS
+can all carry this exact protocol once their respective UI adapter is
+connected.

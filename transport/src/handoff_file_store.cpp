@@ -1,4 +1,5 @@
 #include "pwx/transport/handoff_file_store.hpp"
+#include "pwx/transport/peer_file_journal.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -493,6 +494,158 @@ bool ReturnFileHistory::remember(const HandoffRecord& root,const ReturnMessage& 
     Stat st{};if(statPath(directory_.c_str(),&st)!=0||!isDir(st))return fail("Invalid return history directory.");
     const auto raw=encodeReturn(msg);
     if(!raw||!writeReturnFile(join(directory_,returnName(msg.emptySequence,msg.kind)),*raw))return fail("Cannot durably store return frame.");
+    return true;
+}
+
+namespace {
+std::string peerHex(const PeerId& id){
+    constexpr char hex[]="0123456789abcdef";std::string text;
+    for(auto b:id){text+=hex[b>>4];text+=hex[b&15];}return text;
+}
+bool peerScope(std::string_view scope){
+    return scope.size()==64&&std::all_of(scope.begin(),scope.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+}
+std::string peerKey(std::int64_t day,const PeerId& peer){return "d"+std::to_string(day)+"-"+peerHex(peer);}
+bool peerDirectory(const std::string& dir,bool create,std::string& error){
+    if(!safePath(dir)){error="Invalid trainer journal path.";return false;}
+    Stat st{};
+    if(statPath(dir.c_str(),&st)!=0){
+        if(errno==ENOENT&&!create)return true;
+        if(errno!=ENOENT||makeDir(dir.c_str())!=0||statPath(dir.c_str(),&st)!=0){
+            error="Cannot open trainer journal.";return false;
+        }
+    }
+    if(!isDir(st)){error="Trainer journal is not a private directory.";return false;}
+    return true;
+}
+std::optional<Bytes> peerRead(const std::string& path,std::size_t max,std::string& error){
+    Stat st{};
+    if(statPath(path.c_str(),&st)!=0){if(errno!=ENOENT)error="Cannot inspect trainer journal.";return {};}
+    auto b=readBounded(path,max);
+    if(!b||!flushFile(path)||!flushDir(parent(path))){error="Cannot verify trainer journal.";return {};}
+    return b;
+}
+std::optional<Bytes> peerPayload(std::string_view scope,const PeerPacket& packet){
+    auto wire=encodePeer(packet);
+    if(!peerScope(scope)||!wire)return {};
+    Bytes data{'O','W','P','J',1};
+    data.insert(data.end(),scope.begin(),scope.end());
+    data.insert(data.end(),wire->bytes.begin(),wire->bytes.begin()+wire->size);
+    auto h=handoffSha256(data.data(),data.size());if(!h)return {};
+    data.insert(data.end(),h->begin(),h->end());return data;
+}
+std::optional<PeerPacket> peerDecode(const Bytes& data,std::string& scope){
+    constexpr std::size_t head=69,tail=64;
+    if(data.size()<=head+tail||data.size()>head+tail+kPeerWireLimit||
+       data[0]!='O'||data[1]!='W'||data[2]!='P'||data[3]!='J'||data[4]!=1)return {};
+    scope.assign(data.begin()+5,data.begin()+head);
+    if(!peerScope(scope))return {};
+    const auto hash=handoffSha256(data.data(),data.size()-tail);
+    if(!hash||!std::equal(hash->begin(),hash->end(),data.end()-tail))return {};
+    return decodePeer(data.data()+head,data.size()-head-tail);
+}
+constexpr std::size_t peerMax=5+64+kPeerWireLimit+64;
+}
+std::optional<PeerId> PeerFileJournal::identity(std::string& error) const{
+    error.clear();if(!peerDirectory(directory_,true,error))return {};
+    const auto path=join(directory_,"identity");auto b=peerRead(path,80,error);
+    if(!error.empty())return {};
+    if(!b){
+        auto id=newHandoffWalkId();if(!id){error="Unable to generate private walker identity.";return {};}
+        Bytes bytes;
+        const auto digit=[](char c){return c>='0'&&c<='9'?c-'0':c-'a'+10;};
+        for(std::size_t i=0;i<id->size();i+=2)bytes.push_back(std::uint8_t(digit((*id)[i])*16+digit((*id)[i+1])));
+        auto hash=handoffSha256(bytes.data(),bytes.size());
+        if(!hash){error="Cannot verify walker identity.";return {};}
+        bytes.insert(bytes.end(),hash->begin(),hash->end());
+        if(!writeReturnFile(path,bytes)){error="Cannot persist walker identity.";return {};}
+        b=std::move(bytes);
+    }
+    PeerId id{};
+    if(b->size()!=id.size()+64){error="Invalid saved walker identity.";return {};}
+    const auto hash=handoffSha256(b->data(),id.size());
+    if(!hash||!std::equal(hash->begin(),hash->end(),b->begin()+id.size())){error="Invalid saved walker identity.";return {};}
+    std::copy_n(b->begin(),id.size(),id.begin());
+    if(!validPeerId(id)){error="Invalid saved walker identity.";return {};}
+    return id;
+}
+std::optional<PeerJournalEntry> PeerFileJournal::load(std::int64_t day,const PeerId& peer,std::string& error)const{
+    error.clear();if(!validPeerId(peer)||!peerDirectory(directory_,false,error)){
+        if(error.empty())error="Invalid trainer identity.";return {};
+    }
+    const auto base=join(directory_,peerKey(day,peer));
+    auto offer=peerRead(base+".offer",peerMax,error);if(!error.empty())return {};
+    auto approved=peerRead(base+".consent",peerMax,error);if(!error.empty())return {};
+    auto receipt=peerRead(base+".committed",32,error);if(!error.empty())return {};
+    if(!offer){
+        if(approved||receipt)error="Detached trainer consent or receipt.";
+        return {};
+    }
+    PeerJournalEntry entry;
+    auto local=peerDecode(*offer,entry.scope);
+    if(!local||local->record.trainer.id==peer){error="Invalid frozen local trainer packet.";return {};}
+    entry.local=std::move(*local);
+    if(approved){
+        std::string scope;auto remote=peerDecode(*approved,scope);
+        if(!remote||scope!=entry.scope||remote->record.trainer.id!=peer||
+           !(entry.approved=makePeerExchangePair(entry.local,*remote))){
+            error="Invalid trainer consent record.";return {};
+        }
+    }else if(receipt){error="Detached trainer receipt.";return {};}
+    if(receipt){
+        if(receipt->size()!=32||!std::equal(receipt->begin(),receipt->end(),entry.approved->digest.begin())){
+            error="Trainer receipt did not match the frozen encounter.";return {};
+        }
+        entry.committed=true;
+    }
+    return entry;
+}
+std::optional<PeerPacket> PeerFileJournal::freeze(std::int64_t day,const PeerId& peer,std::string_view scope,
+    const PeerPacket& candidate,std::string& error)const{
+    error.clear();
+    if(!peerScope(scope)||!candidate.valid()||candidate.record.trainer.id==peer||!validPeerId(peer)){
+        error="Invalid trainer offer.";return {};
+    }
+    auto entry=load(day,peer,error);if(!error.empty())return {};
+    if(entry){
+        if(entry->local.record.trainer.id!=candidate.record.trainer.id||
+            (entry->scope!=scope&&!entry->committed)){error="This encounter belongs to another saved walk.";return {};}
+        return entry->local;
+    }
+    auto bytes=peerPayload(scope,candidate);
+    if(!bytes||!peerDirectory(directory_,true,error)||!writeReturnFile(join(directory_,peerKey(day,peer))+".offer",*bytes)){
+        if(error.empty())error="Cannot freeze trainer offer.";return {};
+    }
+    return candidate;
+}
+bool PeerFileJournal::approve(std::int64_t day,std::string_view scope,const PeerExchangePair& pair,std::string& error)const{
+    const auto& peer=pair.remote.record.trainer.id;
+    auto entry=load(day,peer,error);
+    auto exact=makePeerExchangePair(pair.local,pair.remote);
+    if(!entry||!exact||exact->digest!=pair.digest||(entry->scope!=scope&&!entry->committed)||
+       peerPayload(entry->scope,entry->local)!=peerPayload(entry->scope,pair.local)){
+        if(error.empty())error="Trainer offer was not the exact saved packet.";return false;
+    }
+    if(entry->approved){
+        if(entry->approved->digest==pair.digest)return true;
+        error="Trainer encounter differs from previously authorized offer.";return false;
+    }
+    auto bytes=peerPayload(entry->scope,pair.remote);
+    if(!bytes||!writeReturnFile(join(directory_,peerKey(day,peer))+".consent",*bytes)){
+        error="Could not store trainer consent.";return false;
+    }
+    return true;
+}
+bool PeerFileJournal::committed(std::int64_t day,std::string_view scope,const PeerExchangePair& pair,std::string& error)const{
+    const auto& peer=pair.remote.record.trainer.id;
+    auto entry=load(day,peer,error);
+    if(!entry||!entry->approved||entry->approved->digest!=pair.digest||(entry->scope!=scope&&!entry->committed)){
+        if(error.empty())error="Trainer reward did not match saved consent.";return false;
+    }
+    const Bytes bytes(pair.digest.begin(),pair.digest.end());
+    if(!writeReturnFile(join(directory_,peerKey(day,peer))+".committed",bytes)){
+        error="Could not store committed trainer receipt.";return false;
+    }
     return true;
 }
 
