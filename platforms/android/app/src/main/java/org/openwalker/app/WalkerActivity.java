@@ -110,6 +110,8 @@ public final class WalkerActivity extends Activity {
                 journal.clearMarker();
             }
             if(journal.walking())journal.activateMarker();
+            RegisteredReturnJournal.recoverLocal(this);
+            if(RegisteredReturnJournal.localPending(this)){openSaveHub();return;}
         }catch(Exception e){fail(e.getMessage()==null?"Local walk unavailable.":e.getMessage());return;}
         if(wireless==WifiWalkActivity.FROZEN||wireless==WifiWalkActivity.REGISTERED_FROZEN){showRemoteHold();return;}
         if(wireless==WifiWalkActivity.PREPARED||wireless==WifiWalkActivity.RECOVERY){openSaveHub();return;}
@@ -577,9 +579,13 @@ public final class WalkerActivity extends Activity {
             transferBusy=false;
             try {
                 LocalWalkJournal journal=new LocalWalkJournal(this);
-                if(journal.pending()||journal.phase().equals("complete")){
+                if(journal.pending()||RegisteredReturnJournal.localPending(this)){
                     initialized=false;openSaveHub();return;
                 }
+                if(journal.phase().equals("complete")&&RegisteredReturnJournal.localRegistration(this)!=null){
+                    initialized=false;recreate();return;
+                }
+                if(journal.phase().equals("complete")){initialized=false;openSaveHub();return;}
             }catch(Exception e){fail(e.getMessage());return;}
             if(NativeWalker.returnDestination()==1)NativeWalker.press(1);
             refreshAfterLocalConfiguration();
@@ -618,7 +624,8 @@ public final class WalkerActivity extends Activity {
     private boolean canReceiveWalk(){
         if(!WifiTestActivity.available()||WifiHost.pending(this))return false;
         final int state=WifiWalkActivity.state(this);
-        return state==WifiWalkActivity.IDLE||(state==WifiWalkActivity.REGISTERED&&NativeWalker.cleanRegistered());
+        return (state==WifiWalkActivity.IDLE&&(!NativeWalker.registeredWalk()||NativeWalker.cleanRegistered()))||
+            (state==WifiWalkActivity.REGISTERED&&NativeWalker.cleanRegistered());
     }
     private void press(int id) {
         if (failed||transferBusy||settingsOnly) return;
@@ -660,7 +667,7 @@ public final class WalkerActivity extends Activity {
     private void offerLocalReturn(){
         try{
             LocalWalkJournal j=new LocalWalkJournal(this);
-            if(!j.walking())return;
+            if(!j.walking()&&!(NativeWalker.registeredWalk()&&!NativeWalker.remoteWalk()))return;
         }catch(Exception e){fail(e.getMessage());return;}
         transferBusy=true;held=false;visible=false;ui.removeCallbacks(loop);
         if(!NativeWalker.save()){transferBusy=false;fail("Unable to save the walker profile.");return;}

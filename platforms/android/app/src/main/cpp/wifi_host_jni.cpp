@@ -29,6 +29,21 @@ std::string list(const std::vector<unsigned>& a){
     for(auto n:a){if(out.size()>1)out+=",";out+=std::to_string(n);}
     return out+"]";
 }
+// Migrate the legacy OWR1 files into the authenticated history. A stored
+// host receipt can only have been written after verified SAF publication.
+bool migrateReturnHistory(const std::string& base,const HandoffRecord& root,std::string& error){
+    auto offerBytes=ow::wifi::read(base+"/return.offer",kReturnFrameSize,error);if(!error.empty())return false;
+    auto receiptBytes=ow::wifi::read(base+"/return.receipt",kReturnFrameSize,error);if(!error.empty())return false;
+    if(!offerBytes&&!receiptBytes)return true;
+    ReturnFileHistory history(base+"/returns",PairSide::Sender);
+    auto offer=offerBytes?decodeReturn(offerBytes->data(),offerBytes->size()):std::nullopt;
+    if(!offer||offer->emptySequence||offer->kind!=ReturnKind::Results||!history.remember(root,*offer,error))return false;
+    if(receiptBytes){
+        auto receipt=decodeReturn(receiptBytes->data(),receiptBytes->size());
+        if(!receipt||receipt->emptySequence||receipt->kind!=ReturnKind::Committed||!history.remember(root,*receipt,error))return false;
+    }
+    return true;
+}
 struct Host {
     std::string root,id,document,error,detail;
     bool returning;int phase=0;std::uint64_t returnDeadline=0;
@@ -37,7 +52,8 @@ struct Host {
     StrollHandoff machine;
     std::unique_ptr<DepartureExchange> send;
     std::unique_ptr<ReturnChannel> receive;
-    std::optional<ReturnMessage> offered;
+    std::optional<ReturnMessage> offered,previous;
+    std::optional<HandoffRecord> returnRoot;std::string resultJson;
     std::optional<Bytes> frozen;
     jobject owner; // shared only via this worker
     Host(std::string path,std::string walk,std::string doc,bool r,jobject o):
@@ -77,13 +93,22 @@ struct Host {
             phase=10;return;
         }
         if(cancel||!offered||!frozen)return;
-        const auto base=folder(root,offered->walkId);
-        if(!ow::wifi::writeOnce(base+"/return.offer",*frozen)){fail("Cannot preserve the exact return results.");return;}
-        auto receipt=makeReturnReceipt(*machine.record(),*offered,[&](const auto& m){
-            return callback(env,"publishReturn",m.walkId);
-        });
+        const auto base=folder(root,offered->walkId);std::string issue;
+        if(!returnRoot){fail("No authenticated return registration.");return;}
+        ReturnFileHistory history(base+"/returns",PairSide::Sender);
+        if(!history.remember(*returnRoot,*offered,issue)||
+           (!offered->emptySequence&&!ow::wifi::writeOnce(base+"/return.offer",*frozen))){
+            fail("Cannot preserve the exact return results.");return;
+        }
+        const ReturnCommit commit=[&](const auto& m){
+            return m.emptySequence?callback(env,"publishEmptyReturn",m.walkId,&resultJson):
+                                   callback(env,"publishReturn",m.walkId);
+        };
+        auto receipt=previous?makeEmptyReturnReceipt(*returnRoot,*previous,*offered,commit):
+                              makeReturnReceipt(*returnRoot,*offered,commit);
         auto bytes=receipt?encodeReturn(*receipt):std::nullopt;
-        if(!bytes||!ow::wifi::writeOnce(base+"/return.receipt",*bytes)||!receive->queue(*receipt,t)){
+        if(!bytes||!history.remember(*returnRoot,*receipt,issue)||
+           (!offered->emptySequence&&!ow::wifi::writeOnce(base+"/return.receipt",*bytes))||!receive->queue(*receipt,t)){
             fail("Return not verified. Leave the walker intact and reconnect.");return;
         }
         phase=14;
@@ -93,27 +118,41 @@ struct Host {
         const auto base=folder(root,next.walkId);
         HandoffFileStore origin(base+"/handoff",PairSide::Sender);
         auto state=origin.load();if(state==HandoffStoreStatus::NeedsRecovery)state=origin.recoverTail();
-        if(state!=HandoffStoreStatus::Ready||!origin.current()||!verifyReturnOffer(*origin.current(),next)){
+        if(state!=HandoffStoreStatus::Ready||!origin.current()){
             fail("These results do not belong to a committed walk from this device.");return;
         }
-        auto encoded=encodeReturn(next);std::string issue;
-        auto existing=ow::wifi::read(base+"/return.offer",kReturnFrameSize,issue);
-        if(!issue.empty()||!encoded||(existing&&existing!=encoded)){
-            fail("These results differ from the previous return.");return;
+        std::string issue;
+        if(!migrateReturnHistory(base,*origin.current(),issue)){fail("Saved return history is not verified.");return;}
+        ReturnFileHistory history(base+"/returns",PairSide::Sender);
+        const auto intervals=history.inspect(*origin.current(),issue);
+        if(!intervals||next.emptySequence>intervals->size()){fail("Missing previous registered return.");return;}
+        previous.reset();
+        if(next.emptySequence)previous=(*intervals)[next.emptySequence-1].receipt;
+        bool authenticated=next.emptySequence?
+            previous&&verifyEmptyReturnOffer(*origin.current(),*previous,next):verifyReturnOffer(*origin.current(),next);
+        if(!authenticated){fail("These results do not belong to a committed walker registration.");return;}
+        auto encoded=encodeReturn(next);
+        if(!encoded){fail("Invalid return message.");return;}
+        if(next.emptySequence<intervals->size()){
+            const auto& exact=(*intervals)[next.emptySequence];
+            if(encodeReturn(exact.offer)!=encoded){fail("These results differ from the previous return.");return;}
+            if(exact.receipt){
+                if(!next.emptySequence&&!ow::wifi::writeOnce(base+"/return.receipt",*encodeReturn(*exact.receipt))){
+                    fail("Cannot restore verified receipt.");return;
+                }
+                if(!receive->queue(*exact.receipt,t)){fail("Cannot resend verified receipt.");return;}
+                phase=14;return;
+            }
         }
-        auto receipt=ow::wifi::read(base+"/return.receipt",kReturnFrameSize,issue);
-        if(!issue.empty()){fail(issue);return;}
-        if(receipt){
-            auto exact=makeReturnReceipt(*origin.current(),next,[](const auto&){return true;});
-            if(!existing||!exact||encodeReturn(*exact)!=receipt||!ow::wifi::writeOnce(base+"/return.receipt",*receipt)||
-                !receive->queue(*exact,t)){fail("Saved return receipt did not verify.");return;}
-            phase=14;return;
-        }
-        if(next.walkId!=id||!machine.restore(*origin.current())){fail("No open return matches these results.");return;}
+        if(!next.emptySequence&&next.walkId!=id){fail("No open return matches these results.");return;}
+        returnRoot=*origin.current();
         const auto& d=origin.current()->offer.departureHash;
         const auto& r=next.results;
-        const std::string json="{\"schema\":1,\"kind\":\"walk_result\",\"walk_id\":\""+next.walkId+
-            "\",\"departure_sha256\":\""+d+"\",\"total_steps\":"+std::to_string(r.steps)+
+        std::string json=next.emptySequence?
+            "{\"schema\":2,\"kind\":\"empty_walk_result\",\"empty_sequence\":"+std::to_string(next.emptySequence)+
+            ",\"joined\":"+(r.joined?"true":"false")+",\"walk_id\":\"":
+            "{\"schema\":1,\"kind\":\"walk_result\",\"walk_id\":\"";
+        json+=next.walkId+"\",\"departure_sha256\":\""+d+"\",\"total_steps\":"+std::to_string(r.steps)+
             ",\"watts\":"+std::to_string(r.watts)+",\"items\":"+list(r.items)+
             ",\"friend_gifts\":"+list(r.friendGifts)+",\"captures\":"+list(r.captures)+"}";
         auto cls=env->GetObjectClass(owner);
@@ -122,7 +161,7 @@ struct Host {
             env->NewStringUTF(d.c_str()),env->NewStringUTF(json.c_str()))):nullptr;
         if(env->ExceptionCheck()){env->ExceptionClear();result=nullptr;}
         if(!result){fail("Could not verify these results against the selected save.");return;}
-        detail=value(env,result);offered=std::move(next);frozen=std::move(encoded);phase=11;
+        detail=value(env,result);resultJson=std::move(json);offered=std::move(next);frozen=std::move(encoded);phase=11;
     }
     void poll(JNIEnv* env,std::uint64_t t){
         if(phase==9||phase==12||phase==13)return;
@@ -228,16 +267,12 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiHost_receiptStored(JNIEnv
     try{
         const auto r=value(e,root),w=value(e,id);if(!validId(w))return false;
         const auto base=folder(r,w);std::string err;
-        auto bytes=ow::wifi::read(base+"/return.receipt",kReturnFrameSize,err);
-        if(!bytes)return false;
-        auto receipt=decodeReturn(bytes->data(),bytes->size());if(!receipt)return false;
-        auto offerBytes=ow::wifi::read(base+"/return.offer",kReturnFrameSize,err);
-        if(!offerBytes)return false;
-        auto offer=decodeReturn(offerBytes->data(),offerBytes->size());if(!offer)return false;
         HandoffFileStore store(base+"/handoff",PairSide::Sender);
-        if(store.load()!=HandoffStoreStatus::Ready||!store.current())return false;
-        auto expected=makeReturnReceipt(*store.current(),*offer,[](const auto&){return true;});
-        return expected&&encodeReturn(*expected)==bytes&&ow::wifi::writeOnce(base+"/return.receipt",*bytes);
+        if(store.load()!=HandoffStoreStatus::Ready||!store.current()||
+           !migrateReturnHistory(base,*store.current(),err))return false;
+        ReturnFileHistory history(base+"/returns",PairSide::Sender);
+        const auto intervals=history.inspect(*store.current(),err);
+        return intervals&&!intervals->empty()&&intervals->front().receipt.has_value();
     }catch(...){return false;}
 }
 }

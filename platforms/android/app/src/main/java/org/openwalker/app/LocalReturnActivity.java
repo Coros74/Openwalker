@@ -32,7 +32,7 @@ public final class LocalReturnActivity extends Activity {
     private PickerSound sound;
     private LocalWalkJournal.ReturnReview review;
     private String settled, selectedName;
-    private boolean busy,complete,pending,resumeTracking;
+    private boolean busy,complete,pending,resumeTracking,registered;
     private int generation;
 
     @Override public void onCreate(Bundle state){
@@ -40,12 +40,13 @@ public final class LocalReturnActivity extends Activity {
         sound=new PickerSound(this);
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
-            if(journal.pending()){showPending("An interrupted transfer must be verified before continuing.");return;}
-            if(journal.phase().equals("complete")){showComplete();return;}
-            if(!journal.walking())throw new IOException("No linked Pokémon is out on a stroll.");
-            journal.activateMarker();
+            if(journal.pending()||RegisteredReturnJournal.localPending(this)){showPending("An interrupted transfer must be verified before continuing.");return;}
+            if(journal.walking())journal.activateMarker();
+            else if(journal.phase().equals("complete")&&RegisteredReturnJournal.localRegistration(this)==null){showComplete();return;}
             String error=NativeWalker.init(getFilesDir().getAbsolutePath());
             if(error!=null)throw new IOException(error);
+            registered=NativeWalker.registeredWalk()&&!NativeWalker.remoteWalk();
+            if(!journal.walking()&&!registered)throw new IOException("No linked local walk to return.");
             // Freeze the actual reward snapshot while the player is reviewing
             // it. The active session remains untouched and can be resumed.
             resumeTracking=(state!=null&&state.getBoolean("resume_tracking"))||WalkService.running;
@@ -176,7 +177,8 @@ public final class LocalReturnActivity extends Activity {
         begin("Checking your save");card("Please wait…","Verifying the native Pokémon slot and calculating your rewards. Your save is still untouched.");
         new Thread(()->{
             try{
-                LocalWalkJournal.ReturnReview r=new LocalWalkJournal(this).reviewReturn(target,settled);
+                LocalWalkJournal.ReturnReview r=registered?RegisteredReturnJournal.local(this,settled).review(target,settled):
+                    new LocalWalkJournal(this).reviewReturn(target,settled);
                 String name=fileName(target);
                 runOnUiThread(()->{if(!live(token))return;busy=false;review=r;selectedName=name;showReview();});
             }catch(Exception e){runOnUiThread(()->{if(!live(token))return;busy=false;showError(e,true);});}
@@ -194,7 +196,8 @@ public final class LocalReturnActivity extends Activity {
     }
     private void showReview(){
         begin("Stroll journal");
-        rewardRow(cardFrame("Your Pokémon"),review.companionName+"  ·  Lv. "+review.oldLevel+(review.levelsGained>0?" → "+review.newLevel:"")
+        if(review.empty)card("Registered walker",review.joined?"A wild companion joined your stroll.":"You walked without a companion.");
+        else rewardRow(cardFrame("Your Pokémon"),review.companionName+"  ·  Lv. "+review.oldLevel+(review.levelsGained>0?" → "+review.newLevel:"")
                 +"\nExperience gained: "+review.xpGained+" XP"
                 +"\nLevels gained: "+review.levelsGained,0,0,true);
         card("Walking results",review.steps+" steps  ·  "+review.watts+" Watts to transfer"+(review.watts!=review.walkWatts?" (save limit; "+review.walkWatts+" earned)":""));
@@ -222,18 +225,29 @@ public final class LocalReturnActivity extends Activity {
         begin("Returning your Pokémon");card("Transferring…","Keep the game closed while OpenWalker makes and verifies the backup and updates your save.");
         new Thread(()->{
             try{
-                LocalWalkJournal j=new LocalWalkJournal(this);j.commitReturn(approved);
+                LocalWalkJournal j=new LocalWalkJournal(this);
+                if(registered){
+                    RegisteredReturnJournal r=RegisteredReturnJournal.local(this,settled);
+                    r.commit(approved,settled);r.advanceLocal(settled);
+                }else j.commitReturn(approved);
                 runOnUiThread(()->{if(!live(token))return;busy=false;
-                    try{if(!NativeWalker.finishLocalWalk(j.id()))throw new IOException("Another linked walk is active.");j.clearMarker();}
-                    catch(Exception ignored){/* Hub also verifies completed journal before clearing marker. */}
+                    if(!registered)try{
+                        if(!NativeWalker.finishLocalWalk(j.id()))throw new IOException("Another linked walk is active.");
+                        j.clearMarker();
+                    }catch(Exception e){showPending(message(e));return;}
                     showComplete();
                 });
             }catch(Exception e){runOnUiThread(()->{
                 if(!live(token))return;busy=false;
                 try{
                     LocalWalkJournal j=new LocalWalkJournal(this);
-                    if(j.phase().equals("complete")){showComplete();return;}
-                    if(j.pending()){showPending(message(e));return;}
+                    if(registered){
+                        RegisteredReturnJournal r=RegisteredReturnJournal.currentLocal(this);
+                        if(r!=null&&!r.phase().equals("none")){showPending(message(e));return;}
+                    }else{
+                        if(j.phase().equals("complete")){showPending(message(e));return;}
+                        if(j.pending()){showPending(message(e));return;}
+                    }
                 }catch(Exception journalError){showPending(message(journalError));return;}
                 showError(e,true);
             });}
@@ -252,7 +266,7 @@ public final class LocalReturnActivity extends Activity {
     }
     private void showComplete(){
         complete=true;resumeTracking=false;begin("Stroll complete");
-        card("Welcome home!","Your Pokémon and rewards were successfully returned to your save. The updated save has been verified and a backup is available in Settings.");
+        card("Welcome home!","Your walk results were successfully returned to your save. The updated save has been verified and a backup is available in Settings. Your empty walker is ready.");
         action("Done",true,this::done);
     }
     private void done(){setResult(RESULT_OK);finish();}

@@ -69,7 +69,7 @@ joined Pokémon must still be able to credit Watts and items.
    and reopen on both host directions. Verify all four CI platforms before
    merging; physical hardware testing remains required.
 
-The foundation alone is not a usable feature or a release.
+The foundation alone was not sufficient to expose the feature; the platform integration sections below describe the implementation.
 
 ## Wire and retained-profile foundation
 
@@ -104,8 +104,7 @@ The 3DS host receives OWR2 using the same graphical wireless workflow, with
 guarded native save publication and a separate per-root return history.
 Existing occupied OWR1 sends remain accepted; replay of an old committed
 OWR1 transaction can populate the history from its exact verified receipt.
-This is still a development branch: the platform walker successor selection
-and Android/local adapters must be integrated before the feature is usable.
+The platform walker successor selection and Android/local adapters are described below.
 
 For replacement with a new Pokémon, preserve an empty registration if a
 new departure/receive is cancelled. Keep prior records archived and select
@@ -146,9 +145,7 @@ graphical journal identifies empty rewards and the wild companion.
 Native mock and generated-save regression tests cover OWR1 migration,
 a second and third interval, interrupted wireless receipt/successor,
 local interruption before commit receipt, joining Group C, clean
-replacement and original save preservation. Android's local and remote
-registration adapters are still outstanding. Actual 3DS testing is
-pending; do not publish this branch as a release.
+replacement and original save preservation. Actual 3DS testing is pending; the native results are automated, not physical testing.
 
 ## Android wireless walker
 
@@ -172,5 +169,39 @@ and interrupted exact replay, checking active/registered JNI state and
 receipt-driven profile replacement. The ordinary Android host JNI
 regression still passes. The new pure JNI stageEmptyReturn primitive
 exposes the same guarded HGSS empty-return staging (including a fourth
-species summary slot) for the pending Android SAF host/local journal.
-Android host and local full transactional integration still remain.
+species summary slot) for the Android SAF host/local journal described below.
+
+## Android save-side and local registration
+
+The Android save host archives its verified completed root journal and
+checksum independently of the current host selection, so a subsequent
+registered return can identify the original trainer even after another
+stroll was selected. OWR2 host review uses the exact authenticated history
+and separately scoped SAF journal for each interval. It verifies the
+original binding, freshly selected save, complete before/after snapshots,
+provider identity and independent backup; publishes inactive bodies first
+and footers last; never sends a receipt before the verified commit.
+An interrupted interval resumes its exact results instead of rewriting
+a completed save. A registered joined companion occupies the fourth
+possible captured record, not a native outgoing slot.
+
+Android local return uses the same scoped journal and a per-interval
+profile. After an ordinary verified return the active marker is replaced
+only after retaining the successor. Once a registered empty result commits,
+the same successor transition checks the frozen local checkpoint against
+the exact reviewed result. The next launch can finish the transition
+after interruption without resuming old rewards. The foreground step
+service and save hub distinguish a registered empty interval from either
+an unlinked idle profile or a frozen transfer. A pending interval blocks
+new departures; a clean local or wireless registration can be replaced
+without losing a cancelled prior registration.
+
+The JNI TCP/TLS host/receiver and host-JVM journal tests exercise actual
+native save staging and the Java journal with an isolated fake provider:
+original and registered return, interruption after inactive bodies,
+exact receipt retry, changed result rejection, four captures, retained root
+after the host singleton changes, and local receipt-before-successor
+reconstruction. The Linux CI independently checks the original 162 plus 108 actual native empty-return PK4 records (four per course) using the pinned PKHeX legality oracle. Real Android SAF and native 3DS hardware behavior still
+require the player's testing. Use the updated app on both devices for
+registered OWR2 returns; older versions continue to support OWR1 but do
+not understand the new empty interval frame.

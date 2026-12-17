@@ -40,9 +40,6 @@ public final class WalkService extends Service implements SensorEventListener {
         }
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
-            if(!WalkLifecycle.canTrack(journal.phase(),wireless)){
-                status="Local transfer pending or finished";stopSelf();return START_NOT_STICKY;
-            }
             if(journal.walking())journal.activateMarker();
             if(journal.phase().equals("complete")){
                 // A completed local receipt can coexist with a current
@@ -50,6 +47,11 @@ public final class WalkService extends Service implements SensorEventListener {
                 if(!NativeWalker.finishLocalWalk(journal.id()))
                     throw new java.io.IOException("Another linked walk is active.");
                 journal.clearMarker();
+            }
+            RegisteredReturnJournal.recoverLocal(this);
+            if(RegisteredReturnJournal.localPending(this)||
+                !WalkLifecycle.canTrack(journal.phase(),wireless,RegisteredReturnJournal.localRegistration(this)!=null)){
+                status="Local transfer pending or finished";stopSelf();return START_NOT_STICKY;
             }
         }catch(Exception e){status="Local walk unavailable";stopSelf();return START_NOT_STICKY;}
         if (Build.VERSION.SDK_INT >= 29 &&

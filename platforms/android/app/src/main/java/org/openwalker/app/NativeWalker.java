@@ -18,6 +18,9 @@ final class NativeWalker {
     // 32x24 ARGB pixels, transparent edges: companion, encounter, item or trainer gift.
     static native int[] journalArt(int kind,int encounter,int frame);
     static native boolean finishLocalWalk(String walkId);
+    static native boolean retainLocalSuccessor(String filesDir,String walkId,int completedSequence,String frozenResult);
+    static native boolean cleanLocalRegistration(String filesDir);
+    static native boolean hasRemoteRegistration(String filesDir);
     static native boolean save();
     static native String theme(byte[] document, boolean apply);
     static native String soundTheme(byte[] document, boolean apply);

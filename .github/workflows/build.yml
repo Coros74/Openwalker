@@ -72,10 +72,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Check all 162 generated native Pokéwalker encounters
+      - name: Check original and registered empty Pokéwalker encounter legality
         run: |
-          python3 tests/generate_capture_oracle_fixtures.py build/capture-oracle-fixtures
-          dotnet run --project tests/capture_oracle/CaptureOracle.csproj -c Release --property:PKHeXRoot="$PWD/build/pkhex-reference" -- "$PWD/build/capture-oracle-fixtures"
+          python3 tests/generate_capture_oracle_fixtures.py build/capture-oracle-fixtures --native-cli build/pwx_hgss_transaction_cli
+          dotnet run --project tests/capture_oracle/CaptureOracle.csproj -c Release --property:PKHeXRoot="$PWD/build/pkhex-reference" -- "$PWD/build/capture-oracle-fixtures" 270
       - name: Verify session-only desktop (no HGSS linkage)
         run: |
           cmake -S . -B build-session -DCMAKE_BUILD_TYPE=Release -DPWX_WITH_HGSS_DEMO=OFF -DPWX_BUILD_TESTS=OFF

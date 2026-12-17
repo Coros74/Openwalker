@@ -53,7 +53,8 @@ final class WifiHost implements AutoCloseable {
         if(!writable(context,source))throw new IOException("Choose a writable local save.");
         LocalWalkJournal local=new LocalWalkJournal(context);
         int wifi=WifiWalkActivity.state(context);
-        if(local.pending()||local.walking()||wifi!=WifiWalkActivity.IDLE||pending(context))
+        if(local.pending()||local.walking()||RegisteredReturnJournal.localPending(context)||
+           (wifi!=WifiWalkActivity.IDLE&&wifi!=WifiWalkActivity.REGISTERED)||pending(context))
             throw new IOException("Finish the current walk before sending another Pokémon.");
         LocalWalkJournal journal=new LocalWalkJournal(context,true);
         journal.begin(source,snapshot,prepared,session,seed,uncapped,friendship,noSleep);
@@ -128,6 +129,20 @@ final class WifiHost implements AutoCloseable {
     }
     private String reviewReturn(String id,String digest,String results){
         try{
+            JSONObject payload=new JSONObject(results);
+            if(payload.getInt("schema")==2){
+                if(!id.equals(payload.getString("walk_id"))||!digest.equals(payload.getString("departure_sha256")))return null;
+                RegisteredReturnJournal registered=new RegisteredReturnJournal(context,true,id,payload.getInt("empty_sequence"));
+                if(!registered.phase().equals("none")){
+                    if(!registered.result().equals(results))throw new IOException("Frozen registered results differ.");
+                    return "Finish the previously confirmed registered return.";
+                }
+                if(target==null)throw new IOException("Select your writable game save.");
+                review=registered.review(target,results);
+                return review.companionName+"\nSteps: "+review.steps+" · Watts: "+review.watts+
+                    "\nCaught / joined: "+String.join(", ",review.captureNames)+
+                    "\nItems: "+String.join(", ",review.itemNames)+"\nGifts: "+String.join(", ",review.giftNames);
+            }
             LocalWalkJournal j=new LocalWalkJournal(context,true);
             if(!id.equals(j.id())||!digest.equals(j.departedHash())||j.cancelled())return null;
             if(j.phase().equals("returning")||j.phase().equals("complete"))return "Finish the previously confirmed return.";
@@ -144,7 +159,19 @@ final class WifiHost implements AutoCloseable {
             if(!id.equals(j.id())||j.cancelled())return false;
             if(j.phase().equals("returning"))j.resume();
             else if(j.walking()&&review!=null)j.commitReturn(review);
-            return new LocalWalkJournal(context,true).phase().equals("complete");
+            LocalWalkJournal complete=new LocalWalkJournal(context,true);
+            if(!complete.phase().equals("complete"))return false;
+            complete.ensureRegistration(id);
+            return true;
         }catch(Exception e){callbackError="Return not verified: "+e.getMessage();return false;}
+    }
+    private boolean publishEmptyReturn(String id,String results){
+        try{
+            JSONObject payload=new JSONObject(results);
+            RegisteredReturnJournal registered=new RegisteredReturnJournal(context,true,id,payload.getInt("empty_sequence"));
+            if(registered.phase().equals("none"))registered.commit(review,results);
+            else registered.resume(results);
+            return registered.committed(results);
+        }catch(Exception e){callbackError="Registered return not verified: "+e.getMessage();return false;}
     }
 }

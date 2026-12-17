@@ -29,6 +29,8 @@ public final class WifiWalkActivity extends Activity {
         FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY,
         REGISTERED=WalkLifecycle.REGISTERED, REGISTERED_FROZEN=WalkLifecycle.REGISTERED_FROZEN;
     private static native int nativeState(String path);
+    private static native boolean nativeSuspendRegistered(String path);
+    static boolean suspendRegistered(android.content.Context context){return !WifiTestActivity.available()||nativeSuspendRegistered(context.getFilesDir().getAbsolutePath());}
     private static native long nativeStart(String path,boolean returning,String results,int ip,int mask,int broadcast,long now);
     private static native void nativeClose(long handle);
     private static native void nativeConnect(long handle,String endpoint,long now);

@@ -11,6 +11,8 @@ public final class WalkLifecycleSmoke {
         check(WalkLifecycle.canTrack("none",WalkLifecycle.REGISTERED));
         check(WalkLifecycle.canTrack("walking",WalkLifecycle.IDLE));
         check(!WalkLifecycle.canTrack("complete",WalkLifecycle.IDLE));
+        check(WalkLifecycle.canTrack("complete",WalkLifecycle.IDLE,true));
+        check(!WalkLifecycle.canTrack("returning",WalkLifecycle.IDLE,true));
         check(!WalkLifecycle.canTrack("walking",WalkLifecycle.ACTIVE));
         for(int state: new int[]{WalkLifecycle.PREPARED,WalkLifecycle.FROZEN,WalkLifecycle.DAMAGED,WalkLifecycle.RECOVERY,WalkLifecycle.REGISTERED_FROZEN})
             for(String phase:new String[]{"walking","complete","none","returning","departing"})

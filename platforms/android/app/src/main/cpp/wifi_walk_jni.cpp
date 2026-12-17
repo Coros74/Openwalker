@@ -4,6 +4,7 @@
 #include "pwx/transport/departure_exchange.hpp"
 #include "pwx/transport/stroll_return.hpp"
 #include "local_profile.hpp"
+#include "local_registration.hpp"
 #include <cstdint>
 
 using namespace pwx;
@@ -51,7 +52,8 @@ struct Flow {
                    !ow::wifi::writeOnce(ow::wifi::folder(root,store.current()->offer.walkId)+"/cancelled",Bytes{1}))
                     return false;
             }
-            if(r.phase==HandoffPhase::WalkerActive&&!ow::wifi::prepareActivation(root,r,error))return false;
+            if(r.phase==HandoffPhase::WalkerActive&&(!ow::wifi::prepareActivation(root,r,error)||
+                !ow::local::retire(root,error)))return false;
             return store.save(r);
         }){}
     void fail(std::string why){error=std::move(why);phase=9;}
@@ -77,6 +79,7 @@ struct Flow {
             if(!loadReturn(saved)||!handoff.restore(*saved.record))return false;
             return pilot.startBrowse(ip,mask,now);
         }
+        if(!ow::local::clean(root,error)){fail("Return local empty-walker rewards first.");return false;}
         if(saved.state==State::Registered){
             if(!ow::wifi::suspendRegistration(root,error)){fail(error);return false;}
         }else if(saved.state==State::Frozen||saved.state==State::RegisteredFrozen||saved.state==State::Active){
@@ -179,6 +182,11 @@ struct Flow {
 Flow& flow(jlong handle){return *reinterpret_cast<Flow*>(static_cast<std::uintptr_t>(handle));}
 }
 extern "C" {
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeSuspendRegistered(JNIEnv* env,jclass,jstring root){
+    try{std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());std::string error;
+        return ow::wifi::suspendRegistration(string(env,root),error);
+    }catch(...){return JNI_FALSE;}
+}
 JNIEXPORT jint JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeState(JNIEnv* env,jclass,jstring root){
     try {
         std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());

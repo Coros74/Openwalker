@@ -103,8 +103,23 @@ public final class NativeLocalWalkSmoke {
             check(capturedPreview.getJSONArray("pokemon").length()==5);
             byte[] again=NativeSaveTransaction.recover(dep,binding);
             check(!new JSONObject(SavePreviewNative.previewHgssSave(again)).getJSONObject("walker").getBoolean("native_companion_present"));
-            check(NativeWalker.finishLocalWalk(ID));Files.delete(root.resolve("active-local-walk"));
-            check(!NativeWalker.launchWalker(root.toString())&&!NativeWalker.activeWalk());
+            String occupiedResult=NativeWalker.localReturnResult();
+            check(NativeWalker.finishLocalWalk(ID));
+            check(NativeWalker.retainLocalSuccessor(root.toString(),ID,0,occupiedResult));
+            Files.writeString(root.resolve("registered-local-walk"),ID+":1",StandardCharsets.US_ASCII);
+            Files.delete(root.resolve("active-local-walk"));
+            check(!NativeWalker.launchWalker(root.toString())&&NativeWalker.activeWalk()&&NativeWalker.registeredWalk());
+            check(NativeWalker.cleanRegistered()&&NativeWalker.cleanLocalRegistration(root.toString()));
+            check(NativeWalker.resetCounter()&&NativeWalker.sample(1100)&&NativeWalker.sample(1300));
+            String emptyResult=NativeWalker.localReturnResult();
+            JSONObject emptyInfo=new JSONObject(emptyResult);
+            check(emptyInfo.getInt("empty_sequence")==1&&emptyInfo.getInt("total_steps")==200&&!emptyInfo.getBoolean("joined"));
+            check(!NativeWalker.cleanRegistered()&&!NativeWalker.cleanLocalRegistration(root.toString()));
+            check(!NativeWalker.retainLocalSuccessor(root.toString(),ID,1,emptyResult+" "));
+            check(NativeWalker.retainLocalSuccessor(root.toString(),ID,1,emptyResult));
+            Files.writeString(root.resolve("registered-local-walk"),ID+":2",StandardCharsets.US_ASCII);
+            check(NativeWalker.init(root.toString())==null&&NativeWalker.cleanRegistered());
+            check(new JSONObject(NativeWalker.localReturnResult()).getInt("empty_sequence")==2);
             check(Files.exists(folder.resolve("walker.session.json"))); // retain audit and backup
         }else throw new AssertionError("unexpected mode");
         System.out.println("Native local "+args[1]+" fixture passed.");

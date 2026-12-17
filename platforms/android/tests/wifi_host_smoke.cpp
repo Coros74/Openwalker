@@ -33,9 +33,9 @@ struct Provider {
     bool departureAllowed=false,returnAllowed=false;
     unsigned departureCalls=0,reviewCalls=0,returnCalls=0,cancelCalls=0;
 };
-enum class Method { Departure, Review, Return, Cancel };
+enum class Method { Departure, Review, Return, EmptyReturn, Cancel };
 Method departureMethod=Method::Departure, reviewMethod=Method::Review;
-Method returnMethod=Method::Return, cancelMethod=Method::Cancel;
+Method returnMethod=Method::Return, emptyMethod=Method::EmptyReturn, cancelMethod=Method::Cancel;
 std::deque<std::string> strings;
 std::vector<std::string> array;
 template<class J,class T> J as(T* x){return reinterpret_cast<J>(x);}
@@ -54,6 +54,7 @@ jmethodID JNICALL method(JNIEnv*,jclass,const char* raw,const char* sig){
     if(name=="publishDeparture"&&signature=="(Ljava/lang/String;Ljava/lang/String;)Z")return as<jmethodID>(&departureMethod);
     if(name=="reviewReturn"&&signature=="(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;")return as<jmethodID>(&reviewMethod);
     if(name=="publishReturn"&&signature=="(Ljava/lang/String;)Z")return as<jmethodID>(&returnMethod);
+    if(name=="publishEmptyReturn"&&signature=="(Ljava/lang/String;Ljava/lang/String;)Z")return as<jmethodID>(&emptyMethod);
     if(name=="discardDeparture"&&signature=="(Ljava/lang/String;)Z")return as<jmethodID>(&cancelMethod);
     check(false,"unexpected Java callback signature");return nullptr;
 }
@@ -65,6 +66,9 @@ jboolean JNICALL callBool(JNIEnv*,jobject receiver,jmethodID fn,va_list args){
             check(str(va_arg(args,jstring))==digest,"departure proof is bound to the staged image hash");
             ++provider.departureCalls;return provider.departureAllowed;
         case Method::Return:++provider.returnCalls;return provider.returnAllowed;
+        case Method::EmptyReturn:
+            check(str(va_arg(args,jstring)).find("\"empty_sequence\":1")!=std::string::npos,"registered callback exact sequence");
+            ++provider.returnCalls;return provider.returnAllowed;
         case Method::Cancel:++provider.cancelCalls;return JNI_TRUE;
         default:check(false,"unexpected boolean callback");return JNI_FALSE;
     }
@@ -194,6 +198,7 @@ int main(int argc,char** argv){
     check(offer&&different,"make two different authenticated return results");
     auto receiptStored=[&]{return Java_org_openwalker_app_WifiHost_receiptStored(&jni,nullptr,stringRef(hostRoot),stringRef(id));};
     enum class Result { Refused, Different, Committed, Replay };
+    std::optional<ReturnMessage> initialReceipt,emptyReceipt;
     auto transact=[&](Result kind,const ReturnMessage& message){
         HostProbe host(hostRoot,provider,nullptr);
         host.tick();
@@ -212,14 +217,16 @@ int main(int argc,char** argv){
             }
             if(host.phase==11&&!approved){
                 check(kind==Result::Refused||kind==Result::Committed,"only exact unfinished results reach review");
-                check(provider.returnCalls==priorWrites&&provider.reviewCalls==priorReviews+1&&!receiptStored(),
+                check(provider.returnCalls==priorWrites&&provider.reviewCalls==priorReviews+1&&(message.emptySequence||!receiptStored()),
                       "review is read-only and cannot emit a receipt");
                 check(host.view[4]=="Verified walkthrough fixture","review is displayed through JNI");
                 approved=true;host.accept();
             }
             if(channel)if(auto r=channel->tick(now())){
                 check(kind==Result::Committed||kind==Result::Replay,"unexpected receipt after rejected return");
-                check(verifyReturnReceipt(*active.record,message,*r)&&receiptStored(),"receipt authenticates the exact result and is durable");
+                check((message.emptySequence?initialReceipt&&verifyEmptyReturnReceipt(*active.record,*initialReceipt,message,*r):
+                    verifyReturnReceipt(*active.record,message,*r))&&receiptStored(),"receipt authenticates the exact result and is durable");
+                if(message.emptySequence)emptyReceipt=*r;else initialReceipt=*r;
                 received=true;
             }
             if(host.phase==9){
@@ -231,7 +238,7 @@ int main(int argc,char** argv){
         auto wrote=kind==Result::Refused||kind==Result::Committed;
         check(provider.returnCalls==priorWrites+unsigned(wrote)&&provider.reviewCalls==priorReviews+unsigned(wrote),
               "return approval/replay callback counts");
-        check(receiptStored()==(kind==Result::Committed||kind==Result::Replay),"only successful provider publication can issue a receipt");
+        check(message.emptySequence||receiptStored()==(kind==Result::Committed||kind==Result::Replay),"only successful provider publication can issue a receipt");
     };
     transact(Result::Refused,*offer);
     check(std::filesystem::is_regular_file(home+"/return.offer"),"approved exact results survive failed provider publication");
@@ -239,6 +246,13 @@ int main(int argc,char** argv){
     provider.returnAllowed=true;
     transact(Result::Committed,*offer);
     transact(Result::Replay,*offer);
+    check(initialReceipt.has_value(),"original committed receipt retained");
+    auto empty=makeEmptyReturnOffer(*active.record,*initialReceipt,ReturnResults{250,5,{},{},{0,1,2},true});
+    auto altered=makeEmptyReturnOffer(*active.record,*initialReceipt,ReturnResults{251,5,{},{},{0,1,2},true});
+    check(empty&&altered,"registered joined return offers");
+    provider.returnAllowed=false;transact(Result::Refused,*empty);transact(Result::Different,*altered);
+    provider.returnAllowed=true;transact(Result::Committed,*empty);transact(Result::Replay,*empty);
+    check(emptyReceipt.has_value(),"registered exact receipt retained");
     std::cout<<"Android game-host JNI over TCP/TLS: draft exposure, failed departure, commit-intent restart, "
                 "authenticated review, failed return, mismatched retry, successful exact retry and receipt replay passed.\n";
 }

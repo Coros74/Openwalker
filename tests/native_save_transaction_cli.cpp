@@ -35,7 +35,8 @@ int main(int argc,char** argv){
         HgssEmptyRewards r{};
         r.rewards.steps=500;r.rewards.watts=9;r.rewards.items={17};
         r.rewards.encounterSeed=12;r.captureSeed=177;r.rewards.year=2026;r.rewards.month=12;r.rewards.day=16;
-        if(mode=="joined"||mode=="invalid"){
+        if(mode=="joined"||mode=="invalid"||mode=="empty-oracle"){
+            if(mode=="empty-oracle")r.rewards.items.clear();
             r.joined=true;r.joiningNatureStart=9;r.rewards.captures={0,1,2};
             r.rewards.natureStarts={1,3,5};
         }

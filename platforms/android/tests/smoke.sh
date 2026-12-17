@@ -104,3 +104,10 @@ java -cp "$tmp" org.openwalker.app.LocalBackupStoreSmoke
 mkdir "$tmp/local-walk-fixture"
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" depart "$tmp/newest.sav"
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" return "$tmp/newest.sav"
+
+# Exercise the real Java registration/SAF journal decisions with a disposable
+# provider adapter, never a phone or a personal game save.
+javac -cp "$tmp:$jsonjar" -d "$tmp" $(find "$test/registered-journal-stubs" -name '*.java') \
+    "$src/java/org/openwalker/app/LocalWalkJournal.java" "$src/java/org/openwalker/app/RegisteredReturnJournal.java" \
+    "$test/RegisteredReturnJournalSmoke.java"
+java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.RegisteredReturnJournalSmoke "$tmp/registered-journal-fixture" "$tmp/newest.sav"

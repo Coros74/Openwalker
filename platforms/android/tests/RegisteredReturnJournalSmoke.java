@@ -1,0 +1,91 @@
+package org.openwalker.app;
+import android.content.Context;
+import android.net.Uri;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import org.json.*;
+
+public final class RegisteredReturnJournalSmoke {
+    static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
+    static String result(String id,String digest,int seq,int steps,boolean joined)throws Exception{
+        JSONObject out=new JSONObject().put("schema",seq==0?1:2).put("kind",seq==0?"walk_result":"empty_walk_result")
+            .put("walk_id",id).put("departure_sha256",digest).put("total_steps",steps).put("watts",10)
+            .put("items",new JSONArray().put(17)).put("friend_gifts",new JSONArray()).put("captures",joined?new JSONArray().put(0).put(1).put(2):new JSONArray());
+        if(seq>0)out.put("empty_sequence",seq).put("joined",joined);
+        return out.toString();
+    }
+    public static void main(String[] args)throws Exception{
+        Path root=Path.of(args[0]),original=Path.of(args[1]),copy=root.resolve("host-copy.sav");
+        Files.createDirectories(root);byte[] raw=Files.readAllBytes(original);Files.write(copy,raw);
+        Context ctx=new Context(root.toFile());Uri target=Uri.parse(copy.toString());
+        byte[][] staged=NativeSaveTransaction.depart(raw,18,30,0,1234);
+        LocalWalkJournal host=new LocalWalkJournal(ctx,true);
+        host.begin(target,raw,staged,new JSONObject(new String(staged[2],StandardCharsets.UTF_8)),1234,false,false,false);
+        host.resume();check(host.verifyHostedDeparture(),"verified hosted departure");
+        String id=host.id(),digest=host.departedHash();
+        String initial=result(id,digest,0,100,false);
+        host.commitReturn(host.reviewReturn(target,initial));host.ensureRegistration(id);
+        check(host.phase().equals("complete"),"original return committed and archived");
+        byte[] originalReturn=Files.readAllBytes(copy);
+        String first=result(id,digest,1,200,false);
+        RegisteredReturnJournal j=new RegisteredReturnJournal(ctx,true,id,1);
+        LocalWalkJournal.ReturnReview review=j.review(target,first);
+        check(review.empty&&!review.joined&&review.xpGained==0&&review.captures.length==0,"review empty rewards");
+        check(Arrays.equals(originalReturn,Files.readAllBytes(copy)),"review read-only");
+        LocalSaveFile.failAfterBodies=true;
+        try{j.commit(review,first);throw new AssertionError("interruption expected");}catch(java.io.IOException expected){}
+        j=new RegisteredReturnJournal(ctx,true,id,1);
+        check(j.phase().equals("returning")&&!j.committed(first),"interrupted commit not a receipt");
+        try{j.resume(result(id,digest,1,201,false));throw new AssertionError("altered result accepted");}catch(java.io.IOException expected){}
+        j.resume(first);check(j.committed(first),"exact retry committed");
+        byte[] firstReturn=Files.readAllBytes(copy);
+        // Overwrite only the host singleton with another cancelled departure.
+        // The completed root registration must independently remain usable.
+        Path other=root.resolve("other.sav");Files.write(other,raw);
+        byte[][] next=NativeSaveTransaction.depart(raw,18,30,0,1235);
+        host.begin(Uri.parse(other.toString()),raw,next,new JSONObject(new String(next[2],StandardCharsets.UTF_8)),1235,false,false,false);
+        host.cancelUnwrittenDeparture();
+        check(!host.id().equals(id),"host singleton changed");
+        String second=result(id,digest,2,300,true);
+        RegisteredReturnJournal k=new RegisteredReturnJournal(ctx,true,id,2);
+        LocalWalkJournal.ReturnReview joined=k.review(target,second);
+        check(joined.joined&&joined.captures.length==4&&joined.xpGained==0,"joined Pokemon separate from three catches");
+        k.commit(joined,second);check(k.committed(second),"second registered return committed");
+        byte[] finalSave=Files.readAllBytes(copy);
+        j.resume(first);check(Arrays.equals(finalSave,Files.readAllBytes(copy)),"old receipt doesn't overwrite later progress");
+        check(!Arrays.equals(firstReturn,finalSave)&&Arrays.equals(raw,Files.readAllBytes(original))&&
+              Arrays.equals(raw,Files.readAllBytes(other)),"original and cancelled source unchanged");
+        // Exercise the actual local journal, profile JNI and marker bridge,
+        // including the recovery path following a frozen empty return.
+        Path device=root.resolve("local-device"),localSave=root.resolve("local-copy.sav");
+        Files.createDirectories(device);Files.write(localSave,raw);
+        Context localContext=new Context(device.toFile());Uri localUri=Uri.parse(localSave.toString());
+        byte[][] localStage=NativeSaveTransaction.depart(raw,18,30,0,1234);
+        LocalWalkJournal local=new LocalWalkJournal(localContext);
+        local.begin(localUri,raw,localStage,new JSONObject(new String(localStage[2],StandardCharsets.UTF_8)),1234,false,false,true);
+        local.activateMarker();
+        check(NativeWalker.init(device.toString())==null&&NativeWalker.activeWalk(),"local active profile");
+        check(NativeWalker.resetCounter()&&NativeWalker.sample(100)&&NativeWalker.sample(300),"local walking checkpoint");
+        String occupied=NativeWalker.localReturnResult();local.commitReturn(local.reviewReturn(localUri,occupied));
+        check(NativeWalker.finishLocalWalk(local.id()),"settled local runtime released");
+        local.clearMarker();
+        check(NativeWalker.init(device.toString())==null&&NativeWalker.cleanRegistered()&&NativeWalker.noSleep(),"local return automatically retains registered route");
+        check(NativeWalker.resetCounter()&&NativeWalker.sample(400)&&NativeWalker.sample(600),"registered local tracking");
+        String localEmpty=NativeWalker.localReturnResult();
+        RegisteredReturnJournal localReturn=RegisteredReturnJournal.local(localContext,localEmpty);
+        LocalWalkJournal.ReturnReview localReview=localReturn.review(localUri,localEmpty);
+        LocalSaveFile.failAfterBodies=true;
+        try{localReturn.commit(localReview,localEmpty);throw new AssertionError("interrupt expected");}catch(java.io.IOException expected){}
+        check(RegisteredReturnJournal.localPending(localContext),"frozen local return surfaced for recovery");
+        localReturn=RegisteredReturnJournal.currentLocal(localContext);
+        localReturn.resume(localReturn.result());
+        // Deliberately omit marker transition to model power loss after commit.
+        RegisteredReturnJournal.recoverLocal(localContext);
+        check(NativeWalker.init(device.toString())==null&&NativeWalker.cleanRegistered()&&
+              !RegisteredReturnJournal.localPending(localContext),"startup advances verified local receipt");
+        check(new JSONObject(NativeWalker.localReturnResult()).getInt("empty_sequence")==2,"new local result identity after recovery");
+        check(Arrays.equals(raw,Files.readAllBytes(original)),"independent fixture remains intact");
+        System.out.println("Android registered journal: archive, exact interrupted retry, four catches and old receipt replay passed.");
+    }
+}

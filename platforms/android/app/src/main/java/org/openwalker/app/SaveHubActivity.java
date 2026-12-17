@@ -75,7 +75,7 @@ public final class SaveHubActivity extends Activity {
         if(state==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())&&
                 (WifiWalkActivity.state(this)==WifiWalkActivity.IDLE||WifiWalkActivity.state(this)==WifiWalkActivity.REGISTERED)){
             try {
-                if(!new LocalWalkJournal(this).pending()){openWalker();return;}
+                if(!new LocalWalkJournal(this).pending()&&!RegisteredReturnJournal.localPending(this)){openWalker();return;}
             }catch(Exception e){/* Let the recovery handling below surface the details. */}
         }
         art=new PickerArt(this);
@@ -83,6 +83,7 @@ public final class SaveHubActivity extends Activity {
         musicEnabled=getPreferences(MODE_PRIVATE).getBoolean("menu_music",true);
         try{LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending()){showPending(journal.phase());return;}
+            if(RegisteredReturnJournal.localPending(this)){showPending("returning");return;}
         }catch(Exception e){showError("Unable to read local walk",e);return;}
         if(state==null||state.getString("source")==null){showHub();return;}
         source=Uri.parse(state.getString("source"));
@@ -101,6 +102,8 @@ public final class SaveHubActivity extends Activity {
         try{
             LocalWalkJournal journal=new LocalWalkJournal(this);
             if(journal.pending())return false;
+            RegisteredReturnJournal.recoverLocal(this);
+            if(RegisteredReturnJournal.localPending(this))return false;
             int wifi=WifiWalkActivity.state(this);
             if(wifi==WifiWalkActivity.FROZEN||wifi==WifiWalkActivity.REGISTERED_FROZEN){openWalker();return true;}
             if(wifi==WifiWalkActivity.PREPARED||wifi==WifiWalkActivity.RECOVERY||wifi==WifiWalkActivity.DAMAGED)return false;
@@ -237,7 +240,8 @@ public final class SaveHubActivity extends Activity {
         welcome.setPadding(dp(9),dp(8),dp(9),dp(8));welcome.setBackground(panel(WHITE,LINE,5));body.addView(welcome);
         body.addView(label("",4));
         int wifi=WifiWalkActivity.state(this);
-        boolean canLocal=wifi==WifiWalkActivity.IDLE;
+        boolean noActiveWifi=wifi==WifiWalkActivity.IDLE||wifi==WifiWalkActivity.REGISTERED;
+        boolean canLocal=noActiveWifi&&(!NativeWalker.registeredWalk()||NativeWalker.cleanRegistered());
         boolean wireless=WifiTestActivity.available();
         boolean pendingHost=wireless&&WifiHost.pending(this);
         card("Local Stroll",canLocal&&!pendingHost?"Choose a HeartGold or SoulSilver save on this device.":
@@ -245,7 +249,7 @@ public final class SaveHubActivity extends Activity {
         card("Send to Walker",wireless?"Choose a Pokémon to walk on another device. This device keeps the game save.":
             "This build does not support Wi-Fi transfers.",wireless&&canLocal&&!pendingHost,()->chooseSave(true));
         card("Receive Walk Results","Return a Pokémon and its rewards to a game save on this device.",
-            wireless&&canLocal,this::reviewReturnSource);
+            wireless&&noActiveWifi,this::reviewReturnSource);
         card("Transfer Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);
         if(wifi==WifiWalkActivity.IDLE||wifi==WifiWalkActivity.REGISTERED)card("Open walker","Open the walker without starting a new local stroll.",true,this::openWalker);
         body.addView(label("Close the game or emulator before sending or returning a Pokémon. Your original save is backed up before departure.",13));
@@ -762,7 +766,9 @@ public final class SaveHubActivity extends Activity {
         }
     }
     private void departWithBackup(){
-        if(WifiWalkActivity.state(this)!=WifiWalkActivity.IDLE||
+        int wireless=WifiWalkActivity.state(this);
+        if((wireless!=WifiWalkActivity.IDLE&&wireless!=WifiWalkActivity.REGISTERED)||
+                (NativeWalker.registeredWalk()&&!NativeWalker.cleanRegistered())||
                 (WifiTestActivity.available()&&WifiHost.pending(this))){
             showError("Wireless transfer pending",new IOException("Finish the wireless transfer before starting a local walk."));return;
         }
@@ -790,6 +796,7 @@ public final class SaveHubActivity extends Activity {
                     });
                     return;
                 }
+                if(!WifiWalkActivity.suspendRegistered(this))throw new IOException("Return the registered walker rewards first.");
                 LocalWalkJournal j=new LocalWalkJournal(this);
                 j.begin(selected,snapshot,prepared,session,seed,xp,friend,awake);
                 j.activateMarker();
@@ -826,15 +833,25 @@ public final class SaveHubActivity extends Activity {
         begin(Page.PENDING,"Verifying transfer");
         new Thread(()->{
             try{
-                LocalWalkJournal j=new LocalWalkJournal(this);j.resume();
-                if(j.walking())j.activateMarker();
+                LocalWalkJournal j=new LocalWalkJournal(this);
+                if(j.pending()){
+                    j.resume();if(j.walking())j.activateMarker();
+                }else{
+                    RegisteredReturnJournal registered=RegisteredReturnJournal.currentLocal(this);
+                    if(registered==null)throw new IOException("No registered return to resume.");
+                    String result=registered.result();registered.resume(result);registered.advanceLocal(result);
+                }
                 runOnUiThread(()->{
                     busy=false;if(isFinishing()||isDestroyed())return;
-                    if(!redirectToWalker())showHub();
+                    if(!redirectToWalker()){
+                        try{if(RegisteredReturnJournal.localRegistration(this)!=null){openWalker();return;}}
+                        catch(Exception e){showError("Could not reopen walker",e);return;}
+                        showHub();
+                    }
                 });
             }catch(Exception error){
                 runOnUiThread(()->{busy=false;if(isFinishing()||isDestroyed())return;
-                    try{showPending(new LocalWalkJournal(this).phase());}catch(Exception e){showError("Unable to load journal",e);}
+                    try{showPending(RegisteredReturnJournal.localPending(this)?"returning":new LocalWalkJournal(this).phase());}catch(Exception e){showError("Unable to load journal",e);}
                     showError("Transfer still pending",error);
                 });
             }
@@ -863,7 +880,7 @@ public final class SaveHubActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         if(isFinishing() || (!busy&&redirectToWalker()))return;
-        if(!busy)try{LocalWalkJournal j=new LocalWalkJournal(this);if(j.pending()&&page!=Page.PENDING)showPending(j.phase());}
+        if(!busy)try{LocalWalkJournal j=new LocalWalkJournal(this);if(page!=Page.PENDING){if(j.pending())showPending(j.phase());else if(RegisteredReturnJournal.localPending(this))showPending("returning");}}
         catch(Exception e){showError("Local walk unavailable",e);return;}
         if(page==Page.HUB)showHub();
         visible=true;handler.removeCallbacks(animate);handler.post(animate);syncMusic();

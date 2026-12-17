@@ -20,7 +20,7 @@ import java.util.Calendar;
  * Before every commit retain both verified native images and journal phase. */
 final class LocalWalkJournal {
     private static final SecureRandom RANDOM=new SecureRandom();
-    private static final Object LOCK=new Object();
+    static final Object LOCK=new Object();
     private final Context context;
     private final AtomicFile journal;
     private final File root;
@@ -60,7 +60,7 @@ final class LocalWalkJournal {
             !(pending()||walking()||phase().equals("complete"))||record.optString("source").isEmpty())
             throw new IOException("Local walk journal is invalid. Original files have been kept.");
     }
-    private static void atomic(File file,byte[] bytes)throws IOException{
+    static void atomic(File file,byte[] bytes)throws IOException{
         AtomicFile store=new AtomicFile(file);
         FileOutputStream out=null;
         try{out=store.startWrite();out.write(bytes);out.getFD().sync();store.finishWrite(out);out=null;}
@@ -74,19 +74,19 @@ final class LocalWalkJournal {
         byte[] data=new AtomicFile(f).readFully();if(data.length>limit)throw new IOException("Invalid private walk file.");return data;
     }
     static String hash(byte[] bytes)throws Exception{return hexBytes(MessageDigest.getInstance("SHA-256").digest(bytes));}
-    private static String hexBytes(byte[] data){
+    static String hexBytes(byte[] data){
         StringBuilder s=new StringBuilder(data.length*2);
         for(byte b:data){int v=b&255;s.append(Character.forDigit(v>>>4,16)).append(Character.forDigit(v&15,16));}
         return s.toString();
     }
-    private static byte[] unhex(String s){
+    static byte[] unhex(String s){
         byte[] b=new byte[s.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(s.substring(2*i,2*i+2),16);return b;
     }
     private static byte[] random(int n){byte[] b=new byte[n];RANDOM.nextBytes(b);return b;}
-    private static byte[] mac(byte[] key,byte[] data)throws Exception{
+    static byte[] mac(byte[] key,byte[] data)throws Exception{
         Mac m=Mac.getInstance("HmacSHA256");m.init(new SecretKeySpec(key,"HmacSHA256"));return m.doFinal(data);
     }
-    private static byte[] join(byte[]... chunks)throws IOException{
+    static byte[] join(byte[]... chunks)throws IOException{
         ByteArrayOutputStream out=new ByteArrayOutputStream();for(byte[] c:chunks)out.write(c);return out.toByteArray();
     }
     static int seed(){
@@ -100,6 +100,9 @@ final class LocalWalkJournal {
                boolean uncapped,boolean friendship,boolean noSleep)throws Exception{
         synchronized(LOCK){reload();
         if(!phase().equals("none")&&!phase().equals("complete"))throw new IOException("A local Pokémon is already out.");
+        archiveCompleted();
+        if(!hosted&&!NativeWalker.cleanLocalRegistration(context.getFilesDir().getAbsolutePath()))
+            throw new IOException("Return the current local walk rewards before starting another stroll.");
         String id=hexBytes(random(16)),key=hexBytes(random(32)),before=hash(snapshot),after=hash(prepared[0]);
         LocalImagePlan plan=new LocalImagePlan(snapshot,prepared[0]);
         session.put("transfer",binding(id,after));
@@ -141,6 +144,34 @@ final class LocalWalkJournal {
     }
     boolean cancelled(){return record!=null&&record.optBoolean("cancelled");}
     byte[] session()throws Exception{return verified("session.json",record.getString("session_hash"),128*1024);}
+    // Immutable root registration evidence. Archive only after verified
+    // publication of the occupied return; the singleton may later point
+    // at a different stroll. No raw save data enters a network message.
+    private void archiveCompleted()throws Exception{
+        if(!phase().equals("complete")||cancelled())return;
+        bindingBytes();session();
+        verified("return-before.sav",record.getString("return_before"),LocalImagePlan.SIZE);
+        verified("return-after.sav",record.getString("return_after"),LocalImagePlan.SIZE);
+        File dst=file("registered.json");
+        byte[] data=record.toString().getBytes(StandardCharsets.UTF_8);
+        if(dst.exists()){
+            byte[] saved=new AtomicFile(dst).readFully();
+            JSONObject old=new JSONObject(new String(saved,StandardCharsets.UTF_8));
+            for(String field:new String[]{"id","key","departed","binding_hash","session_hash","return_before","return_after","seed","original","return_target"})
+                if(!String.valueOf(old.opt(field)).equals(String.valueOf(record.opt(field))))throw new IOException("Retained registration differs.");
+            if(!"complete".equals(old.getString("phase"))||old.optBoolean("cancelled"))
+                throw new IOException("Retained registration is not committed.");
+            data=saved;
+        }else atomic(dst,data);
+        File check=file("registered.sha256");
+        byte[] digest=hash(data).getBytes(StandardCharsets.US_ASCII);
+        if(check.exists()){
+            if(!Arrays.equals(digest,new AtomicFile(check).readFully()))throw new IOException("Retained registration checksum differs.");
+        }else atomic(check,digest);
+    }
+    void ensureRegistration(String rootId)throws Exception{
+        synchronized(LOCK){reload();if(id().equals(rootId))archiveCompleted();}
+    }
     private LocalSaveFile source()throws Exception{return new LocalSaveFile(context.getContentResolver(),Uri.parse(record.getString("source")));}
     private LocalSaveFile saveAt(Uri uri)throws Exception{return new LocalSaveFile(context.getContentResolver(),uri);}
     void resume()throws Exception{
@@ -177,6 +208,7 @@ final class LocalWalkJournal {
             target.commit(plan,attempted);
         }
         record.put("phase",departure?"walking":"complete");persist();
+        if(!departure)archiveCompleted();
         }
     }
     // Abort only a departure that provably never modified the selected save.
@@ -196,7 +228,7 @@ final class LocalWalkJournal {
             !id().equals(result.getString("walk_id"))||!record.getString("departed").equals(result.getString("departure_sha256")))
             throw new IOException("Return result does not match the active local walk.");
     }
-    private static int[] list(JSONObject data,String name,int cap)throws Exception{
+    static int[] list(JSONObject data,String name,int cap)throws Exception{
         JSONArray a=data.getJSONArray(name);if(a.length()>cap)throw new IOException("Walk inventory exceeds its limit.");
         int[] out=new int[a.length()];for(int i=0;i<a.length();i++)out[i]=a.getInt(i);return out;
     }
@@ -207,20 +239,34 @@ final class LocalWalkJournal {
         final int[] items, gifts, captures, captureIndexes;
         final String companionName;
         final String[] captureNames, itemNames, giftNames;
-        private final String walkId;
-        private final LocalImagePlan plan;
+        final String walkId;
+        final LocalImagePlan plan;
+        final boolean empty,joined;
+        final int sequence;
+        final String resultHash;
+        String frozenResult;
         private ReturnReview(Uri target,String walkId,LocalImagePlan plan,int[] summary,
                              int[] items,int[] gifts,int[] indexes,int steps,int walkWatts,JSONObject session)throws Exception{
-            this.target=target;this.walkId=walkId;this.plan=plan;
+            this(target,walkId,plan,summary,items,gifts,indexes,steps,walkWatts,session,0,false,"");
+        }
+        ReturnReview(Uri target,String walkId,LocalImagePlan plan,int[] summary,
+                     int[] items,int[] gifts,int[] indexes,int steps,int walkWatts,JSONObject session,
+                     int sequence,boolean joined,String resultHash)throws Exception{
+            this.target=target;this.walkId=walkId;this.plan=plan;this.sequence=sequence;
+            this.empty=sequence>0;this.joined=joined;this.resultHash=resultHash;
             this.watts=summary[0];this.oldLevel=summary[1];this.newLevel=summary[2];this.xpGained=summary[6];
             this.levelsGained=newLevel-oldLevel;this.items=items;this.gifts=gifts;
             this.steps=steps;this.walkWatts=walkWatts;
-            this.captures=Arrays.copyOfRange(summary,3,3+indexes.length);
-            this.captureIndexes=indexes.clone();
-            this.companionName=session.getJSONObject("companion").getString("name");
+            int count=indexes.length+(joined?1:0);this.captures=new int[count];
+            for(int i=0;i<count;i++)this.captures[i]=summary[i==3?7:3+i];
+            this.captureIndexes=Arrays.copyOf(indexes,count);
+            if(joined)this.captureIndexes[count-1]=2;
             JSONArray encounters=session.getJSONArray("encounters");
-            this.captureNames=new String[indexes.length];
-            for(int i=0;i<indexes.length;i++)captureNames[i]=encounters.getJSONObject(indexes[i]).getString("name");
+            this.companionName=empty?(joined?encounters.getJSONObject(2).getString("name"):"Empty walker"):
+                session.getJSONObject("companion").getString("name");
+            this.captureNames=new String[count];
+            for(int i=0;i<count;i++)captureNames[i]=encounters.getJSONObject(captureIndexes[i]).getString("name");
+            if(joined)captureNames[count-1]+=" (joined on stroll)";
             JSONArray routeItems=session.getJSONObject("route").getJSONArray("items");
             this.itemNames=rewardNames(routeItems,items);this.giftNames=rewardNames(routeItems,gifts);
         }
@@ -260,12 +306,13 @@ final class LocalWalkJournal {
                 items,gifts,captures,record.getBoolean("uncapped"),rolls,
                 record.getInt("seed"),nature,now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH),summary);
         JSONObject selected=new JSONObject(new String(session(),StandardCharsets.UTF_8));
-        return new ReturnReview(target,id(),new LocalImagePlan(before,after),summary,items,gifts,captures,steps,walkWatts,selected);
+        ReturnReview review=new ReturnReview(target,id(),new LocalImagePlan(before,after),summary,items,gifts,captures,steps,walkWatts,selected);
+        review.frozenResult=json;return review;
         }
     }
     void commitReturn(ReturnReview review)throws Exception{
         synchronized(LOCK){reload();
-        if(review==null||!walking()||!id().equals(review.walkId))
+        if(review==null||review.empty||!walking()||!id().equals(review.walkId))
             throw new IOException("Return review does not match the active local walk.");
         byte[] before=review.plan.before,after=review.plan.after;
         if(!Arrays.equals(before,saveAt(review.target).read()))
@@ -273,7 +320,7 @@ final class LocalWalkJournal {
         String backup=new LocalBackupStore(context.getFilesDir()).create("return",id(),before);
         write("return-before.sav",before);write("return-after.sav",after);
         record.put("return_target",review.target.toString()).put("return_backup_file",backup)
-              .put("return_before",hash(before)).put("return_after",hash(after)).put("phase","returning");persist();
+              .put("return_before",hash(before)).put("return_after",hash(after)).put("return_result",review.frozenResult).put("phase","returning");persist();
         resume();
         }
     }
@@ -290,7 +337,16 @@ final class LocalWalkJournal {
     void clearMarker()throws Exception{
         synchronized(LOCK){reload();
         if(!phase().equals("complete"))throw new IllegalStateException("Return not verified.");
-        new AtomicFile(new File(context.getFilesDir(),"active-local-walk")).delete();
+        File marker=new File(context.getFilesDir(),"active-local-walk");
+        AtomicFile active=new AtomicFile(marker);
+        if(!marker.exists()&&!new File(marker.getPath()+".bak").exists()&&!new File(marker.getPath()+".new").exists())return;
+        String current=new String(active.readFully(),StandardCharsets.US_ASCII);
+        if(!id().equals(current))throw new IOException("The active marker belongs to another walk.");
+        if(!cancelled()&&!NativeWalker.hasRemoteRegistration(context.getFilesDir().getAbsolutePath())){
+            archiveCompleted();
+            RegisteredReturnJournal.registerAfterOccupiedReturn(context,id(),record.optString("return_result",""));
+        }
+        active.delete();
         }
     }
 }
