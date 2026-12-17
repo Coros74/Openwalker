@@ -46,7 +46,7 @@ int main(int argc,char** argv){
     check(ack&&host.acceptAcknowledgment(*ack),"acknowledged");
     auto session=openNativeRemoteWalker(root,e);
     check(session&&session->profile.systemSteps==100,"restart active, step baseline retained");
-    session->profile.walker.walk.totalSteps=10;
+    session->profile.walker.walk.totalSteps=10;session->profile.walker.walk.watts=1;
     check(session->store->save(session->profile),"save checkpoint");
     check(prepareProfile(root,*device.record(),idle),"activation profile replay");
     auto resumed=openNativeRemoteWalker(root,e);
@@ -55,13 +55,60 @@ int main(int argc,char** argv){
     check(returnOffer.has_value(),"return offer");
     check(persist(folder(root,returnOffer->walkId)+"/return.offer",*encodeReturn(*returnOffer)),"frozen persisted");
     check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Frozen,"restart frozen");
-    auto frozen=frozenOffer(root,*device.record());
-    check(frozen&&frozen->proof==returnOffer->proof,"exact freeze replay");
+    auto frozen=interval(root,*device.record(),e);
+    check(frozen&&frozen->offer&&frozen->offer->proof==returnOffer->proof,"exact freeze replay");
     const auto receipt=makeReturnReceipt(*host.record(),*returnOffer,[](auto&){return true;});
     check(receipt.has_value(),"matching receipt constructed");
     auto bad=*receipt;bad.proof[0]^=1;
-    check(!retire(root,*device.record(),*returnOffer,bad),"bad receipt doesn't retire");
-    check(retire(root,*device.record(),*returnOffer,*receipt),"verified receipt retires");
-    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Idle,"restart retired");
-    std::cout<<"Native wireless walker preparation, replay, freeze and receipt retirement passed.\n";
+    check(!completeReturn(root,*device.record(),*returnOffer,bad,e),"bad receipt doesn't activate empty interval");
+    check(completeReturn(root,*device.record(),*returnOffer,*receipt,e),"verified receipt activates empty interval");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,"restart registered empty");
+    auto empty=openNativeRemoteWalker(root,e);
+    check(empty&&!empty->session->transfer()&&!empty->session->view().walkingPokemon&&
+        empty->session->view().trainerName=="ISAAC"&&empty->profile.systemSteps==100&&
+        cleanEmptyInterval(*empty->session,empty->profile),"retained trainer, art and baseline after return");
+    check(suspendNativeRemoteRegistration(root,e),"clean registration retained in fallback for new receive");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,"cancelled/no new receive retains registration");
+    empty=openNativeRemoteWalker(root,e);
+    WalkerGame walker(empty->session->view());check(walker.restore(empty->profile.walker),"restore registered empty");
+    walker.addSteps(200);empty->profile.walker=*walker.checkpoint();
+    check(empty->store->save(empty->profile),"persist actual empty stroll");
+    check(!suspendNativeRemoteRegistration(root,e),"pending rewards prevent replacement");
+    auto current=interval(root,*device.record(),e);
+    check(current&&current->sequence==1&&!current->offer,"new interval identity");
+    auto result=checkpointOffer(*device.record(),*current,*empty,e);
+    check(result&&result->results.steps==200&&!result->results.joined,"no-join return uses only new steps");
+    ReturnFileHistory history(returnDirectory(root,*device.record()),PairSide::Receiver);
+    check(history.remember(*device.record(),*result,e),"freeze registered result");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::RegisteredFrozen,"registered result frozen across restart");
+    const auto emptyReceipt=makeEmptyReturnReceipt(*host.record(),*receipt,*result,[](auto&){return true;});
+    check(emptyReceipt.has_value(),"second receipt constructed");
+    // Simulate receipt recorded immediately before a power loss. Startup
+    // reconstructs the successor without exposing old rewards twice.
+    check(history.remember(*device.record(),*emptyReceipt,e),"store receipt but interrupt before successor");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,"startup recovers unfinished successor");
+    auto next=openNativeRemoteWalker(root,e);
+    check(next&&next->profile.walker.walk.totalSteps==0&&cleanEmptyInterval(*next->session,next->profile),"receipt consumed exactly once");
+    WalkerGame joined(next->session->view());check(joined.restore(next->profile.walker),"restore second empty interval");
+    joined.addSteps(300);
+    for(unsigned seed=0;;++seed){WalkerRandom random(seed);if(random.next()%100<40){joined.seedRandom(seed);break;}}
+    joined.tick(kWakeDisplayMs);joined.tick(kWakeHoldMs,true);
+    check(joined.socialOffer()==SocialEvent::Join,"wild joins retained last route");
+    joined.press(Button::Confirm);next->profile.walker=*joined.checkpoint();
+    check(next->store->save(next->profile),"joined companion persisted");
+    auto reopened=openNativeRemoteWalker(root,e);
+    check(reopened&&reopened->profile.walker.companion.generated&&reopened->profile.walker.walkingPokemon,
+        "wild companion survives restart");
+    current=interval(root,*device.record(),e);
+    auto joinedOffer=checkpointOffer(*device.record(),*current,*reopened,e);
+    check(joinedOffer&&joinedOffer->results.joined&&joinedOffer->results.steps==300,"wild companion distinct from catches");
+    check(history.remember(*device.record(),*joinedOffer,e),"freeze joined companion");
+    const auto joinedReceipt=makeEmptyReturnReceipt(*host.record(),*emptyReceipt,*joinedOffer,[](auto&){return true;});
+    check(joinedReceipt&&completeReturn(root,*device.record(),*joinedOffer,*joinedReceipt,e),"joined companion returned");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,"registered again after wild return");
+    auto clean=openNativeRemoteWalker(root,e);
+    check(clean&&cleanEmptyInterval(*clean->session,clean->profile),"clean after joined return");
+    check(retireNativeRemoteFallback(root,e)&&inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Idle,
+        "only a clean superseded registration can be archived");
+    std::cout<<"Native wireless walker preparation, frozen receipts, registered empty lifecycle and recovery passed.\n";
 }

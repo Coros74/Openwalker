@@ -18,6 +18,7 @@ namespace {
 using namespace pwx::transport;
 using Bytes=std::vector<std::uint8_t>;
 std::string chain(const std::string& root){return root+"/remote-walker-live";}
+std::string fallback(const std::string& root){return root+"/remote-walker-fallback";}
 std::string folder(const std::string& root,std::string_view id){return root+"/remote-walker-"+std::string(id);}
 bool validId(std::string_view id){
     return id.size()==32&&std::all_of(id.begin(),id.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
@@ -68,7 +69,25 @@ bool load(HandoffFileStore& store,std::string& error,bool recover=false){
     error=store.error();if(error.empty())error="Cannot verify wireless walker journal.";
     return false;
 }
-std::string profileBase(const std::string& root,const HandoffRecord& r){return folder(root,r.offer.walkId)+"/profile";}
+std::string profileBase(const std::string& root,const HandoffRecord& r,std::uint32_t seq=0){
+    return folder(root,r.offer.walkId)+(seq?"/empty-"+std::to_string(seq):"/profile");
+}
+std::string returnDirectory(const std::string& root,const HandoffRecord& r){return folder(root,r.offer.walkId)+"/returns";}
+std::unique_ptr<NativeStartup> readProfile(const std::string& root,const HandoffRecord& r,std::uint32_t seq,std::string& error){
+    auto out=std::make_unique<NativeStartup>();
+    const auto base=profileBase(root,r,seq);
+    out->store=std::make_unique<ProfileStore>(base);
+    if(out->store->load(out->profile)!=LoadProfile::Loaded){
+        error="Wireless checkpoint missing; files preserved.";return {};
+    }
+    if(seq)out->session=prepareSession(out->profile,true,base.c_str(),nullptr,false,{},error);
+    else out->session=parseWalkSession(r.offer.document,error);
+    if(!out->session||out->profile.sessionFingerprint!=out->session->fingerprint()||
+       (seq?out->session->transfer().has_value()||out->session->view().walkingPokemon:!out->session->transfer())){
+        error="Wireless checkpoint mismatched; files preserved.";return {};
+    }
+    return out;
+}
 bool prepareProfile(const std::string& root,const HandoffRecord& r,const LocalProfile& idle){
     std::string error;auto s=parseWalkSession(r.offer.document,error);
     if(!s||!s->transfer()||!s->view().walkingPokemon)return false;
@@ -85,25 +104,86 @@ bool prepareProfile(const std::string& root,const HandoffRecord& r,const LocalPr
     profile.systemSteps=idle.systemSteps;
     return store.save(profile);
 }
-std::optional<ReturnMessage> frozenOffer(const std::string& root,const HandoffRecord& r){
-    const auto path=folder(root,r.offer.walkId)+"/return.offer";
-    const auto raw=readFrame(path,kReturnFrameSize);
-    if(!raw)return {};
-    const auto message=decodeReturn(raw->data(),raw->size());
-    if(!message||message->kind!=ReturnKind::Results)return {};
-    const auto valid=makeReturnOffer(r,message->results);
-    if(!valid||encodeReturn(*valid)!=raw)return {};
-    return valid;
+// Recover the old occupied return filenames if an update occurred while a
+// return was frozen. The new history never accepts an unmatched receipt.
+bool importLegacyReturn(const std::string& root,const HandoffRecord& r,std::string& error){
+    const auto dir=folder(root,r.offer.walkId);
+    ReturnFileHistory history(returnDirectory(root,r),PairSide::Receiver);
+    const auto intervals=history.inspect(r,error);if(!intervals)return false;
+    const auto op=dir+"/return.offer",rp=dir+"/return.receipt";
+    if(!present(op)&&!present(rp))return true;
+    const auto bytes=readFrame(op,kReturnFrameSize);
+    const auto offer=bytes?decodeReturn(bytes->data(),bytes->size()):std::nullopt;
+    if(!offer||offer->emptySequence||offer->kind!=ReturnKind::Results||!history.remember(r,*offer,error)){
+        error="Cannot verify the original frozen return.";return false;
+    }
+    if(present(rp)){
+        const auto raw=readFrame(rp,kReturnFrameSize);
+        const auto receipt=raw?decodeReturn(raw->data(),raw->size()):std::nullopt;
+        if(!receipt||receipt->emptySequence||receipt->kind!=ReturnKind::Committed||!history.remember(r,*receipt,error)){
+            error="Cannot verify the original return receipt.";return false;
+        }
+    }
+    return true;
 }
-bool retire(const std::string& root,const HandoffRecord& r,const ReturnMessage& offer,const ReturnMessage& receipt){
-    if(!verifyReturnReceipt(r,offer,receipt))return false;
-    const auto dir=folder(root,r.offer.walkId), old=chain(root), target=dir+"/retired";
-    const auto bytes=encodeReturn(receipt);
-    if(!bytes||!persist(dir+"/return.receipt",*bytes)||present(target)||
-        std::rename(old.c_str(),target.c_str())!=0||!syncParent(target)||!syncParent(old))return false;
-    HandoffFileStore archived(target,PairSide::Receiver);std::string error;
-    return !present(old)&&load(archived,error)&&archived.current()&&
-        archived.current()->phase==HandoffPhase::WalkerActive&&archived.current()->offer.walkId==r.offer.walkId;
+struct Interval {
+    std::uint32_t sequence=0;
+    std::optional<ReturnMessage> previous,offer;
+};
+std::optional<ReturnMessage> checkpointOffer(const HandoffRecord& r,const Interval& interval,const NativeStartup& saved,std::string& error){
+    if(interval.sequence==0){
+        const auto doc=makeWalkReturnResult(*saved.session,saved.profile.walker,saved.profile.sessionFingerprint,error);
+        return doc?makeReturnOffer(r,*doc):std::nullopt;
+    }
+    if(!interval.previous){error="Missing committed predecessor receipt.";return {};}
+    const auto data=emptyWalkReturnData(*saved.session,saved.profile.walker,saved.profile.sessionFingerprint,error);
+    if(!data)return {};
+    return makeEmptyReturnOffer(r,*interval.previous,ReturnResults{
+        data->steps,data->watts,data->items,data->friendGifts,data->captures,data->joined});
+}
+std::optional<Interval> interval(const std::string& root,const HandoffRecord& r,std::string& error){
+    if(!importLegacyReturn(root,r,error))return {};
+    ReturnFileHistory history(returnDirectory(root,r),PairSide::Receiver);
+    const auto intervals=history.inspect(r,error);
+    if(!intervals)return {};
+    Interval out{};
+    for(const auto& entry:*intervals){
+        out.offer=entry.offer;
+        if(!entry.receipt)break;
+        out.previous=entry.receipt;++out.sequence;out.offer.reset();
+    }
+    // Only the final committed transition might be interrupted after the
+    // receipt was recorded but before its independently retained successor.
+    if(out.sequence){
+        const auto predSeq=out.sequence-1;
+        const auto& pred=(*intervals)[predSeq];
+        auto saved=readProfile(root,r,predSeq,error);
+        if(!saved)return {};
+        Interval predecessor{predSeq,predSeq?(*intervals)[predSeq-1].receipt:std::nullopt,pred.offer};
+        const auto expected=checkpointOffer(r,predecessor,*saved,error);
+        if(!expected||encodeReturn(*expected)!=encodeReturn(pred.offer)){
+            error="Committed return differs from its frozen checkpoint.";return {};
+        }
+        if(!retainEmptySuccessor(profileBase(root,r,predSeq),*saved->session,saved->profile,profileBase(root,r,out.sequence),error))
+            return {};
+    }
+    if(out.offer){
+        auto saved=readProfile(root,r,out.sequence,error);
+        if(!saved)return {};
+        const auto expected=checkpointOffer(r,out,*saved,error);
+        if(!expected||encodeReturn(*expected)!=encodeReturn(*out.offer)){
+            error="Frozen return differs from retained checkpoint.";return {};
+        }
+    }
+    return out;
+}
+bool completeReturn(const std::string& root,const HandoffRecord& r,const ReturnMessage& offer,const ReturnMessage& receipt,std::string& error){
+    ReturnFileHistory history(returnDirectory(root,r),PairSide::Receiver);
+    const auto current=interval(root,r,error);
+    if(!current||!current->offer||encodeReturn(*current->offer)!=encodeReturn(offer)||
+       !history.remember(r,receipt,error))return false;
+    const auto successor=interval(root,r,error);
+    return successor&&successor->sequence==offer.emptySequence+1&&!successor->offer;
 }
 RemoteWalkerState state(const std::string& root,const HandoffFileStore& store,std::string& error){
     if(!store.current()||store.current()->phase==HandoffPhase::WalkerCancelled)return RemoteWalkerState::Idle;
@@ -111,29 +191,67 @@ RemoteWalkerState state(const std::string& root,const HandoffFileStore& store,st
     if(!validId(r.offer.walkId)){error="Invalid wireless walk ID.";return RemoteWalkerState::Error;}
     if(r.phase==HandoffPhase::WalkerPrepared)return RemoteWalkerState::Prepared;
     if(r.phase!=HandoffPhase::WalkerActive){error="Invalid wireless walker phase.";return RemoteWalkerState::Error;}
-    const auto dir=folder(root,r.offer.walkId);
-    return present(dir+"/return.offer")||present(dir+"/return.receipt")?RemoteWalkerState::Frozen:RemoteWalkerState::Active;
+    const auto active=interval(root,r,error);if(!active)return RemoteWalkerState::Error;
+    if(active->sequence)return active->offer?RemoteWalkerState::RegisteredFrozen:RemoteWalkerState::Registered;
+    return active->offer?RemoteWalkerState::Frozen:RemoteWalkerState::Active;
+}
+std::unique_ptr<HandoffFileStore> currentStore(const std::string& root,std::string& error){
+    auto live=std::make_unique<HandoffFileStore>(chain(root),PairSide::Receiver);
+    if(!load(*live,error,true))return {};
+    if(live->current()&&live->current()->phase!=HandoffPhase::WalkerCancelled)return live;
+    if(!present(fallback(root)))return live;
+    auto old=std::make_unique<HandoffFileStore>(fallback(root),PairSide::Receiver);
+    if(!load(*old,error,true)||!old->current()||state(root,*old,error)!=RemoteWalkerState::Registered){
+        // A fallback can itself have a frozen empty return after a cancelled
+        // receive; preserve that state and allow exact recovery.
+        if(old->current()&&state(root,*old,error)==RemoteWalkerState::RegisteredFrozen)return old;
+        if(error.empty())error="Retained registration is invalid.";return {};
+    }
+    return old;
+}
+bool moveChain(const std::string& from,const std::string& to){
+    return !present(to)&&std::rename(from.c_str(),to.c_str())==0&&syncParent(from)&&syncParent(to);
 }
 }
 RemoteWalkerState inspectNativeRemoteWalker(const std::string& root,std::string& error){
-    error.clear();HandoffFileStore store(chain(root),PairSide::Receiver);
-    return load(store,error,true)?state(root,store,error):RemoteWalkerState::Error;
+    error.clear();auto store=currentStore(root,error);
+    return store?state(root,*store,error):RemoteWalkerState::Error;
 }
 std::unique_ptr<NativeStartup> openNativeRemoteWalker(const std::string& root,std::string& error){
-    error.clear();HandoffFileStore store(chain(root),PairSide::Receiver);
-    if(!load(store,error,true))return {};
-    const auto s=state(root,store,error);
-    if(s!=RemoteWalkerState::Active&&s!=RemoteWalkerState::Frozen)return {};
-    const auto& r=*store.current();
-    auto result=std::make_unique<NativeStartup>();
-    result->session=parseWalkSession(r.offer.document,error);
-    if(!result->session||!result->session->transfer())return {};
-    result->store=std::make_unique<ProfileStore>(profileBase(root,r));
-    if(result->store->load(result->profile)!=LoadProfile::Loaded||
-       result->profile.sessionFingerprint!=result->session->fingerprint()){
-        error="Wireless checkpoint missing or mismatched; files preserved.";return {};
+    error.clear();auto store=currentStore(root,error);if(!store||!store->current())return {};
+    const auto s=state(root,*store,error);
+    if(s!=RemoteWalkerState::Active&&s!=RemoteWalkerState::Frozen&&s!=RemoteWalkerState::Registered&&s!=RemoteWalkerState::RegisteredFrozen)return {};
+    const auto& r=*store->current();
+    const auto current=interval(root,r,error);
+    return current?readProfile(root,r,current->sequence,error):nullptr;
+}
+bool suspendNativeRemoteRegistration(const std::string& root,std::string& error){
+    error.clear();auto store=currentStore(root,error);if(!store)return false;
+    const auto s=state(root,*store,error);
+    if(s==RemoteWalkerState::Idle)return true;
+    if(s!=RemoteWalkerState::Registered||!store->current()){error="Return the current stroll first.";return false;}
+    auto profile=openNativeRemoteWalker(root,error);
+    if(!profile||!cleanEmptyInterval(*profile->session,profile->profile)){
+        error="Return the empty walk rewards before receiving another Pokemon.";return false;
     }
-    return result;
+    if(present(fallback(root)))return true;
+    if(!moveChain(chain(root),fallback(root))){error="Cannot preserve the previous registration.";return false;}
+    return true;
+}
+bool nativeRemoteFallbackPresent(const std::string& root){return present(fallback(root));}
+bool retireNativeRemoteFallback(const std::string& root,std::string& error){
+    error.clear();
+    if(!present(fallback(root)))return true;
+    HandoffFileStore old(fallback(root),PairSide::Receiver);
+    if(!load(old,error,true)||!old.current()||state(root,old,error)!=RemoteWalkerState::Registered)return false;
+    const auto current=interval(root,*old.current(),error);
+    auto profile=current?readProfile(root,*old.current(),current->sequence,error):nullptr;
+    if(!profile||!cleanEmptyInterval(*profile->session,profile->profile)){
+        error="Previous registration still has rewards.";return false;
+    }
+    const auto target=folder(root,old.current()->offer.walkId)+"/retired";
+    if(!moveChain(fallback(root),target)){error="Cannot archive the previous registration.";return false;}
+    return true;
 }
 #ifndef PWX_NATIVE_WALKER_TEST
 namespace {
@@ -169,8 +287,9 @@ public:
       :channel_(link,PairSide::Sender),root_(std::move(root)),record_(record),offer_(std::move(offer)){}
     void tick(std::uint64_t now,std::uint32_t keys)override{
         if(phase_==0&&(keys&KEY_A)){
-            const auto bytes=encodeReturn(offer_);
-            if(!bytes||!persist(folder(root_,offer_.walkId)+"/return.offer",*bytes)||!channel_.queue(offer_,now)){
+            ReturnFileHistory history(returnDirectory(root_,record_),PairSide::Receiver);
+            std::string error;
+            if(!history.remember(record_,offer_,error)||!channel_.queue(offer_,now)){
                 phase_=3;return;
             }
             sent_=now;phase_=1;
@@ -178,7 +297,7 @@ public:
         if(phase_!=1)return;
         const auto receipt=channel_.tick(now);
         if(channel_.failed()||now<sent_||now-sent_>=180000){phase_=3;return;}
-        if(receipt)phase_=retire(root_,record_,offer_,*receipt)?2:3;
+        if(receipt){std::string error;phase_=completeReturn(root_,record_,offer_,*receipt,error)?2:3;}
     }
     std::vector<std::pair<std::string,std::uint32_t>> actions()const override{
         return phase_==0?std::vector<std::pair<std::string,std::uint32_t>>{{"Send walk results",KEY_A}}:std::vector<std::pair<std::string,std::uint32_t>>{};
@@ -197,10 +316,16 @@ private:
 };
 }
 bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error){
+    const auto selected=inspectNativeRemoteWalker(root,error);
+    if(selected==RemoteWalkerState::Registered&&!suspendNativeRemoteRegistration(root,error))return true;
+    if(selected==RemoteWalkerState::Active||selected==RemoteWalkerState::Frozen||
+       selected==RemoteWalkerState::RegisteredFrozen||selected==RemoteWalkerState::Error){
+        if(error.empty())error="Return the current stroll first.";return true;
+    }
     HandoffFileStore store(chain(root),PairSide::Receiver);
     if(!load(store,error,true))return true;
     const auto s=state(root,store,error);
-    if(s==RemoteWalkerState::Frozen||s==RemoteWalkerState::Error){
+    if(s==RemoteWalkerState::Frozen||s==RemoteWalkerState::RegisteredFrozen||s==RemoteWalkerState::Error||s==RemoteWalkerState::Active){
         if(error.empty())error="Finish the pending return first.";
         return true;
     }
@@ -217,7 +342,7 @@ bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,st
                 if(!directory(old)||!persist(old+"/cancelled",Bytes{1}))return false;
             }
         }
-        if(r.phase==HandoffPhase::WalkerActive&&!prepareProfile(root,r,idle))return false;
+        if(r.phase==HandoffPhase::WalkerActive&&(!prepareProfile(root,r,idle)||!retireNativeRemoteFallback(root,error)))return false;
         return store.save(r);
     });
     if(store.current()&&!handoff.restore(*store.current())){
@@ -227,24 +352,19 @@ bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,st
         return std::make_unique<Receiver>(link,handoff);
     });
 }
-bool returnNativeRemoteWalk(const std::string& root,std::string_view doc,std::string& error){
-    HandoffFileStore store(chain(root),PairSide::Receiver);
-    if(!load(store,error,true))return true;
-    const auto s=state(root,store,error);
-    if(s!=RemoteWalkerState::Active&&s!=RemoteWalkerState::Frozen){
-        if(error.empty())error="No wireless stroll to return.";
-        return true;
+bool returnNativeRemoteWalk(const std::string& root,std::string& error){
+    auto store=currentStore(root,error);if(!store||!store->current())return true;
+    const auto s=state(root,*store,error);
+    if(s!=RemoteWalkerState::Active&&s!=RemoteWalkerState::Frozen&&s!=RemoteWalkerState::Registered&&s!=RemoteWalkerState::RegisteredFrozen){
+        if(error.empty())error="No wireless stroll to return.";return true;
     }
-    const auto& r=*store.current();
-    auto offer=s==RemoteWalkerState::Frozen?frozenOffer(root,r):makeReturnOffer(r,doc);
-    if(!offer){error="Cannot verify the return journal. Files preserved.";return true;}
-    const auto receiptPath=folder(root,r.offer.walkId)+"/return.receipt";
-    if(present(receiptPath)){
-        const auto saved=readFrame(receiptPath,kReturnFrameSize);
-        const auto receipt=saved?decodeReturn(saved->data(),saved->size()):std::nullopt;
-        if(!receipt||!retire(root,r,*offer,*receipt))error="Cannot verify retirement. Keep the wireless files.";
-        return true;
-    }
+    const auto& r=*store->current();
+    const auto current=interval(root,r,error);
+    if(!current)return true;
+    auto saved=readProfile(root,r,current->sequence,error);
+    if(!saved)return true;
+    auto offer=current->offer?current->offer:checkpointOffer(r,*current,*saved,error);
+    if(!offer){error="Cannot verify return checkpoint. Files preserved.";return true;}
     return runNativeWireless(ReceivePurpose::Return,PairSide::Sender,[&](SecureLink& link){
         return std::make_unique<ReturnSender>(link,root,r,*offer);
     });

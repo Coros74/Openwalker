@@ -62,9 +62,57 @@ int main(int argc,char** argv){
     assert(!b.finish(malformed,*staged,*checkpoint,details,error));
     assert(b.active()&&host::readHgssSaveFile(malformed,error)==initial);
     assert(b.finish(save,*staged,*checkpoint,details,error));
-    assert(!b.busy());
+    assert(b.busy()&&b.registered()&&b.cleanRegistered());
     assert(host::readHgssSaveFile(save,error)==preview->image);
     assert(host::readHgssSaveFile(original,error)==initial);
-    assert(b.read(error)&&!b.busy());
+    assert(b.read(error)&&b.registered()&&b.cleanRegistered());
     assert(!b.finish(save,*staged,*checkpoint,details,error));
+    auto empty=b.session(error);assert(empty&&!empty->view().walkingPokemon&&empty->view().noSleep);
+    assert(b.suspendRegistration(error)); // cancelled replacement must not orphan the route
+    assert(b.read(error)&&b.fallbackRegistration()&&b.cleanRegistered());
+    ProfileStore emptyStore(b.profilePath());LocalProfile e;
+    assert(emptyStore.load(e)==LoadProfile::Loaded);
+    WalkerGame emptyWalker(empty->view());assert(emptyWalker.restore(e.walker));
+    emptyWalker.addSteps(200);
+    auto ecp=emptyWalker.checkpoint();assert(ecp);
+    e.walker=*ecp;assert(emptyStore.save(e));
+    assert(!b.cleanRegistered()&&!b.suspendRegistration(error));
+    auto emptyPreview=b.previewReturn(preview->image,*ecp,details,error);
+    assert(emptyPreview&&emptyPreview->xpAdded==0&&emptyPreview->captures.empty());
+    assert(!b.finish(save,preview->image,*ecp,details,error,[](host::HgssWriteBoundary boundary){
+        return boundary!=host::HgssWriteBoundary::ImageFlushed;
+    }));
+    assert(b.returning()&&b.read(error)&&b.returning()&&!b.cleanRegistered());
+    assert(b.resume(error));
+    assert(b.read(error)&&b.registered()&&b.cleanRegistered());
+    assert(host::readHgssSaveFile(save,error)==emptyPreview->image);
+    auto next=b.session(error);
+    ProfileStore nextStore(b.profilePath());LocalProfile n;
+    assert(next&&next->view().noSleep&&nextStore.load(n)==LoadProfile::Loaded);
+    WalkerGame joining(next->view());assert(joining.restore(n.walker));
+    joining.addSteps(300);
+    for(unsigned seed=0;;++seed){WalkerRandom random(seed);if(random.next()%100<40){joining.seedRandom(seed);break;}}
+    joining.resumeNoSleep(kWakeDisplayMs);
+    assert(joining.socialOffer()==SocialEvent::Join);
+    joining.press(Button::Confirm);
+    auto jcp=joining.checkpoint();assert(jcp&&jcp->companion.generated);
+    auto joinedPreview=b.previewReturn(emptyPreview->image,*jcp,details,error);
+    assert(joinedPreview&&joinedPreview->captures.size()==1&&joinedPreview->xpAdded==0);
+    assert(b.finish(save,emptyPreview->image,*jcp,details,error));
+    assert(b.read(error)&&b.cleanRegistered());
+    assert(host::readHgssSaveFile(save,error)==joinedPreview->image);
+    // A clean registered walker may receive another local companion. The
+    // superseded registration is archived only after successful departure.
+    ProfileStore cleanStore(b.profilePath());LocalProfile clean;
+    assert(cleanStore.load(clean)==LoadProfile::Loaded);
+    assert(b.depart(save,joinedPreview->image,preview->companion,0,2000,82,clean,{},error));
+    assert(b.active()&&!b.registered());
+    auto fresh=b.session(error);ProfileStore freshStore(b.profilePath());LocalProfile f;
+    assert(fresh&&fresh->view().walkingPokemon&&freshStore.load(f)==LoadProfile::Loaded);
+    WalkerGame second(fresh->view());assert(second.restore(f.walker));
+    second.addSteps(40);details.encounterSeed=2000;
+    auto current=host::readHgssSaveFile(save,error);assert(current);
+    auto scp=second.checkpoint();assert(scp&&b.finish(save,*current,*scp,details,error));
+    assert(b.read(error)&&b.cleanRegistered());
+    assert(host::readHgssSaveFile(original,error)==initial);
 }

@@ -20,12 +20,13 @@ inline std::string localReturnDetails(const host::HgssReturn& summary,const Walk
         "\nEXP gained: "+std::to_string(summary.xpAdded)+
         "\nLevels gained: "+std::to_string(levels)+
         "\nCaught Pokemon: "+std::to_string(summary.captures.size())+
+        (checkpoint.companion.generated?" (includes wild companion)":"")+
         "\nItems / gifts: "+std::to_string(count(checkpoint.items))+" / "+std::to_string(count(checkpoint.peer.gifts))+
         "\nA verified backup will be created.";
 }
 inline int reviewLocalReturn(const host::HgssReturn& summary,const WalkerCheckpoint& checkpoint,
                              const std::function<void()>& pumpMusic={}){
     return wireless_board::choose("Stroll journal",localReturnDetails(summary,checkpoint),
-        {"Return Pokemon","Keep walking"},true,"Return to game",pumpMusic);
+        {summary.companion.box?"Return Pokemon":"Return results","Keep walking"},true,"Return to game",pumpMusic);
 }
 }

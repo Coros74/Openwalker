@@ -112,3 +112,40 @@ new departure/receive is cancelled. Keep prior records archived and select
 only one durable active/registered profile. Do not expose a frozen interval
 as playable or silently drop outstanding new steps, Watts, a joined Pokémon,
 or inventory when switching.
+
+## Native 3DS lifecycle
+
+The native walker now chooses a new private profile by committed return
+interval after each return, for both local saves and remote hosts. An
+authenticated wireless receipt is retained before successor preparation.
+Startup can reconstruct a missing successor after receipt publication;
+it verifies the preceding frozen checkpoint against the exact signed
+offer before resetting reward counters. The old OWR1 frozen return files
+are imported only when they authenticate and match that saved checkpoint.
+An older already-retired installation cannot infer a registration and
+continues to start unlinked until the next genuine stroll.
+
+For native local transfers, the original transaction ID remains the
+root registration. The first return keeps its old transaction identity;
+later scoped transactions have distinct interval IDs and a guard matching
+the saved checkpoint/binding. Startup advances only through verified
+committed receipts. An interrupted publication freezes inputs/steps
+until recovery. A clean registered walker can suspend its old control
+marker/remote handoff chain while attempting to receive or start a new
+companion. Cancellation retains the original registration; once the new
+departure is committed/activated, archive the old clean registration.
+A pending replacement and a frozen return are not playable states.
+
+The 3DS adapter sets the core's registered-empty capability only when
+the registration is proven by its local transaction or remote chain.
+The walker can return Watts and items before a companion joins and can
+return a wild companion separately from all three Radar catches. Pending
+rewards or a joined companion prevent switching to another walk. The
+graphical journal identifies empty rewards and the wild companion.
+
+Native mock and generated-save regression tests cover OWR1 migration,
+a second and third interval, interrupted wireless receipt/successor,
+local interruption before commit receipt, joining Group C, clean
+replacement and original save preservation. Android's local and remote
+registration adapters are still outstanding. Actual 3DS testing is
+pending; do not publish this branch as a release.

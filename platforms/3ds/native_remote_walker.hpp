@@ -2,11 +2,16 @@
 #include "native_startup.hpp"
 
 namespace pwx::platform {
-enum class RemoteWalkerState { Idle, Prepared, Active, Frozen, Error };
+enum class RemoteWalkerState { Idle, Prepared, Active, Frozen, Registered, RegisteredFrozen, Error };
 // Foreground only; callers must serialize these operations and exclude other
 // local or manually loaded sessions before receiving.
 RemoteWalkerState inspectNativeRemoteWalker(const std::string& root,std::string& error);
 std::unique_ptr<NativeStartup> openNativeRemoteWalker(const std::string& root,std::string& error);
 bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error);
-bool returnNativeRemoteWalk(const std::string& root,std::string_view settledResult,std::string& error);
+bool returnNativeRemoteWalk(const std::string& root,std::string& error);
+// Before a clean registered walker is replaced, retain the previous
+// pairing in a fallback chain; abandon it only after another activation.
+bool suspendNativeRemoteRegistration(const std::string& root,std::string& error);
+bool retireNativeRemoteFallback(const std::string& root,std::string& error);
+bool nativeRemoteFallbackPresent(const std::string& root);
 }
