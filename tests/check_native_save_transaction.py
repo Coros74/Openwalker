@@ -58,6 +58,21 @@ def main(command):
         dup=bytearray(raw);dup[0x40000+0xf700:0x40000+0xf700+136]=ref.mon(18,30).raw
         finish(dup,0x40000+0xf700,0x12310,3,1)
         call(bytes(dup),code=3)
+        # A registered empty return leaves the previous companion untouched
+        # and transfers only new rewards. A wild join is a fourth caught
+        # record, not an outgoing-slot restoration.
+        for mode in ("empty","joined","wrong","occupied","invalid","stale"):
+            source.write_bytes(raw)
+            r=subprocess.run([*command,str(source),"18","30","0",str(departure),str(recovered),
+                              mode,str(progress)],capture_output=True,text=True)
+            assert r.returncode==(0 if mode in ("empty","joined") else 4),(mode,r.stderr)
+            assert source.read_bytes()==raw
+            if not r.returncode:
+                before=HGSSSave(progress.read_bytes());after=HGSSSave(recovered.read_bytes())
+                assert after.mon(18,30).raw==before.mon(18,30).raw
+                assert after.walker["state"]==before.walker["state"]
+                assert after.walker["steps"]==before.walker["steps"]+500
+                assert after.walker["watts"]==before.walker["watts"]+9
         # Every stock encounter group, each possible side. Match the same
         # HMAC-derived nature start and RTC seed against the verified Python
         # reference (its independent PKHeX oracle covers all 162 entries).

@@ -17,7 +17,9 @@ struct HgssRemoteDepartureContext {
 struct HgssDepartureRecipe { BoxSlot slot; unsigned course; std::optional<HgssRemoteDepartureContext> remote{}; };
 struct HgssRecoveryRecipe { HgssWalkBinding binding; };
 struct HgssReturnRecipe { HgssWalkBinding binding; HgssRewards rewards; };
-using HgssRecipe=std::variant<HgssDepartureRecipe,HgssRecoveryRecipe,HgssReturnRecipe>;
+struct HgssEmptyReturnRecipe { HgssWalkBinding priorBinding; HgssEmptyRewards rewards; };
+// Append only: existing on-disk recipe tags must not change.
+using HgssRecipe=std::variant<HgssDepartureRecipe,HgssRecoveryRecipe,HgssReturnRecipe,HgssEmptyReturnRecipe>;
 struct HgssTransaction {
     std::string id, sourcePath, journalRoot;
 };
@@ -28,7 +30,7 @@ enum class HgssWriteBoundary { Intent, BodyChunk, BodiesFlushed, Footer, ImageFl
 using HgssWriteObserver=std::function<bool(HgssWriteBoundary)>;
 // Optional host binding guard sees the verified exact journal snapshots and
 // operation before any source write or committed-receipt retry. Mandatory
-// for remote departures. Do not accept a predicate from the peer.
+// for remote departures and registered empty returns. Do not accept a predicate from the peer.
 using HgssPublishGuard=std::function<bool(const HgssRecipe&,const std::vector<std::uint8_t>& before,
     const std::vector<std::uint8_t>& after)>;
 // Reopen the host-selected source identity from its own immutable journal,

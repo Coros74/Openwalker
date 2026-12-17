@@ -93,4 +93,20 @@ struct HgssReturn {
 std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t size,
     const HgssWalkBinding& binding,const HgssRewards& rewards,std::string& error);
 
+// Stages rewards earned after a previously completed, registered stroll,
+// without a native outgoing companion. priorBinding and encounterSeed must
+// come from the authenticated, committed host registration, never the peer.
+// The joining group-C Pokémon is additional to the three Radar slots.
+// This function only constructs an image; a unique journal and verified
+// receipt are mandatory before a frontend may publish it.
+struct HgssEmptyRewards {
+    HgssRewards rewards;
+    bool joined=false;
+    unsigned joiningNatureStart=0;
+    // Fresh host-derived native RTC seed for this interval's capture IVs.
+    std::uint32_t captureSeed=0;
+};
+std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& priorBinding,const HgssEmptyRewards& rewards,std::string& error);
+
 }

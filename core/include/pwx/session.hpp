@@ -86,6 +86,17 @@ std::string makeSelectedSessionJson(std::string_view catalog,std::string_view ro
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt={},
     const SelectedSessionArt* art=nullptr);
 
+// Build the next empty stroll from a completed, settled session. This is a
+// pure content/checkpoint transition, NOT authorization to retire a walk or
+// write a save. The host adapter must verify the return receipt and create a
+// fresh durable return identity before it exposes this state as playable.
+struct EmptyWalkStart {
+    std::unique_ptr<WalkSession> session;
+    WalkerCheckpoint checkpoint;
+};
+std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
+    const WalkerCheckpoint& settled,std::uint64_t completedFingerprint,std::string& error);
+
 // Convenience for host-side demos only: serialize already selected entries.
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt={});

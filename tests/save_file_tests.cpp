@@ -232,6 +232,26 @@ int main(int argc,char** argv){
         writeFixture(journalRoot/damaged.id/"ready",{0});
         check(publishHgssTransaction(damaged,error)==HgssPublication::Rejected,"damaged ready record rejected");
         check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(returned->image),"failed backup leaves source untouched");
+        // The registered-empty recipe has its own identity and cannot be
+        // published without the host's authenticated registration guard.
+        HgssEmptyRewards empty{};empty.rewards.steps=200;empty.rewards.watts=10;
+        empty.rewards.items={17};
+        auto noMon=stageHgssEmptyReturn(returned->image.data(),returned->image.size(),again->binding,empty,error);
+        check(noMon.has_value(),"stage registered empty return");
+        HgssTransaction emptyTx{token(107),conflictPath.string(),journalRoot.string()};
+        check(prepareHgssTransaction(emptyTx,txBackups.string(),returned->image,HgssEmptyReturnRecipe{again->binding,empty},error),"prepare empty registered return");
+        check(publishHgssTransaction(emptyTx,error)==HgssPublication::Rejected,"empty publication requires host guard");
+        check(publishHgssTransaction(emptyTx,error,{},[](const auto&,const auto&,const auto&){return false;})==HgssPublication::Rejected,"wrong registration guard rejects");
+        const HgssPublishGuard guard=[&](const HgssRecipe& r,const auto& before,const auto& after){
+            const auto* e=std::get_if<HgssEmptyReturnRecipe>(&r);
+            return e&&e->priorBinding.trainerIdentity==again->binding.trainerIdentity&&
+                e->rewards.rewards.steps==200&&e->rewards.rewards.watts==10&&
+                before==returned->image&&after==noMon->image;
+        };
+        check(publishHgssTransaction(emptyTx,error,[](HgssWriteBoundary b){return b!=HgssWriteBoundary::BodiesFlushed;},guard)==HgssPublication::Pending,"empty return interrupted safely");
+        check(publishHgssTransaction(emptyTx,error,{},guard)==HgssPublication::Committed,"resume empty return");
+        check(publishHgssTransaction(emptyTx,error,{},guard)==HgssPublication::AlreadyCommitted,"empty receipt is idempotent");
+        check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(noMon->image),"verified empty return exact image");
         check(readHgssSaveFile(argv[1],error)==fixture,"independent original synthetic fixture unchanged");
 
     }

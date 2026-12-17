@@ -240,6 +240,23 @@ struct Reader{
         x.priorBox=number();x.priorCourse=number();x.departureCounter=number();return x;
     }
 };
+void putRewards(Bytes& data,const HgssRewards& reward){
+    put(data,reward.steps);put(data,reward.watts);putVec(data,reward.items);putVec(data,reward.friendGifts);putVec(data,reward.captures);
+    put(data,reward.uncappedXp?1:0);put(data,reward.friendshipRolls?1:0);put(data,reward.friendshipRolls.value_or(0));
+    put(data,reward.encounterSeed);for(auto n:reward.natureStarts)put(data,n);
+    put(data,reward.year);put(data,reward.month);put(data,reward.day);
+}
+std::optional<HgssRewards> readRewards(Reader& r){
+    HgssRewards w{};
+    w.steps=r.number();w.watts=r.number();w.items=r.vec(3);w.friendGifts=r.vec(10);w.captures=r.vec(3);
+    const auto uncapped=r.number(),hasRolls=r.number(),rolls=r.number();
+    if(uncapped>1||hasRolls>1||(!hasRolls&&rolls))return std::nullopt;
+    w.uncappedXp=uncapped!=0;if(hasRolls)w.friendshipRolls=rolls;
+    w.encounterSeed=r.number();for(auto& n:w.natureStarts)n=r.number();
+    w.year=r.number();w.month=r.number();w.day=r.number();
+    if(!r.ok)return std::nullopt;
+    return w;
+}
 Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRecipe& recipe){
     Bytes data;putString(data,"OPENWALKER-HGSS-TRANSACTION-1");putString(data,t.id);
     putString(data,t.sourcePath);putString(data,t.journalRoot);putString(data,backup);
@@ -253,13 +270,13 @@ Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRe
             putString(data,r.sessionSha256);
         }
     }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe))putBinding(data,r->binding);
-    else{
-        const auto& returned=std::get<HgssReturnRecipe>(recipe);
-        putBinding(data,returned.binding);const auto& reward=returned.rewards;
-        put(data,reward.steps);put(data,reward.watts);putVec(data,reward.items);putVec(data,reward.friendGifts);putVec(data,reward.captures);
-        put(data,reward.uncappedXp?1:0);put(data,reward.friendshipRolls?1:0);put(data,reward.friendshipRolls.value_or(0));
-        put(data,reward.encounterSeed);for(auto n:reward.natureStarts)put(data,n);
-        put(data,reward.year);put(data,reward.month);put(data,reward.day);
+    else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
+        putBinding(data,returned->binding);putRewards(data,returned->rewards);
+    }else{
+        const auto& empty=std::get<HgssEmptyReturnRecipe>(recipe);
+        putBinding(data,empty.priorBinding);putRewards(data,empty.rewards.rewards);
+        put(data,empty.rewards.joined?1:0);put(data,empty.rewards.joiningNatureStart);
+        put(data,empty.rewards.captureSeed);
     }
     return data;
 }
@@ -282,13 +299,17 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
         }
         case 1:recipe=HgssRecoveryRecipe{r.binding()};break;
         case 2:{
-            HgssReturnRecipe x{};x.binding=r.binding();auto& w=x.rewards;
-            w.steps=r.number();w.watts=r.number();w.items=r.vec(3);w.friendGifts=r.vec(10);w.captures=r.vec(3);
-            const auto uncapped=r.number(),hasRolls=r.number(),rolls=r.number();
-            if(uncapped>1||hasRolls>1||(!hasRolls&&rolls))return std::nullopt;
-            w.uncappedXp=uncapped!=0;if(hasRolls)w.friendshipRolls=rolls;
-            w.encounterSeed=r.number();for(auto& n:w.natureStarts)n=r.number();
-            w.year=r.number();w.month=r.number();w.day=r.number();recipe=std::move(x);break;
+            HgssReturnRecipe x{};x.binding=r.binding();
+            auto w=readRewards(r);if(!w)return std::nullopt;
+            x.rewards=std::move(*w);recipe=std::move(x);break;
+        }
+        case 3:{
+            HgssEmptyReturnRecipe x{};x.priorBinding=r.binding();
+            auto w=readRewards(r);if(!w)return std::nullopt;
+            x.rewards.rewards=std::move(*w);
+            const auto joined=r.number();if(joined>1)return std::nullopt;
+            x.rewards.joined=joined!=0;x.rewards.joiningNatureStart=r.number();
+            x.rewards.captureSeed=r.number();recipe=std::move(x);break;
         }
         default:return std::nullopt;
     }
@@ -310,9 +331,12 @@ std::optional<Bytes> replay(const Bytes& before,const HgssRecipe& recipe,std::st
     }else if(auto r=std::get_if<HgssRecoveryRecipe>(&recipe)){
         auto staged=stageHgssRecovery(before.data(),before.size(),r->binding,error);
         if(staged)return std::move(staged->image);
+    }else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
+        auto staged=stageHgssReturn(before.data(),before.size(),returned->binding,returned->rewards,error);
+        if(staged)return std::move(staged->image);
     }else{
-        const auto& returned=std::get<HgssReturnRecipe>(recipe);
-        auto staged=stageHgssReturn(before.data(),before.size(),returned.binding,returned.rewards,error);
+        const auto& empty=std::get<HgssEmptyReturnRecipe>(recipe);
+        auto staged=stageHgssEmptyReturn(before.data(),before.size(),empty.priorBinding,empty.rewards,error);
         if(staged)return std::move(staged->image);
     }
     return std::nullopt;
@@ -479,7 +503,9 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     if(!calculated||*calculated!=*after)return reject("Journal snapshots do not match the native transaction.");
     calculated.reset();
     const auto* departure=std::get_if<HgssDepartureRecipe>(&*recipe);
-    if((departure&&departure->remote&&!guard)||(guard&&!guard(*recipe,*before,*after)))
+    if(((departure&&departure->remote)||std::holds_alternative<HgssEmptyReturnRecipe>(*recipe))&&!guard)
+        return reject("Missing authenticated handoff or registration guard.");
+    if(guard&&!guard(*recipe,*before,*after))
         return reject("Prepared native transaction does not match the authorized handoff.");
     auto plan=makeHgssWritePlan(*before,*after,error);
     if(!plan)return reject("Invalid journal publication ranges.");

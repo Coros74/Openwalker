@@ -443,6 +443,54 @@ std::string makeSelectedSessionJson(std::string_view catalog,std::string_view ro
     s+=',';field(s,"friendship",friendship);s+="}}";
     return s;
 }
+std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
+    const WalkerCheckpoint& settled,std::uint64_t completedFingerprint,std::string& error) {
+    error.clear();
+    // Validate the supplied checkpoint against its actual immutable content
+    // before copying any state. Never repurpose a demo or name as authority:
+    // the caller separately authenticates and commits the preceding return.
+    auto verifier=std::make_unique<WalkerGame>(completed.view());
+    if(completedFingerprint!=completed.fingerprint()||!verifier->restore(settled)){error="Invalid completed walk checkpoint.";return {};}
+    const auto v=completed.view();
+    // Serialize only the data the walker needs for the retained course.
+    // A prior outgoing companion, host-preview flag, or transfer token must
+    // never be carried forward. Preserve species namespace as well as art.
+    if(!v.route.itemCount||!validEncounters(v.encounters)){
+        error="Completed session lacks a valid retained route.";return {};
+    }
+    SelectedSessionArt art{};
+    for(std::size_t group=0;group<3;++group){
+        art.encounters[group].small=v.sprites.wildSmall[group];
+    }
+    art.encounters[2].large=v.sprites.joiningLarge;
+    auto document=makeSelectedSessionJson(completed.catalog(),completed.routeId(),v.trainerName,
+        v.companion, v.friendship,v.route,v.encounters,v.sprites.route,&art);
+    if(document.empty()){error="Unable to retain empty route artwork.";return {};}
+    const auto pos=document.rfind(",\"companion\":");
+    if(pos==std::string::npos){error="Unable to retain empty route.";return {};}
+    document.resize(pos);
+    document+=",\"companion\":null,";
+    field(document,"species_namespace",completed.speciesNamespace());document+='}';
+    auto empty=parseWalkSession(document,error);
+    if(!empty)return {};
+    WalkerCheckpoint next{};
+    next.walk=settled.walk;
+    // The previous totals were credited by the host already. Calendar
+    // history survives; a new reward interval must never include them.
+    next.walk.totalSteps=0;
+    next.walk.watts=0;
+    next.walk.elapsedHours=0;
+    next.walk.hourlySteps=0;
+    next.rng=settled.rng;
+    next.settings=settled.settings;
+    next.walkingPokemon=false;
+    next.companion.lastSecond=settled.companion.lastSecond;
+    next.peer=settled.peer;
+    next.peer.gifts={};
+    auto check=std::make_unique<WalkerGame>(empty->view());
+    if(!check->restore(next)){error="Invalid empty walk checkpoint.";return {};}
+    return EmptyWalkStart{std::move(empty),std::move(next)};
+}
 std::string makeDemoSessionJson(std::string_view catalog,std::string_view routeId,
     RouteData route,const SessionEncounters& encounters,SpriteView routeArt) {
     // Keep existing demo document byte-identical for legacy fingerprint caches.

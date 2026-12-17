@@ -376,6 +376,7 @@ void validateBinding(const Image& image,const HgssWalkBinding& b) {
 }
 std::vector<BoxSlot> emptySlots(const Image& image,BoxSlot preferred,unsigned count) {
     std::vector<BoxSlot> result;
+    if(!count)return result;
     auto consider=[&](BoxSlot p){
         Pk4 plain{};const char* why=nullptr;
         auto state=decodeRecord(image.storage()+boxOffset(p),plain,why);
@@ -581,9 +582,10 @@ bool validDate(unsigned y,unsigned m,unsigned d){
     constexpr unsigned days[]{31,28,31,30,31,30,31,31,30,31,30,31};
     return d<=days[m-1]+unsigned(m==2&&y%4==0);
 }
-std::vector<Pk4> generateCaptures(const Image& image,const HgssWalkBinding& b,const HgssRewards& r,const hgss::Course& course){
+std::vector<Pk4> generateCaptures(const Image& image,const HgssWalkBinding& b,const HgssRewards& r,const hgss::Course& course,
+    bool joined=false,unsigned joiningNatureStart=0,std::optional<std::uint32_t> captureSeed={}){
     std::vector<Pk4> output;
-    if(r.captures.empty())return output;
+    if(!joined&&r.captures.empty())return output;
     const auto* g=image.general();
     if(g[0x7d]!=2||g[0x7c]>1||r.encounterSeed>=86400||!validDate(r.year,r.month,r.day))
         throw std::runtime_error("Native catches require supported English HGSS, native seed and date.");
@@ -595,9 +597,13 @@ std::vector<Pk4> generateCaptures(const Image& image,const HgssWalkBinding& b,co
     for(;otCount<8;otCount++){auto code=u16(g+0x64+2*otCount);if(code==0||code==0xffff)break;put16(ot.data()+2*otCount,code);}
     if(otCount<1||otCount>7)throw std::runtime_error("Invalid native trainer name.");
     put16(ot.data()+2*otCount,0xffff);
-    auto seed=r.encounterSeed;for(unsigned i=0;i<3;i++)seed=lcrng(seed);
-    for(unsigned n=0;n<r.captures.size();n++){
-        auto index=r.captures[n];if(index>=3||r.natureStarts[n]>=24)throw std::runtime_error("Invalid capture index or host nature draw.");
+    auto seed=captureSeed.value_or(r.encounterSeed);for(unsigned i=0;i<3;i++)seed=lcrng(seed);
+    const auto count=r.captures.size()+unsigned(joined);
+    for(unsigned n=0;n<count;n++){
+        const bool joining=joined&&n==r.captures.size();
+        auto index=joining?2:r.captures[n];
+        const auto nature=joining?joiningNatureStart:r.natureStarts[n];
+        if(index>=3||nature>=24)throw std::runtime_error("Invalid capture index or host nature draw.");
         const auto& e=encounters[index];
         if(e.species>=captureMeta.size()||!e.species||e.form||e.shiny||e.level<1||e.level>100||!captureMeta[e.species].ability1)
             throw std::runtime_error("Unsupported capture species/form.");
@@ -607,7 +613,7 @@ std::vector<Pk4> generateCaptures(const Image& image,const HgssWalkBinding& b,co
             throw std::runtime_error("Invalid captured gender or held item.");
         std::optional<std::uint32_t> pid;
         for(unsigned attempt=0;attempt<24;attempt++){
-            auto candidate=walkerPid(trainer,(r.natureStarts[n]+attempt)%24,gender,m.ratio);
+            auto candidate=walkerPid(trainer,(nature+attempt)%24,gender,m.ratio);
             if(!candidate||(*candidate==u32(original.data())&&e.species==u16(original.data()+8)&&trainer==u32(original.data()+0xc)))continue;
             pid=candidate;break;
         }
@@ -694,6 +700,59 @@ std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t 
             throw std::runtime_error("Return ownership verification failed.");
         for(unsigned n=0;n<records.size();n++)if(!std::equal(records[n].begin(),records[n].end(),verified.storage()+boxOffset(targets[n])))
             throw std::runtime_error("Native return record verification failed.");
+        return result;
+    }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
+}
+
+std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& prior,const HgssEmptyRewards& empty,std::string& error){
+    try{
+        error.clear();auto input=checkedImage(bytes,size);
+        const auto& r=empty.rewards;
+        // A completed registration may return to a moved or subsequently
+        // played save, but never to another trainer or an occupied walker
+        // slot. The prior outgoing PK4 is immutable host context solely
+        // for reproducing the original selected encounters/type bonus.
+        boxOffset(prior.original);
+        checkedRecord(prior.originalPk4.data());
+        if(trainerIdentity(input.general())!=prior.trainerIdentity||
+            std::uint32_t(input.preview.counter-(prior.departureCounter+1))>=0x80000000u||
+            input.preview.nativeState>1||input.preview.nativeCompanionPresent)
+            throw std::runtime_error("Wrong trainer, stale save or another outgoing Pokemon.");
+        auto chosen=hgss::course(prior.course);
+        if(!chosen||std::find(input.preview.unlockedRoutes.begin(),input.preview.unlockedRoutes.end(),prior.course)==input.preview.unlockedRoutes.end())
+            throw std::runtime_error("Retained course is not unlocked.");
+        if(r.steps>counterCap||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
+            r.uncappedXp||r.friendshipRolls||(!empty.joined&&!r.captures.empty())||
+            (empty.joined&&empty.joiningNatureStart>=24)||empty.captureSeed>=86400)
+            throw std::runtime_error("Invalid empty walk rewards.");
+        const auto count=static_cast<unsigned>(r.captures.size())+unsigned(empty.joined);
+        auto targets=emptySlots(input,prior.original,count);
+        auto caught=generateCaptures(input,prior,r,*chosen,empty.joined,empty.joiningNatureStart,empty.captureSeed);
+        if(caught.size()!=count)throw std::runtime_error("Empty walk capture count differs.");
+        PendingImage pending(input);
+        std::set<Pk4> existing;
+        for(const auto& mon:input.preview.pokemon){Pk4 raw{};std::copy_n(input.storage()+boxOffset(mon.position),pk4Size,raw.begin());existing.insert(raw);}
+        std::vector<unsigned> dirty;
+        for(unsigned n=0;n<count;n++){
+            const auto& raw=caught[n];
+            if(!existing.insert(raw).second)throw std::runtime_error("Captured record would duplicate existing Pokemon; walk remains active.");
+            registerCapture(pending.general,raw);
+            dirty.push_back(targets[n].box);
+            std::copy(raw.begin(),raw.end(),pending.storage.data()+boxOffset(targets[n]));
+        }
+        applyBag(pending.general,*chosen,r);applyProgress(pending.general,r);
+        auto wattsAdded=u32(pending.general.data()+wattOffset)-input.preview.watts;
+        HgssReturn result{pending.publish(dirty),{},targets,wattsAdded,0,0,{},0};
+        auto verified=checkedImage(result.image.data(),result.image.size());
+        if(verified.preview.nativeCompanionPresent||verified.preview.nativeState!=input.preview.nativeState||
+            !std::equal(input.general()+walker,input.general()+courseOffset+2,verified.general()+walker))
+            throw std::runtime_error("Empty return modified native outgoing ownership.");
+        for(unsigned n=0;n<count;n++){
+            if(!std::equal(caught[n].begin(),caught[n].end(),verified.storage()+boxOffset(targets[n])))
+                throw std::runtime_error("Empty return capture readback verification failed.");
+            result.capturedSpecies.push_back(u16(checkedRecord(caught[n].data()).data()+8));
+        }
         return result;
     }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
 }

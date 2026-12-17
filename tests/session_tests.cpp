@@ -129,6 +129,47 @@ int main(int argc,char** argv) {
     check(match,"generated group C large art drawn after restart");
 
 
+    // Starting an empty stroll must be a deliberate transition from a
+    // settled return. The old companion and rewards cannot be inherited.
+    auto linkedDoc=example;
+    auto close=linkedDoc.rfind('}');
+    linkedDoc.insert(close,",\"transfer\":{\"schema\":1,\"walk_id\":\"0123456789abcdef0123456789abcdef\",\"departure_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}");
+    auto linked=parseWalkSession(linkedDoc,error);
+    check(linked&&linked->transfer(),"test activated session");
+    const auto linkedEmpty=startEmptyWalk(*linked,*game.checkpoint(),linked->fingerprint(),error);
+    check(linkedEmpty&&!linkedEmpty->session->transfer()&&
+          linkedEmpty->session->document().find("0123456789abcdef")==std::string_view::npos,
+          "former outgoing transfer identity is never reused");
+    const auto previous=*game.checkpoint();
+    auto next=startEmptyWalk(*session,previous,session->fingerprint(),error);
+    check(next.has_value(),error.c_str());
+    const auto nv=next->session->view();
+    check(!nv.walkingPokemon&&!next->session->transfer()&&
+          nv.trainerName==view.trainerName&&next->session->routeId()==session->routeId()&&
+          next->session->speciesNamespace()==session->speciesNamespace(),"empty retains trainer and content namespace");
+    check(sameEncounter(nv.encounters[2],view.encounters[2])&&
+          nv.route.itemName(60001)==view.route.itemName(60001),"empty retains selected encounters and items");
+    check(std::equal(nv.sprites.route.pixels,nv.sprites.route.pixels+32*24,view.sprites.route.pixels)&&
+          std::equal(nv.sprites.joiningLarge[0].pixels,nv.sprites.joiningLarge[0].pixels+64*48,
+                     view.sprites.joiningLarge[0].pixels),"retains exact last route and joining sprite");
+    check(!next->checkpoint.walkingPokemon&&next->checkpoint.walk.totalSteps==0&&
+          next->checkpoint.walk.watts==0&&next->checkpoint.walk.steps==previous.walk.steps&&
+          next->checkpoint.items[0]==0&&next->checkpoint.captures[0]==kEmptyCapture&&
+          next->checkpoint.peer.giftCount()==0,"no previously credited rewards are retained");
+    WalkerGame freshEmpty(nv);check(freshEmpty.restore(next->checkpoint),"start the new checkpoint");
+    freshEmpty.addSteps(300);
+    for(unsigned seed=0;;++seed){WalkerRandom r(seed);if(r.next()%100<40){freshEmpty.seedRandom(seed);break;}}
+    freshEmpty.tick(kWakeDisplayMs);freshEmpty.tick(kWakeHoldMs,true);
+    check(freshEmpty.socialOffer()==SocialEvent::Join,"new empty walk can attract a companion");
+    freshEmpty.press(Button::Confirm);
+    check(freshEmpty.companionState().generated&&freshEmpty.walkState().totalSteps==300,"only new steps accrue");
+    auto afterJoin=startEmptyWalk(*next->session,*freshEmpty.checkpoint(),next->session->fingerprint(),error);
+    check(afterJoin&& !afterJoin->checkpoint.walkingPokemon&&afterJoin->checkpoint.walk.totalSteps==0,
+          "subsequent completed empty walk can restart without re-crediting companion or steps");
+    check(!startEmptyWalk(*session,previous,session->fingerprint()^1,error),"refuse mismatched checkpoint fingerprint");
+    auto wrong=previous;wrong.items[0]=1;
+    check(!startEmptyWalk(*session,wrong,session->fingerprint(),error),"invalid settled rewards rejected");
+
     Files files;
     const auto input=files.base+".incoming.json";
     write(input,example);

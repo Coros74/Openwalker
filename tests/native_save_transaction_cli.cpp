@@ -21,13 +21,36 @@ bool write(const char* path,const std::vector<std::uint8_t>& bytes){
 }
 int main(int argc,char** argv){
     // Fictional test fixture only. Not exposed in production save adapter.
-    if(argc!=7&&argc!=8&&argc!=20)return 2;
+    if(argc!=7&&argc!=8&&argc!=9&&argc!=20)return 2;
     auto input=read(argv[1]);
     BoxSlot selected{static_cast<unsigned>(std::stoul(argv[2])),static_cast<unsigned>(std::stoul(argv[3]))};
     std::string error;
     auto staged=stageHgssDeparture(input.data(),input.size(),selected,static_cast<unsigned>(std::stoul(argv[4])),error);
     if(!staged){std::cerr<<error<<'\n';return 3;}
     if(!write(argv[5],staged->image))return 2;
+    if(argc==9){
+        const std::string mode=argv[7];
+        auto prior=stageHgssReturn(staged->image.data(),staged->image.size(),staged->binding,{},error);
+        if(!prior){std::cerr<<error<<'\n';return 4;}
+        HgssEmptyRewards r{};
+        r.rewards.steps=500;r.rewards.watts=9;r.rewards.items={17};
+        r.rewards.encounterSeed=12;r.captureSeed=177;r.rewards.year=2026;r.rewards.month=12;r.rewards.day=16;
+        if(mode=="joined"||mode=="invalid"){
+            r.joined=true;r.joiningNatureStart=9;r.rewards.captures={0,1,2};
+            r.rewards.natureStarts={1,3,5};
+        }
+        if(mode=="invalid")r.joined=false;
+        auto fresh=prior->image;
+        if(mode=="stale")fresh=input;
+        if(mode=="occupied")fresh=staged->image;
+        if(mode=="wrong")staged->binding.trainerIdentity[0]^=1;
+        if(!write(argv[8],prior->image))return 2;
+        auto result=stageHgssEmptyReturn(fresh.data(),fresh.size(),staged->binding,r,error);
+        if(!result){std::cerr<<error<<'\n';return 4;}
+        if(result->oldLevel||result->newLevel||result->xpAdded||result->companion.box||
+            result->captures.size()!=(r.joined?4:0))return 5;
+        return write(argv[6],result->image)?0:2;
+    }
     if(argc==20){
         auto list=[](const char* csv){
             std::vector<unsigned> nums;std::stringstream stream(csv);std::string part;
