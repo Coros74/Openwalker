@@ -46,6 +46,7 @@ struct ConnectionPilot::Impl {
     explicit Impl(ReceivePurpose p):purpose(p){}
     const ReceivePurpose purpose;
     LanTcp stream;
+    std::unique_ptr<ByteStream> externalStream;
     LanTcpListener listener;
     ReceiveAdvertiser advertiser;
     SendBrowser browser;
@@ -127,7 +128,9 @@ struct ConnectionPilot::Impl {
     std::array<std::uint8_t,7> incoming{};
     std::size_t received=0;
     void close() noexcept{
-        secure.reset();stream.close();listener.close();advertiser.stop();browser.stop();stopQuery();
+        secure.reset();
+        if(externalStream){externalStream->close();externalStream.reset();}
+        stream.close();listener.close();advertiser.stop();browser.stop();stopQuery();
         endpoint.reset();testPhase=0;received=0;
     }
     PilotState finish(PilotState result,std::string msg){
@@ -135,9 +138,9 @@ struct ConnectionPilot::Impl {
     }
     PilotState beginPairing(std::uint64_t now){
         advertiser.stop();browser.stop();stopQuery();listener.close();
-        secure=std::make_unique<SecureLink>(stream,side,purpose);
+        secure=std::make_unique<SecureLink>(externalStream?*externalStream:static_cast<ByteStream&>(stream),side,purpose);
         if(!secure->start(now))return finish(PilotState::Error,
-            "Secure handshake could not start. Check Wi-Fi and retry.");
+            "Secure handshake could not start. Reconnect and retry.");
         message="Establishing encrypted connection...";return state=PilotState::Pairing;
     }
     template<std::size_t N>
@@ -234,6 +237,15 @@ bool ConnectionPilot::startBrowse(std::uint32_t ip,std::uint32_t mask,std::uint6
         "Searching for receivers. Enter IP if none appear.":"Discovery unavailable. Enter the receiver IP.";
     if(i.browser.active())i.startQuery();
     i.state=PilotState::Browsing;return true;
+}
+bool ConnectionPilot::startConnected(std::unique_ptr<ByteStream> stream,PairSide side,std::uint64_t now){
+    cancel();auto& i=*impl_;
+    if(!stream||stream->status()!=ConnectStatus::Connected){
+        if(stream)stream->close();
+        i.finish(PilotState::Error,"Transport is not connected.");return false;
+    }
+    i.externalStream=std::move(stream);i.side=side;i.phaseStart=now;
+    return i.beginPairing(now)!=PilotState::Error;
 }
 std::vector<Candidate> ConnectionPilot::candidates(std::uint64_t now){
     auto& i=*impl_;auto list=i.browser.available(now);

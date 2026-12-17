@@ -16,9 +16,9 @@ enum class PairStatus { Idle, Handshake, AwaitingUser, AwaitingPeer, Paired, Clo
 
 class SecureLink {
 public:
-    // The socket must outlive this link, and must be connected already.
-    // Only the link may read/write that socket until closed.
-    SecureLink(LanTcp& stream,PairSide side,ReceivePurpose purpose);
+    // The byte stream must outlive this link and be connected already.
+    // Only the link may read/write that stream until closed.
+    SecureLink(ByteStream& stream,PairSide side,ReceivePurpose purpose);
     ~SecureLink();
     SecureLink(const SecureLink&)=delete;
     SecureLink& operator=(const SecureLink&)=delete;

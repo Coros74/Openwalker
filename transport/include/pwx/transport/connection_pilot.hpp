@@ -29,6 +29,10 @@ public:
                       std::uint32_t broadcast,std::string_view deviceAlias,std::uint64_t nowMs,
                       bool nativeWifiBroadcastFallback=false);
     bool startBrowse(std::uint32_t localIpv4,std::uint32_t netmask,std::uint64_t nowMs);
+    // Transfer ownership of a platform-created, connected reliable stream.
+    // No LAN discovery/socket is opened; the exact same TLS/approval flow
+    // authenticates its advertised role and purpose before any data access.
+    bool startConnected(std::unique_ptr<ByteStream> stream,PairSide side,std::uint64_t nowMs);
     bool connect(Ipv4Endpoint endpoint,std::uint64_t nowMs);
     bool connect(std::string_view directEndpoint,std::uint64_t nowMs);
     PilotState tick(std::uint64_t nowMs);

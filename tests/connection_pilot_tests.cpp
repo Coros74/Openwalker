@@ -3,12 +3,45 @@
 #include <cstdlib>
 #include <iostream>
 #include <thread>
+#include <algorithm>
+#include <deque>
 using namespace pwx::transport;
 namespace {
 constexpr std::uint32_t ip=0x7f000001u,mask=0xff000000u;
 void check(bool ok,const char* message){if(!ok){std::cerr<<"FAIL: "<<message<<"\n";std::exit(1);}}
 std::uint64_t now(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::steady_clock::now().time_since_epoch()).count());}
+// Small packet transport with bounded queue and short I/O, modelling GATT
+// fragments. No TCP/IP socket or BLE hardware is used by this fixture.
+struct Pipe {
+    std::deque<std::uint8_t> queues[2];
+    bool closed[2]{};
+};
+class FragmentStream final : public ByteStream {
+    std::shared_ptr<Pipe> pipe;
+    unsigned side,attempts=0;
+public:
+    FragmentStream(std::shared_ptr<Pipe> p,unsigned s):pipe(std::move(p)),side(s){}
+    ~FragmentStream() override{close();}
+    ConnectStatus status() const noexcept override{
+        return pipe->closed[side]?ConnectStatus::Closed:ConnectStatus::Connected;
+    }
+    IoResult read(std::uint8_t* out,std::size_t capacity) override{
+        auto& q=pipe->queues[side];
+        const auto n=std::min({q.size(),capacity,std::size_t(13)});
+        if(n){for(std::size_t i=0;i<n;++i){out[i]=q.front();q.pop_front();}return {IoStatus::Progress,n};}
+        return {pipe->closed[1-side]?IoStatus::Closed:IoStatus::WouldBlock,0};
+    }
+    IoResult write(const std::uint8_t* in,std::size_t count) override{
+        if(pipe->closed[side]||pipe->closed[1-side])return {IoStatus::Closed,0};
+        if(++attempts%4==0)return {IoStatus::WouldBlock,0};
+        auto& q=pipe->queues[1-side];
+        const auto n=std::min({std::size_t(20),count,std::size_t(4096)-q.size()});
+        if(!n)return {IoStatus::WouldBlock,0};
+        q.insert(q.end(),in,in+n);return {IoStatus::Progress,n};
+    }
+    void close() noexcept override{pipe->closed[side]=true;}
+};
 void waitPair(ConnectionPilot& send,ConnectionPilot& receive){
     const auto deadline=now()+10000;
     while(now()<deadline){
@@ -92,5 +125,25 @@ int main(){
     check(receive.state()==PilotState::Error&&!receive.receiverEndpoint(),"waiting screen timeout closes listener");
     check(send.startBrowse(ip,mask,now()),"browse again");
     send.cancel();check(send.state()==PilotState::Idle&&send.candidates(now()).empty(),"cancel clears discovery");
-    std::cout<<"Pilot direct/discovery secure pairing and synthetic reply passed.\n";
+    auto pipe=std::make_shared<Pipe>();
+    check(send.startConnected(std::make_unique<FragmentStream>(pipe,0),PairSide::Sender,now()),"start non-IP sender");
+    check(receive.startConnected(std::make_unique<FragmentStream>(pipe,1),PairSide::Receiver,now()),"start non-IP receiver");
+    check(!send.receiverEndpoint()&&send.candidates(now()).empty(),"external stream opens no LAN discovery");
+    waitPair(send,receive);
+    check(pipe->closed[0]&&pipe->closed[1],"pilot owns and closes both external streams");
+    // Purpose authentication is independent of discovery's untrusted claim.
+    {
+        ConnectionPilot walk(ReceivePurpose::Walk),wrong(ReceivePurpose::Return);
+        auto p=std::make_shared<Pipe>();
+        check(walk.startConnected(std::make_unique<FragmentStream>(p,0),PairSide::Sender,now()),"start wrong-purpose sender");
+        check(wrong.startConnected(std::make_unique<FragmentStream>(p,1),PairSide::Receiver,now()),"start wrong-purpose receiver");
+        const auto until=now()+5000;
+        while(now()<until&&walk.state()!=PilotState::Error&&wrong.state()!=PilotState::Error){
+            walk.tick(now());wrong.tick(now());
+            check(!walk.pairedLink()&&!wrong.pairedLink(),"wrong purpose never grants data access");
+        }
+        check(walk.state()==PilotState::Error||wrong.state()==PilotState::Error,"mismatched purpose rejected");
+    }
+    check(!send.startConnected(nullptr,PairSide::Sender,now()),"missing external transport rejected");
+    std::cout<<"Pilot direct/discovery and fragmented external stream secure pairing passed.\n";
 }

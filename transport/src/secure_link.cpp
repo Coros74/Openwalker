@@ -71,16 +71,16 @@ bool validPurpose(ReceivePurpose purpose){
     return purpose==ReceivePurpose::Walk||purpose==ReceivePurpose::Return||purpose==ReceivePurpose::TrainerExchange||purpose==ReceivePurpose::Diagnostic;
 }
 int sendBio(void* opaque,const unsigned char* bytes,size_t count){
-    auto& s=*static_cast<LanTcp*>(opaque);
+    auto& s=*static_cast<ByteStream*>(opaque);
     auto r=s.write(bytes,count);
-    if(r.status==IoStatus::Progress)return static_cast<int>(r.count);
+    if(r.status==IoStatus::Progress&&r.count>0&&r.count<=count)return static_cast<int>(r.count);
     if(r.status==IoStatus::WouldBlock)return MBEDTLS_ERR_SSL_WANT_WRITE;
     return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 int recvBio(void* opaque,unsigned char* bytes,size_t count){
-    auto& s=*static_cast<LanTcp*>(opaque);
+    auto& s=*static_cast<ByteStream*>(opaque);
     auto r=s.read(bytes,count);
-    if(r.status==IoStatus::Progress)return static_cast<int>(r.count);
+    if(r.status==IoStatus::Progress&&r.count>0&&r.count<=count)return static_cast<int>(r.count);
     if(r.status==IoStatus::WouldBlock)return MBEDTLS_ERR_SSL_WANT_READ;
     if(r.status==IoStatus::Closed)return 0;
     return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
@@ -97,7 +97,7 @@ std::string formatPairingCode(const PairingCode& code){
     return formatted;
 }
 struct SecureLink::Impl {
-    LanTcp& stream;
+    ByteStream& stream;
     PairSide side;
     ReceivePurpose purpose;
     PairStatus status=PairStatus::Idle;
@@ -117,7 +117,7 @@ struct SecureLink::Impl {
     std::size_t sent=0,received=0;
     std::vector<std::uint8_t> payload;
     std::size_t writeOffset=0;
-    Impl(LanTcp& s,PairSide a,ReceivePurpose p):stream(s),side(a),purpose(p){
+    Impl(ByteStream& s,PairSide a,ReceivePurpose p):stream(s),side(a),purpose(p){
         mbedtls_ssl_init(&ssl);mbedtls_ssl_config_init(&config);
         mbedtls_pk_init(&pk);mbedtls_x509_crt_init(&cert);
     }
@@ -192,7 +192,7 @@ struct SecureLink::Impl {
         return true;
     }
 };
-SecureLink::SecureLink(LanTcp& s,PairSide side,ReceivePurpose purpose):impl_(std::make_unique<Impl>(s,side,purpose)){}
+SecureLink::SecureLink(ByteStream& s,PairSide side,ReceivePurpose purpose):impl_(std::make_unique<Impl>(s,side,purpose)){}
 SecureLink::~SecureLink()=default;
 PairStatus SecureLink::status() const noexcept{return impl_->status;}
 bool SecureLink::pairedFor(PairSide side,ReceivePurpose purpose) const noexcept{
