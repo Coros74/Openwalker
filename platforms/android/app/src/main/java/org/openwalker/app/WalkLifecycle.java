@@ -11,5 +11,19 @@ final class WalkLifecycle {
         if(wireless!=IDLE)return false;
         return "none".equals(localPhase)||"walking".equals(localPhase)||(localRegistered&&"complete".equals(localPhase));
     }
+    enum SendStatus {
+        READY, UNAVAILABLE, OUTGOING, WALKING, RECOVERY;
+        boolean canOpen() { return this==READY||this==OUTGOING; }
+    }
+
+    // Sending hosts a separate walk; it does not replace this device's walker
+    // registration. Its steps, Watts, catches and items are not blockers.
+    static SendStatus sendStatus(boolean enabled,int wireless,boolean registeredCompanion,boolean outgoing) {
+        if(!enabled)return SendStatus.UNAVAILABLE;
+        if(wireless==ACTIVE)return SendStatus.WALKING;
+        if(wireless!=IDLE&&wireless!=REGISTERED)return SendStatus.RECOVERY;
+        if(outgoing)return SendStatus.OUTGOING;
+        return registeredCompanion?SendStatus.WALKING:SendStatus.READY;
+    }
     private WalkLifecycle(){}
 }

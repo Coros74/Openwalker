@@ -373,6 +373,9 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_registeredWalk(J
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_emptyRegistration(JNIEnv*,jclass){
     return ready()&&runtime->registered&&!runtime->game->walkingPokemon()&&!runtime->game->captures().count();
 }
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_registeredCompanion(JNIEnv*,jclass){
+    return ready()&&runtime->registered&&runtime->game->walkingPokemon();
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_cleanRegistered(JNIEnv*,jclass){
     return ready()&&runtime->registered&&!runtime->game->walkingPokemon()&&
         !runtime->game->walkState().totalSteps&&!runtime->game->walkState().watts&&
