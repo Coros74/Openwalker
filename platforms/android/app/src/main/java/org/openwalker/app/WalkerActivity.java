@@ -633,7 +633,7 @@ public final class WalkerActivity extends Activity {
         if(!WifiTestActivity.available()||WifiHost.pending(this))return false;
         final int state=WifiWalkActivity.state(this);
         return (state==WifiWalkActivity.IDLE&&(!NativeWalker.registeredWalk()||NativeWalker.cleanRegistered()))||
-            (state==WifiWalkActivity.REGISTERED&&NativeWalker.cleanRegistered());
+            (state==WifiWalkActivity.REGISTERED&&NativeWalker.emptyRegistration());
     }
     private void press(int id) {
         if (failed||transferBusy||settingsOnly) return;

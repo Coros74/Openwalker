@@ -1,5 +1,6 @@
 #pragma once
 #include "pwx/peer.hpp"
+#include "pwx/session.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -131,5 +132,30 @@ struct HgssCarriedRewards {
 std::optional<HgssReturn> stageHgssCombinedReturn(const std::uint8_t* bytes,std::size_t size,
     const HgssWalkBinding& binding,const HgssRewards& rewards,const HgssCarriedRewards& carry,
     std::string& error);
+
+// Portable parcel from a settled registered empty walker. No raw save or
+// PK4 is needed. A destination authenticates the return and verifies the
+// registration tag against its immutable new departure binding.
+struct HgssCarryParcel {
+    WalkSaveTag previous;
+    unsigned course=0;
+    HgssRewards rewards;
+};
+struct HgssCarrySupplement {std::vector<HgssTrainerCard> occupiedCards;HgssCarryParcel parcel;};
+bool isHgssCarrySupplement(const std::vector<std::uint8_t>& bytes);
+std::optional<std::vector<std::uint8_t>> encodeHgssCarrySupplement(const HgssCarrySupplement& data);
+std::optional<HgssCarrySupplement> decodeHgssCarrySupplement(const std::vector<std::uint8_t>& bytes);
+std::optional<HgssReturn> stageHgssPortableReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,const HgssRewards& rewards,const HgssCarryParcel& carry,
+    const WalkSaveTag& verifiedNewTag,std::string& error);
+
+enum class HgssReplacement { Clean, Carry, Discard, Blocked };
+struct HgssReplacementReview {
+    HgssReplacement decision=HgssReplacement::Blocked;
+    std::string message;
+    std::optional<HgssCarryParcel> carry;
+};
+HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerCheckpoint& checkpoint,
+    std::uint64_t fingerprint,const WalkSession& next);
 
 }

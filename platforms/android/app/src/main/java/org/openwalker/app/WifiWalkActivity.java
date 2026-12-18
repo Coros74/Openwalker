@@ -373,13 +373,15 @@ public final class WifiWalkActivity extends Activity {
             }else body.addView(label(returning?"Waiting for the game device to confirm and save the results.":
                 "Waiting for the game device to finish the transfer."));
             break;
-        case "11": case "15":
+        case "11": case "15": case "16":
             body.addView(label(data[4]));
             final boolean irreversible="15".equals(phase);
-            final String action=trainer?"Confirm trainer encounter":hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
+            final boolean discard="16".equals(phase);
+            final String action=discard?"Discard rewards and switch saves":trainer?"Confirm trainer encounter":hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
                 irreversible?"Resume verified departure":"Commit departure"):returning?"Send walk results":"Accept Pokémon";
             if(hosting)body.addView(label("Keep the game closed. The save will be verified before sending the confirmation."));
-            body.addView(button(action,()->{if(shown==data)accept();}));
+            if(discard)body.addView(button("Keep rewards",this::done));
+            body.addView(button(action,!discard,()->{if(shown==data)accept();}));
             if(hosting&&!returning&&!irreversible)
                 body.addView(button("Cancel departure on both devices",false,()->{if(shown==data)cancelHostDeparture();}));
             break;

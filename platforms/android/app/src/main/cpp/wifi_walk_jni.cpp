@@ -82,7 +82,7 @@ struct Flow {
         }
         if(!ow::local::clean(root,error)){fail("Return local empty-walker rewards first.");return false;}
         if(saved.state==State::Registered){
-            if(!ow::wifi::suspendRegistration(root,error)){fail(error);return false;}
+            if(!ow::wifi::suspendRegistration(root,error,true)){fail(error);return false;}
         }else if(saved.state==State::Frozen||saved.state==State::RegisteredFrozen||saved.state==State::Active){
             fail("Finish the current return before receiving another Pokémon.");return false;
         }
@@ -106,9 +106,17 @@ struct Flow {
     }
     void approve(std::uint64_t now){
         if(phase==static_cast<unsigned>(PilotState::Confirm)){pilot.approve(now);return;}
-        if(phase!=11)return;
+        if(phase!=11&&phase!=16)return;
         if(!returning){
-            if(!departure||!departure->acceptOffer(now)){
+            std::string issue;
+            auto next=departure?departure->offeredSession(issue):nullptr;
+            {
+                std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
+                if(!next||!ow::wifi::approveIncoming(root,*next,phase==16,issue)){
+                    fail(issue.empty()?"Could not protect the previous walk rewards.":issue);return;
+                }
+            }
+            if(!departure->acceptOffer(now)){
                 fail("Could not safely prepare this Pokémon. Open Receive again to reconnect.");return;
             }
         }else{
@@ -150,6 +158,7 @@ struct Flow {
             if(!departure)departure=std::make_unique<DepartureExchange>(*link,PairSide::Receiver,handoff);
             switch(departure->tick(now)){
             case DepartureState::ReviewOffer:{
+                if(phase==11||phase==16)break;
                 std::string e;auto offered=departure->offeredSession(e);
                 if(!offered||!offered->transfer()){
                     fail("Invalid walking Pokémon offer.");break;
@@ -157,7 +166,15 @@ struct Flow {
                 const auto view=offered->view();
                 summary=std::string(view.companion.name)+"\nTrainer: "+std::string(view.trainerName)+
                     "\nRoute: "+std::string(view.route.name);
-                phase=11;break;
+                {
+                    std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
+                    auto review=ow::wifi::reviewIncoming(root,*offered);
+                    using R=pwx::host::HgssReplacement;
+                    if(review.decision==R::Blocked){fail(review.message);break;}
+                    if(!review.message.empty())summary+="\n"+review.message;
+                    phase=review.decision==R::Discard?16:11;
+                }
+                break;
             }
             case DepartureState::Complete:phase=12;break;
             case DepartureState::Aborted:phase=13;break;

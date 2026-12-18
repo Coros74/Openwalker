@@ -3,6 +3,10 @@
 #include "pwx/transport/handoff_file_store.hpp"
 
 namespace pwx::host {
+// Domain-separated digest of the immutable native owner fields. Contains
+// neither the source path nor raw trainer fields and is sent only in TLS.
+std::optional<WalkSaveTag> makeHgssSaveTag(const HgssWalkBinding& binding);
+
 // Source-side choices only. The seed is the host's local seconds since
 // midnight, matching the native HGSS encounter selection. Art views are
 // borrowed for staging only; missing frames use neutral built-in art.

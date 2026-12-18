@@ -1,4 +1,5 @@
 #include "pwx/host/native_return.hpp"
+#include "pwx/host/native_departure.hpp"
 
 namespace pwx::host {
 namespace {
@@ -7,6 +8,20 @@ using transport::ReturnMessage;
 struct Context {
     std::string id;
     HgssReturnRecipe recipe;
+    std::optional<HgssCarryParcel> carry{};
+    std::optional<WalkSaveTag> tag{};
+    std::vector<std::uint8_t> wire{};
+    HgssRecipe operation() const{
+        return carry?HgssRecipe{HgssPortableReturnRecipe{recipe,*tag,wire}}:HgssRecipe{recipe};
+    }
+    std::optional<HgssReturn> stage(const std::vector<std::uint8_t>& bytes,std::string& error) const{
+        if(carry){
+            auto r=recipe.rewards;
+            r.trainerCards=decodeHgssCarrySupplement(wire)->occupiedCards;
+            return stageHgssPortableReturn(bytes.data(),bytes.size(),recipe.binding,r,*carry,*tag,error);
+        }
+        return stageHgssReturn(bytes.data(),bytes.size(),recipe.binding,recipe.rewards,error);
+    }
 };
 std::optional<Context> context(const HandoffRecord& host,const ReturnMessage& offer,
                                const std::string& root,std::string& error){
@@ -27,7 +42,17 @@ std::optional<Context> context(const HandoffRecord& host,const ReturnMessage& of
     auto& r=c.recipe.rewards;
     r.steps=offer.results.steps;r.watts=offer.results.watts;r.items=offer.results.items;
     r.friendGifts=offer.results.friendGifts;r.captures=offer.results.captures;
-    r.trainerCards=decodeHgssTrainerCards(offer.results.supplement);
+    if(isHgssCarrySupplement(offer.results.supplement)){
+        auto payload=decodeHgssCarrySupplement(offer.results.supplement);
+        auto session=parseWalkSession(host.offer.document,error);
+        auto key=makeHgssSaveTag(departure->binding);
+        if(!payload||!session||!session->saveTag()||!key||
+            session->saveTag()->identity!=key->identity||session->saveTag()->departureCounter!=key->departureCounter||
+            payload->parcel.previous.identity!=key->identity){
+            error="Unclaimed rewards do not belong to this save.";return {};
+        }
+        c.carry=std::move(payload->parcel);c.tag=std::move(key);c.wire=offer.results.supplement;
+    }else r.trainerCards=decodeHgssTrainerCards(offer.results.supplement);
     r.uncappedXp=options.uncappedXp;r.encounterSeed=options.encounterSeed;
     for(std::size_t i=0;i<r.captures.size();++i)
         r.natureStarts[i]=(unsigned(offer.proof[2*i])*256+offer.proof[2*i+1])%24;
@@ -105,7 +130,7 @@ std::optional<NativeReturnReview> reviewNativeReturn(const HandoffRecord& host,
     const std::vector<std::uint8_t>& bytes,NativeReturnDate date,std::string& error){
     auto c=context(host,offer,root,error);if(!c)return {};
     auto& r=c->recipe.rewards;r.year=date.year;r.month=date.month;r.day=date.day;
-    auto result=stageHgssReturn(bytes.data(),bytes.size(),c->recipe.binding,r,error);
+    auto result=c->stage(bytes,error);
     if(!result)return {};
     return NativeReturnReview{path,bytes,std::move(*result),date};
 }
@@ -119,14 +144,20 @@ std::optional<ReturnMessage> commitNativeReturn(const HandoffRecord& host,
             if(!review)return false;
             auto& r=c->recipe.rewards;
             r.year=review->date.year;r.month=review->date.month;r.day=review->date.day;
-            auto exact=stageHgssReturn(review->reviewedBytes.data(),review->reviewedBytes.size(),c->recipe.binding,r,error);
+            auto exact=c->stage(review->reviewedBytes,error);
             if(!exact||exact->image!=review->summary.image){error="Return review differs from authenticated rewards.";return false;}
             HgssTransaction created{c->id,review->sourcePath,root};
-            if(!prepareHgssTransaction(created,backup,review->reviewedBytes,c->recipe,error))return false;
+            if(!prepareHgssTransaction(created,backup,review->reviewedBytes,c->operation(),error))return false;
             t=std::move(created);
         }
         const auto published=publishHgssTransaction(*t,error,observe,[&](const HgssRecipe& recipe,const auto&,const auto&){
             const auto* returned=std::get_if<HgssReturnRecipe>(&recipe);
+            if(c->carry){
+                const auto* p=std::get_if<HgssPortableReturnRecipe>(&recipe);
+                if(!p||p->supplement!=c->wire||p->tag.identity!=c->tag->identity||
+                   p->tag.departureCounter!=c->tag->departureCounter)return false;
+                returned=&p->occupied;
+            }
             return returned&&sameBinding(returned->binding,c->recipe.binding)&&sameRewards(returned->rewards,c->recipe.rewards);
         });
         return published==HgssPublication::Committed||published==HgssPublication::AlreadyCommitted;

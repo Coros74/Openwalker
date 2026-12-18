@@ -9,6 +9,7 @@ final class NativeWalker {
     static native boolean activeWalk();
     static native boolean registeredWalk();
     static native boolean cleanRegistered();
+    static native boolean emptyRegistration();
     static native int returnDestination();
     static native void setReceiveAvailable(boolean available);
     static native boolean receiveRequested();

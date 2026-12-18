@@ -131,12 +131,33 @@ struct Interval {
     std::uint32_t sequence=0;
     std::optional<ReturnMessage> previous,offer;
 };
-std::optional<ReturnMessage> checkpointOffer(const HandoffRecord& r,const Interval& interval,const NativeStartup& saved,std::string& error){
+std::optional<Bytes> readBounded(const std::string& path,std::size_t limit){
+    auto* f=std::fopen(path.c_str(),"rb");if(!f)return {};
+    Bytes data(limit);
+    const auto count=std::fread(data.data(),1,limit,f);
+    const bool ok=count>0&&std::fgetc(f)==EOF&&!std::ferror(f);
+    if(std::fclose(f)!=0||!ok)return {};
+    data.resize(count);return data;
+}
+std::optional<ReturnMessage> checkpointOffer(const std::string& root,const HandoffRecord& r,const Interval& interval,const NativeStartup& saved,std::string& error){
     auto supplement=pwx::host::encodeHgssTrainerCards(pwx::host::pendingHgssTrainerCards(saved.profile.walker.peer));
     if(interval.sequence==0){
         const auto doc=makeWalkReturnResult(*saved.session,saved.profile.walker,saved.profile.sessionFingerprint,error);
         const auto data=doc?parseWalkReturnResult(*doc):std::nullopt;
         if(!data)return {};
+        const auto p=folder(root,r.offer.walkId)+"/carried-rewards";
+        if(present(p)){
+            auto bytes=readBounded(p,8192);
+            auto carry=bytes?host::decodeHgssCarrySupplement(*bytes):std::nullopt;
+            if(!carry||!carry->occupiedCards.empty()||!saved.session->saveTag()||
+               saved.session->saveTag()->identity!=carry->parcel.previous.identity){
+                error="Carried walk rewards could not be verified.";return {};
+            }
+            carry->occupiedCards=host::pendingHgssTrainerCards(saved.profile.walker.peer);
+            auto complete=host::encodeHgssCarrySupplement(*carry);
+            if(!complete){error="Carried rewards exceed the return limit.";return {};}
+            supplement=std::move(*complete);
+        }
         return makeReturnOffer(r,ReturnResults{
             data->steps,data->watts,data->items,data->friendGifts,data->captures,false,std::move(supplement)});
     }
@@ -165,7 +186,7 @@ std::optional<Interval> interval(const std::string& root,const HandoffRecord& r,
         auto saved=readProfile(root,r,predSeq,error);
         if(!saved)return {};
         Interval predecessor{predSeq,predSeq?(*intervals)[predSeq-1].receipt:std::nullopt,pred.offer};
-        const auto expected=checkpointOffer(r,predecessor,*saved,error);
+        const auto expected=checkpointOffer(root,r,predecessor,*saved,error);
         if(!expected||encodeReturn(*expected)!=encodeReturn(pred.offer)){
             error="Committed return differs from its frozen checkpoint.";return {};
         }
@@ -175,7 +196,7 @@ std::optional<Interval> interval(const std::string& root,const HandoffRecord& r,
     if(out.offer){
         auto saved=readProfile(root,r,out.sequence,error);
         if(!saved)return {};
-        const auto expected=checkpointOffer(r,out,*saved,error);
+        const auto expected=checkpointOffer(root,r,out,*saved,error);
         if(!expected||encodeReturn(*expected)!=encodeReturn(*out.offer)){
             error="Frozen return differs from retained checkpoint.";return {};
         }
@@ -200,10 +221,69 @@ RemoteWalkerState state(const std::string& root,const HandoffFileStore& store,st
     if(active->sequence)return active->offer?RemoteWalkerState::RegisteredFrozen:RemoteWalkerState::Registered;
     return active->offer?RemoteWalkerState::Frozen:RemoteWalkerState::Active;
 }
+using namespace host;
+struct PriorReview {
+    std::optional<HandoffRecord> record;
+    std::optional<Interval> settled;
+    HgssReplacementReview review;
+};
+PriorReview reviewPrior(const std::string& root,const WalkSession& next){
+    if(!present(fallback(root)))return {{},{},{HgssReplacement::Clean,{},{}}};
+    std::string error;HandoffFileStore old(fallback(root),PairSide::Receiver);
+    if(!load(old,error,true)||!old.current()||state(root,old,error)!=RemoteWalkerState::Registered)
+        return {{},{},{HgssReplacement::Blocked,"Finish the previous transfer first.",{}}};
+    auto settled=interval(root,*old.current(),error);
+    auto profile=settled?readProfile(root,*old.current(),settled->sequence,error):nullptr;
+    if(!profile)return {{},{},{HgssReplacement::Blocked,error,{}}};
+    return {*old.current(),settled,reviewHgssReplacement(*profile->session,
+        profile->profile.walker,profile->profile.sessionFingerprint,next)};
+}
+std::optional<Bytes> replacementPlan(const std::string& root,const PriorReview& prior,std::string& error){
+    if(!prior.record||!prior.settled)return {};
+    auto profile=readProfile(root,*prior.record,prior.settled->sequence,error);
+    auto previous=profile?checkpointOffer(root,*prior.record,*prior.settled,*profile,error):std::nullopt;
+    auto wire=previous?encodeReturn(*previous):std::nullopt;
+    if(!wire)return {};
+    Bytes plan{static_cast<std::uint8_t>(prior.review.decision==HgssReplacement::Carry?'C':'D')};
+    plan.insert(plan.end(),wire->begin(),wire->end());return plan;
+}
+bool moveChain(const std::string& from,const std::string& to);
+bool finishReplacement(const std::string& root,const HandoffRecord& next,std::string& error){
+    if(!present(fallback(root)))return true;
+    auto session=parseWalkSession(next.offer.document,error);if(!session)return false;
+    auto prior=reviewPrior(root,*session);
+    if(!prior.record||prior.review.decision==HgssReplacement::Blocked){error=prior.review.message;return false;}
+    if(prior.review.decision!=HgssReplacement::Clean){
+        auto expected=replacementPlan(root,prior,error);
+        auto saved=expected?readFrame(folder(root,next.offer.walkId)+"/replacement",expected->size()):std::nullopt;
+        if(!expected||saved!=expected){error="The previous reward decision differs. Original files preserved.";return false;}
+    }
+    return moveChain(fallback(root),folder(root,prior.record->offer.walkId)+"/retired");
+}
+#ifndef PWX_NATIVE_WALKER_TEST
+bool approveIncoming(const std::string& root,const WalkSession& next,bool discard,std::string& error){
+    if(!next.transfer())return false;
+    const auto prior=reviewPrior(root,next);
+    if(prior.review.decision==HgssReplacement::Blocked||(prior.review.decision==HgssReplacement::Discard)!=discard)
+        return false;
+    if(prior.review.decision==HgssReplacement::Clean)return true;
+    auto plan=replacementPlan(root,prior,error);
+    const auto dir=folder(root,next.transfer()->walkId);
+    if(!plan||!directory(dir)||!persist(dir+"/replacement",*plan))return false;
+    if(prior.review.carry){
+        auto payload=encodeHgssCarrySupplement({{},*prior.review.carry});
+        if(!payload||!persist(dir+"/carried-rewards",*payload))return false;
+    }
+    return true;
+}
+#endif
 std::unique_ptr<HandoffFileStore> currentStore(const std::string& root,std::string& error){
     auto live=std::make_unique<HandoffFileStore>(chain(root),PairSide::Receiver);
     if(!load(*live,error,true))return {};
-    if(live->current()&&live->current()->phase!=HandoffPhase::WalkerCancelled)return live;
+    if(live->current()&&live->current()->phase!=HandoffPhase::WalkerCancelled){
+        if(live->current()->phase==HandoffPhase::WalkerActive&&!finishReplacement(root,*live->current(),error))return {};
+        return live;
+    }
     if(!present(fallback(root)))return live;
     auto old=std::make_unique<HandoffFileStore>(fallback(root),PairSide::Receiver);
     if(!load(*old,error,true)||!old->current()||state(root,*old,error)!=RemoteWalkerState::Registered){
@@ -230,13 +310,15 @@ std::unique_ptr<NativeStartup> openNativeRemoteWalker(const std::string& root,st
     const auto current=interval(root,r,error);
     return current?readProfile(root,r,current->sequence,error):nullptr;
 }
-bool suspendNativeRemoteRegistration(const std::string& root,std::string& error){
+bool suspendNativeRemoteRegistration(const std::string& root,std::string& error,bool reviewPending){
     error.clear();auto store=currentStore(root,error);if(!store)return false;
     const auto s=state(root,*store,error);
     if(s==RemoteWalkerState::Idle)return true;
     if(s!=RemoteWalkerState::Registered||!store->current()){error="Return the current stroll first.";return false;}
     auto profile=openNativeRemoteWalker(root,error);
-    if(!profile||!cleanEmptyInterval(*profile->session,profile->profile)){
+    if(!profile||profile->profile.walker.walkingPokemon||profile->profile.walker.companion.generated||
+       (!reviewPending&&(!cleanEmptyInterval(*profile->session,profile->profile)||
+        !host::pendingHgssTrainerCards(profile->profile.walker.peer).empty()))){
         error="Return the empty walk rewards before receiving another Pokemon.";return false;
     }
     if(present(fallback(root)))return true;
@@ -251,7 +333,8 @@ bool retireNativeRemoteFallback(const std::string& root,std::string& error){
     if(!load(old,error,true)||!old.current()||state(root,old,error)!=RemoteWalkerState::Registered)return false;
     const auto current=interval(root,*old.current(),error);
     auto profile=current?readProfile(root,*old.current(),current->sequence,error):nullptr;
-    if(!profile||!cleanEmptyInterval(*profile->session,profile->profile)){
+    if(!profile||!cleanEmptyInterval(*profile->session,profile->profile)||
+       !host::pendingHgssTrainerCards(profile->profile.walker.peer).empty()){
         error="Previous registration still has rewards.";return false;
     }
     const auto target=folder(root,old.current()->offer.walkId)+"/retired";
@@ -262,19 +345,34 @@ bool retireNativeRemoteFallback(const std::string& root,std::string& error){
 namespace {
 class Receiver final:public NativeWirelessTask{
 public:
-    Receiver(SecureLink& link,StrollHandoff& h): exchange_(link,PairSide::Receiver,h){}
+    Receiver(SecureLink& link,StrollHandoff& h,std::string root):
+        exchange_(link,PairSide::Receiver,h),root_(std::move(root)){}
     void tick(std::uint64_t now,std::uint32_t keys) override{
-        if(exchange_.state()==DepartureState::ReviewOffer&&(keys&KEY_A))exchange_.acceptOffer(now);
+        if(exchange_.state()==DepartureState::ReviewOffer&&(keys&(KEY_A|KEY_X))){
+            std::string error;auto next=exchange_.offeredSession(error);
+            if(next&&approveIncoming(root_,*next,(keys&KEY_X)!=0,error))exchange_.acceptOffer(now);
+        }
         exchange_.tick(now);
+        if(exchange_.state()!=DepartureState::ReviewOffer){review_.reset();return;}
+        if(review_)return;
+        std::string issue;auto next=exchange_.offeredSession(issue);
+        if(next)review_=reviewPrior(root_,*next).review;
     }
     std::vector<std::pair<std::string,std::uint32_t>> actions()const override{
-        return exchange_.state()==DepartureState::ReviewOffer?std::vector<std::pair<std::string,std::uint32_t>>{{"Accept Pokemon",KEY_A}}:std::vector<std::pair<std::string,std::uint32_t>>{};
+        if(exchange_.state()!=DepartureState::ReviewOffer||!review_)return {};
+        if(review_->decision==HgssReplacement::Blocked)return {};
+        if(review_->decision==HgssReplacement::Discard)return {{"Keep rewards",KEY_B},{"Discard rewards and switch",KEY_X}};
+        return {{"Accept Pokemon",KEY_A}};
     }
     std::string display()const override{
         switch(exchange_.state()){
         case DepartureState::ReviewOffer:{
             std::string e;auto s=exchange_.offeredSession(e);
-            if(s){const auto v=s->view();return "Receive "+std::string(v.companion.name)+"?\nTrainer: "+std::string(v.trainerName)+"\nRoute: "+std::string(v.route.name);}
+            if(s){
+                const auto v=s->view();
+                return "Receive "+std::string(v.companion.name)+"?\nTrainer: "+std::string(v.trainerName)+
+                    "\nRoute: "+std::string(v.route.name)+(!review_||review_->message.empty()?"":"\n"+review_->message);
+            }
             return "Invalid Pokemon offer. Press B to disconnect.";
         }
         case DepartureState::Aborted:return "The game device cancelled the departure.";
@@ -285,6 +383,8 @@ public:
     }
 private:
     DepartureExchange exchange_;
+    std::string root_;
+    std::optional<HgssReplacementReview> review_;
 };
 class ReturnSender final:public NativeWirelessTask{
 public:
@@ -322,7 +422,7 @@ private:
 }
 bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error){
     const auto selected=inspectNativeRemoteWalker(root,error);
-    if(selected==RemoteWalkerState::Registered&&!suspendNativeRemoteRegistration(root,error))return true;
+    if(selected==RemoteWalkerState::Registered&&!suspendNativeRemoteRegistration(root,error,true))return true;
     if(selected==RemoteWalkerState::Active||selected==RemoteWalkerState::Frozen||
        selected==RemoteWalkerState::RegisteredFrozen||selected==RemoteWalkerState::Error){
         if(error.empty())error="Return the current stroll first.";return true;
@@ -347,14 +447,14 @@ bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,st
                 if(!directory(old)||!persist(old+"/cancelled",Bytes{1}))return false;
             }
         }
-        if(r.phase==HandoffPhase::WalkerActive&&(!prepareProfile(root,r,idle)||!retireNativeRemoteFallback(root,error)))return false;
+        if(r.phase==HandoffPhase::WalkerActive&&!prepareProfile(root,r,idle))return false;
         return store.save(r);
     });
     if(store.current()&&!handoff.restore(*store.current())){
         error="Cannot restore the previous wireless handoff.";return true;
     }
     return runNativeWireless(ReceivePurpose::Walk,PairSide::Receiver,[&](SecureLink& link){
-        return std::make_unique<Receiver>(link,handoff);
+        return std::make_unique<Receiver>(link,handoff,root);
     });
 }
 bool returnNativeRemoteWalk(const std::string& root,std::string& error){
@@ -368,7 +468,7 @@ bool returnNativeRemoteWalk(const std::string& root,std::string& error){
     if(!current)return true;
     auto saved=readProfile(root,r,current->sequence,error);
     if(!saved)return true;
-    auto offer=current->offer?current->offer:checkpointOffer(r,*current,*saved,error);
+    auto offer=current->offer?current->offer:checkpointOffer(root,r,*current,*saved,error);
     if(!offer){error="Cannot verify return checkpoint. Files preserved.";return true;}
     return runNativeWireless(ReceivePurpose::Return,PairSide::Sender,[&](SecureLink& link){
         return std::make_unique<ReturnSender>(link,root,r,*offer);

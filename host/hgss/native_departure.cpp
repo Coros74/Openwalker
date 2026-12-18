@@ -43,9 +43,22 @@ bool sameSelection(const WalkSession& session,const SavePreview& preview,const H
     if(session.catalog()!="hgss"||session.routeId()!=std::to_string(recipe.course)||
        view.trainerName!=preview.trainerName||!view.walkingPokemon||!sameCreature(view.companion,encounter(c))||
        view.friendship!=c.friendship||view.noSleep!=recipe.remote->noSleep||!sameRoute(view.route,route->route()))return false;
+    if(session.saveTag()){
+        auto tag=makeHgssSaveTag(staged.binding);
+        if(!tag||tag->identity!=session.saveTag()->identity||
+           tag->departureCounter!=session.saveTag()->departureCounter)return false;
+    }
     for(unsigned i=0;i<3;++i)if(!sameCreature(view.encounters[i],entries[i]))return false;
     return true;
 }
+}
+std::optional<WalkSaveTag> makeHgssSaveTag(const HgssWalkBinding& binding){
+    constexpr std::string_view domain="OpenWalker HGSS registration v1";
+    std::vector<std::uint8_t> bytes(domain.begin(),domain.end());
+    bytes.insert(bytes.end(),binding.trainerIdentity.begin(),binding.trainerIdentity.end());
+    auto digest=transport::handoffSha256(bytes.data(),bytes.size());
+    if(!digest)return {};
+    return WalkSaveTag{std::move(*digest),binding.departureCounter};
 }
 std::optional<NativeDeparture> prepareNativeDeparture(const std::string& sourcePath,const std::string& journalRoot,
     const std::string& backupDirectory,const Bytes& reviewed,const NativeDepartureOptions& options,std::string& error){
@@ -70,6 +83,8 @@ std::optional<NativeDeparture> prepareNativeDeparture(const std::string& sourceP
         static_cast<std::uint8_t>(c.friendship),course->route(),entries,routeArt,&options.creatureArt);
     if(document.empty()||!appendSessionTrainerRecords(document,snapshotHgssTrainerRecords(reviewed.data(),reviewed.size()))){error="Invalid selected session, trainer records or supplied artwork.";return std::nullopt;}
     document.insert(document.size()-1,",\"transfer\":{\"schema\":1,\"walk_id\":\""+*id+"\",\"departure_sha256\":\""+*hash+"\"}");
+    auto tag=makeHgssSaveTag(staged->binding);
+    if(!tag||!appendWalkSaveTag(document,*tag)){error="Could not set save registration tag.";return {};}
     if(options.noSleep)document.insert(document.size()-1,",\"walk_rules\":{\"schema\":1,\"no_sleep\":true}");
     auto session=parseWalkSession(document,error);
     auto documentHash=handoffSha256(reinterpret_cast<const std::uint8_t*>(document.data()),document.size());

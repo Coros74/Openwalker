@@ -19,8 +19,13 @@ struct HgssRecoveryRecipe { HgssWalkBinding binding; };
 struct HgssReturnRecipe { HgssWalkBinding binding; HgssRewards rewards; };
 struct HgssEmptyReturnRecipe { HgssWalkBinding priorBinding; HgssEmptyRewards rewards; };
 struct HgssCombinedReturnRecipe { HgssReturnRecipe occupied; HgssCarriedRewards carry; };
+struct HgssPortableReturnRecipe {
+    HgssReturnRecipe occupied;
+    WalkSaveTag tag;
+    std::vector<std::uint8_t> supplement;
+};
 // Append only: existing on-disk recipe tags must not change.
-using HgssRecipe=std::variant<HgssDepartureRecipe,HgssRecoveryRecipe,HgssReturnRecipe,HgssEmptyReturnRecipe,HgssCombinedReturnRecipe>;
+using HgssRecipe=std::variant<HgssDepartureRecipe,HgssRecoveryRecipe,HgssReturnRecipe,HgssEmptyReturnRecipe,HgssCombinedReturnRecipe,HgssPortableReturnRecipe>;
 struct HgssTransaction {
     std::string id, sourcePath, journalRoot;
 };

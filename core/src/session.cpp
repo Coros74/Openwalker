@@ -333,6 +333,17 @@ std::unique_ptr<WalkSession> parseWalkSession(std::string_view json,std::string&
             return fail("invalid activated walk binding");
         session->transfer_=std::move(binding);
     }
+    if(const auto* tag=root.at("save_tag")){
+        std::uint32_t version=0;
+        WalkSaveTag binding;
+        if(session->catalog_!="hgss"||tag->kind!=Json::Kind::Object||tag->obj.size()!=3||
+           !number(tag->at("schema"),version)||version!=1||
+           !hexToken(tag->at("identity"),binding.identity,64)||
+           binding.identity.find_first_not_of('0')==std::string::npos||
+           !number(tag->at("departure_counter"),binding.departureCounter))
+            return fail("invalid save registration tag");
+        session->saveTag_=std::move(binding);
+    }
     if(const auto* rules=root.at("walk_rules")) {
         std::uint32_t version=0;
         if(!session->transfer_ || rules->kind!=Json::Kind::Object || rules->obj.size()!=2 ||
@@ -471,6 +482,15 @@ std::string makeSelectedSessionJson(std::string_view catalog,std::string_view ro
     s+=',';field(s,"friendship",friendship);s+="}}";
     return s;
 }
+bool appendWalkSaveTag(std::string& document,const WalkSaveTag& tag){
+    if(document.empty()||document.back()!='}'||tag.identity.size()!=64||
+       tag.identity.find_first_not_of("0123456789abcdef")!=std::string::npos||
+       tag.identity.find_first_not_of('0')==std::string::npos)return false;
+    const auto suffix=",\"save_tag\":{\"schema\":1,\"identity\":\""+tag.identity+
+        "\",\"departure_counter\":"+std::to_string(tag.departureCounter)+"}";
+    if(document.size()+suffix.size()>kMaxSessionBytes)return false;
+    document.insert(document.size()-1,suffix);return true;
+}
 bool appendSessionTrainerRecords(std::string& document,const PeerExtensions& records){
     if(!records.valid())return false;
     if(!records.count)return true;
@@ -521,6 +541,9 @@ std::optional<EmptyWalkStart> startEmptyWalk(const WalkSession& completed,
     field(document,"species_namespace",completed.speciesNamespace());
     if(v.noSleep)document+=",\"empty_walk_rules\":{\"schema\":1,\"no_sleep\":true}";
     document+='}';
+    if(completed.saveTag()&&!appendWalkSaveTag(document,*completed.saveTag())){
+        error="Unable to retain save registration tag.";return {};
+    }
     auto empty=parseWalkSession(document,error);
     if(!empty)return {};
     WalkerCheckpoint next{};

@@ -76,7 +76,7 @@ int main(int argc,char** argv){
     check(!suspendNativeRemoteRegistration(root,e),"pending rewards prevent replacement");
     auto current=interval(root,*device.record(),e);
     check(current&&current->sequence==1&&!current->offer,"new interval identity");
-    auto result=checkpointOffer(*device.record(),*current,*empty,e);
+    auto result=checkpointOffer(root,*device.record(),*current,*empty,e);
     check(result&&result->results.steps==200&&!result->results.joined,"no-join return uses only new steps");
     ReturnFileHistory history(returnDirectory(root,*device.record()),PairSide::Receiver);
     check(history.remember(*device.record(),*result,e),"freeze registered result");
@@ -100,7 +100,7 @@ int main(int argc,char** argv){
     check(reopened&&reopened->profile.walker.companion.generated&&reopened->profile.walker.walkingPokemon,
         "wild companion survives restart");
     current=interval(root,*device.record(),e);
-    auto joinedOffer=checkpointOffer(*device.record(),*current,*reopened,e);
+    auto joinedOffer=checkpointOffer(root,*device.record(),*current,*reopened,e);
     check(joinedOffer&&joinedOffer->results.joined&&joinedOffer->results.steps==300,"wild companion distinct from catches");
     check(history.remember(*device.record(),*joinedOffer,e),"freeze joined companion");
     const auto joinedReceipt=makeEmptyReturnReceipt(*host.record(),*emptyReceipt,*joinedOffer,[](auto&){return true;});

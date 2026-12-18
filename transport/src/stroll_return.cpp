@@ -6,7 +6,12 @@ namespace pwx::transport {
 namespace {
 using Bytes=std::vector<std::uint8_t>;
 constexpr std::size_t proofOffset=kReturnFrameSize-32;
-constexpr std::array<std::uint8_t,4> magic{{'O','W','R','1'}},emptyMagic{{'O','W','R','2'}},extendedMagic{{'O','W','R','3'}};
+constexpr std::array<std::uint8_t,4> magic{{'O','W','R','1'}},emptyMagic{{'O','W','R','2'}},extendedMagic{{'O','W','R','3'}}, carryMagic{{'O','W','R','4'}};
+constexpr std::array<std::uint8_t,4> carrySupplement{{'H','G','C','1'}};
+bool carries(const Bytes& b){return b.size()>=4&&std::equal(carrySupplement.begin(),carrySupplement.end(),b.begin());}
+bool hasSupplement(const std::uint8_t* b){
+    return std::equal(extendedMagic.begin(),extendedMagic.end(),b)||std::equal(carryMagic.begin(),carryMagic.end(),b);
+}
 bool token(std::string_view s){
     return s.size()==32&&s.find_first_not_of("0123456789abcdef")==std::string_view::npos&&
         s.find_first_not_of('0')!=std::string_view::npos;
@@ -75,13 +80,13 @@ bool timeout(std::uint64_t now,std::uint64_t since){return now<since||now-since>
 std::optional<Bytes> encodeReturn(const ReturnMessage& m){
     const auto& r=m.results;
     if(!token(m.walkId)||(m.kind!=ReturnKind::Results&&m.kind!=ReturnKind::Committed)||
-        r.steps>9999999||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||r.supplement.size()>kReturnSupplementLimit||
-        (!m.emptySequence&&r.joined)||(m.emptySequence&&!r.joined&&!r.captures.empty())||
+        r.steps>9999999||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||r.supplement.size()>(carries(r.supplement)?kReturnSupplementLimit:4096)||
+        (!m.emptySequence&&r.joined)||(m.emptySequence&&((!r.joined&&!r.captures.empty())||carries(r.supplement)))||
         std::any_of(r.items.begin(),r.items.end(),[](unsigned i){return i>65535;})||
         std::any_of(r.friendGifts.begin(),r.friendGifts.end(),[](unsigned i){return i>65535;})||
         std::any_of(r.captures.begin(),r.captures.end(),[](unsigned i){return i>2;}))return {};
     Bytes b(kReturnFrameSize);
-    const auto& version=!r.supplement.empty()?extendedMagic:m.emptySequence?emptyMagic:magic;
+    const auto& version=!r.supplement.empty()?(carries(r.supplement)?carryMagic:extendedMagic):m.emptySequence?emptyMagic:magic;
     std::copy(version.begin(),version.end(),b.begin());
     b[4]=static_cast<std::uint8_t>(m.kind);
     b[5]=static_cast<std::uint8_t>(r.items.size());b[6]=static_cast<std::uint8_t>(r.friendGifts.size());
@@ -109,7 +114,7 @@ std::optional<Bytes> encodeReturn(const ReturnMessage& m){
 }
 std::optional<ReturnMessage> decodeReturn(const std::uint8_t* b,std::size_t n){
     if(!b||n<kReturnFrameSize||n>kReturnWireLimit||b[5]>3||b[6]>10)return {};
-    const bool extended=std::equal(extendedMagic.begin(),extendedMagic.end(),b);
+    const bool extended=hasSupplement(b);
     const bool empty=std::equal(emptyMagic.begin(),emptyMagic.end(),b);
     if(!(extended||empty||std::equal(magic.begin(),magic.end(),b))||(b[7]&0x7f)>3)return {};
     ReturnMessage m;
@@ -216,7 +221,7 @@ std::optional<ReturnMessage> ReturnChannel::tick(std::uint64_t now){
     if(!used_)started_=now;
     used_+=io.count;
     if(used_!=expected_)return {};
-    if(expected_==kReturnFrameSize&&std::equal(extendedMagic.begin(),extendedMagic.end(),in_.begin())){
+    if(expected_==kReturnFrameSize&&hasSupplement(in_.data())){
         expected_+=2;return {};
     }
     if(expected_==kReturnFrameSize+2){

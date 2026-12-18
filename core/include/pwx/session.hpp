@@ -19,6 +19,8 @@ struct WalkTransferBinding {
 
 // Owned, immutable, validated content for one walk. A view borrows this
 // object's storage; keep it alive for the entire WalkerGame lifetime.
+struct WalkSaveTag { std::string identity; std::uint32_t departureCounter=0; };
+
 struct LocalWalkRules {bool noSleep=false,uncappedXp=false,walkingFriendship=false;};
 
 class WalkSession {
@@ -32,6 +34,7 @@ public:
     std::uint64_t fingerprint() const noexcept { return fingerprint_; }
     std::string_view document() const noexcept { return document_; }
     const std::optional<WalkTransferBinding>& transfer() const noexcept { return transfer_; }
+    const std::optional<WalkSaveTag>& saveTag() const noexcept { return saveTag_; }
     const PeerExtensions& trainerRecords() const noexcept {return trainerRecords_;}
     LocalWalkRules localRules() const noexcept { return localRules_; }
 private:
@@ -47,6 +50,7 @@ private:
     std::string document_,catalog_,speciesNamespace_,routeId_,routeName_,trainer_,companionName_;
     std::uint64_t fingerprint_=0;
     std::optional<WalkTransferBinding> transfer_;
+    std::optional<WalkSaveTag> saveTag_;
     bool hasCompanion_=false,hasRouteArt_=false,noSleep_=false;
     LocalWalkRules localRules_{};
     PeerExtensions trainerRecords_;
@@ -110,6 +114,9 @@ struct EmptyWalkReturnData {
 };
 std::optional<EmptyWalkReturnData> emptyWalkReturnData(const WalkSession& session,
     const WalkerCheckpoint& checkpoint,std::uint64_t fingerprint,std::string& error);
+
+// Append the optional opaque HGSS registration tag and carryover capability.
+bool appendWalkSaveTag(std::string& document,const WalkSaveTag& tag);
 
 // Append the bounded optional peer records to a freshly built session.
 bool appendSessionTrainerRecords(std::string& document,const PeerExtensions& records);

@@ -96,6 +96,13 @@ final class LocalWalkJournal {
     static JSONObject binding(String id,String departed)throws Exception{
         return new JSONObject().put("schema",1).put("walk_id",id).put("departure_sha256",departed);
     }
+    static JSONObject saveTag(byte[] binding)throws Exception{
+        if(binding.length!=187)throw new IOException("Invalid save registration binding.");
+        byte[] domain="OpenWalker HGSS registration v1".getBytes(StandardCharsets.US_ASCII);
+        return new JSONObject().put("schema",1).put("identity",hash(join(domain,Arrays.copyOf(binding,23))))
+            .put("departure_counter",Integer.toUnsignedLong(ByteBuffer.wrap(binding,183,4)
+                    .order(ByteOrder.LITTLE_ENDIAN).getInt()));
+    }
     static final class Replacement {
         final String marker,raw,digest;
         final byte[] binding;
@@ -156,6 +163,7 @@ final class LocalWalkJournal {
         String id=hexBytes(random(16)),key=hexBytes(random(32)),before=hash(snapshot),after=hash(prepared[0]);
         LocalImagePlan plan=new LocalImagePlan(snapshot,prepared[0]);
         session.put("transfer",binding(id,after));
+        session.put("save_tag",saveTag(prepared[1]));
         if(noSleep)session.put("walk_rules",new JSONObject().put("schema",1).put("no_sleep",true));
         byte[] document=session.toString().getBytes(StandardCharsets.UTF_8);
         if(!NativeSaveTransaction.validSession(document))throw new IOException("The selected walk session is invalid.");
@@ -293,11 +301,11 @@ final class LocalWalkJournal {
             !id().equals(result.getString("walk_id"))||!record.getString("departed").equals(result.getString("departure_sha256")))
             throw new IOException("Return result does not match the active local walk.");
     }
-    static final int RESULT_LIMIT=10240;
+    static final int RESULT_LIMIT=18432;
     static byte[] returnSupplement(JSONObject data)throws Exception{
         if(!data.has("supplement"))return null;
         String hex=data.getString("supplement");
-        if(hex.length()>8192||(hex.length()&1)!=0||!hex.matches("[0-9a-f]+"))
+        if(hex.length()>16384||(hex.length()&1)!=0||!hex.matches("[0-9a-f]+"))
             throw new IOException("Invalid optional return data.");
         return unhex(hex);
     }
@@ -378,7 +386,20 @@ final class LocalWalkJournal {
         int walkWatts=result.getInt("watts");
         int year=now.get(Calendar.YEAR),month=now.get(Calendar.MONTH)+1,day=now.get(Calendar.DAY_OF_MONTH);
         byte[] after;
-        if(record.has("carry_result")){
+        byte[] supplement=returnSupplement(result);
+        boolean portable=supplement!=null&&supplement.length>=4&&supplement[0]=='H'&&
+            supplement[1]=='G'&&supplement[2]=='C'&&supplement[3]=='1';
+        JSONObject selected=new JSONObject(new String(session(),StandardCharsets.UTF_8));
+        if(portable){
+            byte[] activeBinding=bindingBytes();
+            String expected=saveTag(activeBinding).getString("identity");
+            JSONObject tag=selected.optJSONObject("save_tag");
+            if(!hosted||record.has("carry_result")||tag==null||!expected.equals(tag.optString("identity")))
+                throw new IOException("The carried rewards do not match this transfer.");
+            after=NativeSaveTransaction.stagePortableReturn(before,activeBinding,steps,walkWatts,
+                items,gifts,captures,record.getBoolean("uncapped"),rolls,record.getInt("seed"),nature,
+                year,month,day,summary,supplement,expected);
+        }else if(record.has("carry_result")){
             JSONObject previous=new JSONObject(new String(verified("carry-result.json",
                 record.getString("carry_result"),RESULT_LIMIT),StandardCharsets.UTF_8));
             byte[] binding=verified("carry-binding.bin",record.getString("carry_binding"),187);
@@ -393,7 +414,6 @@ final class LocalWalkJournal {
                 items,gifts,captures,record.getBoolean("uncapped"),rolls,record.getInt("seed"),nature,
                 year,month,day,summary,returnSupplement(result));
         }
-        JSONObject selected=new JSONObject(new String(session(),StandardCharsets.UTF_8));
         ReturnReview review=new ReturnReview(target,id(),new LocalImagePlan(before,after),summary,items,gifts,captures,steps,walkWatts,selected);
         review.frozenResult=json;return review;
         }

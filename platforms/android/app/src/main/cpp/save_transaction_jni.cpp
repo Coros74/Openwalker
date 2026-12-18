@@ -100,19 +100,30 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_recov
 }
 static jbyteArray stageOccupied(JNIEnv* env,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
-    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement,const HgssCarriedRewards* carry){
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement,const HgssCarriedRewards* carry,jstring verifiedTag=nullptr){
     try{
         if(steps<0||watts<0||rolls< -1||seed<0||year<0||month<0||day<0)throw std::runtime_error("Invalid reward parameters.");
         auto input=bytes(env,source,kHgssSaveSize);auto b=decode(bytes(env,binding,bindingBytes));
         HgssRewards r{};r.steps=steps;r.watts=watts;r.items=integers(env,items,3);r.friendGifts=integers(env,gifts,10);
-        if(supplement)r.trainerCards=decodeHgssTrainerCards(bytes(env,supplement,4096,false));
+        const auto payload=supplement?bytes(env,supplement,verifiedTag?8192:4096,false):Bytes{};
+        auto portable=decodeHgssCarrySupplement(payload);
+        if(isHgssCarrySupplement(payload)&&(!portable||!verifiedTag||carry))
+            throw std::runtime_error("The carried rewards could not be authenticated.");
+        r.trainerCards=portable?portable->occupiedCards:decodeHgssTrainerCards(payload);
         r.captures=integers(env,captures,3);r.uncappedXp=uncapped;
         if(rolls>=0)r.friendshipRolls=static_cast<unsigned>(rolls);
         r.encounterSeed=seed;r.year=year;r.month=month;r.day=day;
         auto draws=integers(env,nature,3);
         if(draws.size()!=3)throw std::runtime_error("Missing host nature draws.");
         std::copy(draws.begin(),draws.end(),r.natureStarts.begin());
-        std::string why;auto result=carry?stageHgssCombinedReturn(input.data(),input.size(),b,r,*carry,why):
+        WalkSaveTag tag;
+        if(portable){
+            const char* raw=env->GetStringUTFChars(verifiedTag,nullptr);
+            if(!raw)throw std::runtime_error("Could not identify the save.");
+            tag={raw,b.departureCounter};env->ReleaseStringUTFChars(verifiedTag,raw);
+        }
+        std::string why;auto result=portable?stageHgssPortableReturn(input.data(),input.size(),b,r,portable->parcel,tag,why):
+            carry?stageHgssCombinedReturn(input.data(),input.size(),b,r,*carry,why):
             stageHgssReturn(input.data(),input.size(),b,r,why);
         if(!result)throw std::runtime_error(why);
         if(summary){
@@ -130,6 +141,12 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
     jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement){
     return stageOccupied(env,source,binding,steps,watts,items,gifts,captures,
         uncapped,rolls,seed,nature,year,month,day,summary,supplement,nullptr);
+}
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stagePortableReturn(JNIEnv* env,jclass,
+    jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement,jstring tag){
+    return stageOccupied(env,source,binding,steps,watts,items,gifts,captures,
+        uncapped,rolls,seed,nature,year,month,day,summary,supplement,nullptr,tag);
 }
 JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturnWithCarry(JNIEnv* env,jclass,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,

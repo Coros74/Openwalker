@@ -3,6 +3,7 @@
 #include <mutex>
 #include <vector>
 #include "local_profile.hpp"
+#include "pwx/host/save_preview.hpp"
 
 namespace ow::wifi {
 using namespace pwx::transport;
@@ -36,7 +37,9 @@ std::string profileBase(const std::string& root,const HandoffRecord&,std::uint32
 std::string returnDirectory(const std::string& root,const HandoffRecord&);
 std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Saved&,std::string& error);
 bool completeReturn(const std::string& root,const Saved&,const ReturnMessage&,std::string& error);
-bool suspendRegistration(const std::string& root,std::string& error);
+bool suspendRegistration(const std::string& root,std::string& error,bool reviewPending=false);
+pwx::host::HgssReplacementReview reviewIncoming(const std::string& root,const pwx::WalkSession& next);
+bool approveIncoming(const std::string& root,const pwx::WalkSession& next,bool discard,std::string& error);
 bool retireFallback(const std::string& root,std::string& error);
 bool prepareActivation(const std::string& root,const HandoffRecord&,std::string& error);
 bool retire(const std::string& root,const std::string& id);

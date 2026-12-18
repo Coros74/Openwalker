@@ -847,8 +847,78 @@ std::vector<HgssTrainerCard> decodeHgssTrainerCards(const std::vector<std::uint8
     return cards;
 }
 
-std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t size,
-    const HgssWalkBinding& b,const HgssRewards& r,std::string& error){
+namespace {
+bool carryValid(const HgssCarryParcel& carry){
+    const auto& r=carry.rewards;
+    return carry.previous.identity.size()==64&&
+        carry.previous.identity.find_first_not_of("0123456789abcdef")==std::string::npos&&
+        carry.previous.identity.find_first_not_of('0')!=std::string::npos&&hgss::course(carry.course)&&
+        r.steps<=counterCap&&r.watts<=9999&&r.items.size()<=3&&r.friendGifts.size()<=10&&
+        r.captures.empty()&&!r.uncappedXp&&!r.friendshipRolls&&r.trainerCards.size()<=kHgssTrainerHouseLimit;
+}
+bool sameSaveTag(const WalkSaveTag& next,const HgssCarryParcel& carry){
+    const auto age=std::uint32_t(next.departureCounter-carry.previous.departureCounter);
+    return next.identity==carry.previous.identity&&age>=2&&age<0x80000000u;
+}
+constexpr std::array<std::uint8_t,4> carryType{'H','G','C','1'};
+}
+bool isHgssCarrySupplement(const std::vector<std::uint8_t>& data){
+    return data.size()>=carryType.size()&&std::equal(carryType.begin(),carryType.end(),data.begin());
+}
+std::optional<std::vector<std::uint8_t>> encodeHgssCarrySupplement(const HgssCarrySupplement& data){
+    const auto& c=data.parcel;const auto& r=c.rewards;
+    if(!carryValid(c)||data.occupiedCards.size()>kHgssTrainerHouseLimit)return {};
+    std::vector<std::uint8_t> out(carryType.begin(),carryType.end());
+    const auto put=[&](std::uint32_t n,unsigned size){
+        while(size){--size;out.push_back(static_cast<std::uint8_t>(n>>(8*size)));}
+    };
+    const auto hex=[](char a){return a<='9'?a-'0':a-'a'+10;};
+    for(std::size_t i=0;i<64;i+=2)put(16*hex(c.previous.identity[i])+hex(c.previous.identity[i+1]),1);
+    put(c.previous.departureCounter,4);put(c.course,1);put(r.steps,4);put(r.watts,2);
+    const auto inventory=[&](const std::vector<unsigned>& items){
+        put(static_cast<std::uint32_t>(items.size()),1);
+        for(auto n:items){if(!n||n>65535)return false;put(n,2);}
+        return true;
+    };
+    if(!inventory(r.items)||!inventory(r.friendGifts))return {};
+    const auto cards=[&](const auto& records){
+        put(static_cast<std::uint32_t>(records.size()),1);
+        for(const auto& card:records)out.insert(out.end(),card.begin(),card.end());
+    };
+    cards(data.occupiedCards);cards(r.trainerCards);
+    return out;
+}
+std::optional<HgssCarrySupplement> decodeHgssCarrySupplement(const std::vector<std::uint8_t>& data){
+    if(data.size()<51||data.size()>8192||!isHgssCarrySupplement(data))return {};
+    std::size_t pos=4;
+    const auto get=[&](unsigned size){
+        if(size>data.size()-pos)throw std::runtime_error("Truncated carryover parcel.");
+        std::uint32_t n=0;while(size--){n=(n<<8)|data[pos++];}return n;
+    };
+    try{
+        HgssCarrySupplement out;auto& p=out.parcel;auto& r=p.rewards;
+        constexpr char hex[]="0123456789abcdef";
+        for(unsigned i=0;i<32;++i){const auto b=get(1);p.previous.identity+=hex[b>>4];p.previous.identity+=hex[b&15];}
+        p.previous.departureCounter=get(4);p.course=get(1);r.steps=get(4);r.watts=get(2);
+        const auto inventory=[&](auto& target,unsigned cap){
+            const auto n=get(1);if(n>cap)throw std::runtime_error("Carryover inventory exceeds limit.");
+            for(unsigned i=0;i<n;++i)target.push_back(get(2));
+        };
+        inventory(r.items,3);inventory(r.friendGifts,10);
+        const auto cards=[&](auto& target){
+            const auto n=get(1);if(n>kHgssTrainerHouseLimit)throw std::runtime_error("Carryover trainer records exceed limit.");
+            target.resize(n);for(auto& card:target)for(auto& b:card)b=static_cast<std::uint8_t>(get(1));
+        };
+        cards(out.occupiedCards);cards(r.trainerCards);
+        const auto canonical=encodeHgssCarrySupplement(out);
+        if(!canonical||*canonical!=data)return {};
+        return out;
+    }catch(const std::exception&){return {};}
+}
+
+static std::optional<HgssReturn> stageOccupied(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& b,const HgssRewards& r,const HgssCarryParcel* carry,
+    const WalkSaveTag* tag,std::string& error){
     try{
         error.clear();auto input=checkedImage(bytes,size);validateBinding(input,b);
         if(r.steps>counterCap||r.watts>9999||r.items.size()>3||r.friendGifts.size()>10||r.captures.size()>3||
@@ -868,7 +938,19 @@ std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t 
             if(!existing.insert(raw).second)throw std::runtime_error("Captured record would duplicate existing Pokémon; walk remains active.");
             registerCapture(pending.general,raw);
         }
-        applyBag(pending.general,*chosen,r);applyProgress(pending.general,r);
+        if(carry){
+            if(!tag||tag->departureCounter!=b.departureCounter||!carryValid(*carry)||!sameSaveTag(*tag,*carry)||
+                std::find(input.preview.unlockedRoutes.begin(),input.preview.unlockedRoutes.end(),carry->course)==input.preview.unlockedRoutes.end())
+                throw std::runtime_error("Carryover belongs to a different or stale game save.");
+            applyBag(pending.general,*hgss::course(carry->course),carry->rewards);
+            auto progress=carry->rewards;
+            progress.steps=std::min(counterCap,progress.steps+r.steps);
+            progress.watts+=r.watts;
+            applyProgress(pending.general,progress);
+            applyTrainerHouse(pending.general,carry->rewards.trainerCards);
+        }
+        applyBag(pending.general,*chosen,r);
+        if(!carry)applyProgress(pending.general,r);
         applyTrainerHouse(pending.general,r.trainerCards);
         put16(pending.general.data()+walker,b.priorState);put16(pending.general.data()+walker+2,b.priorBox);
         std::fill_n(pending.general.data()+outgoing,pk4Size,0);put16(pending.general.data()+courseOffset,b.priorCourse);
@@ -892,6 +974,15 @@ std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t 
     }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
 }
 
+std::optional<HgssReturn> stageHgssReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,const HgssRewards& rewards,std::string& error){
+    return stageOccupied(bytes,size,binding,rewards,nullptr,nullptr,error);
+}
+std::optional<HgssReturn> stageHgssPortableReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,const HgssRewards& rewards,const HgssCarryParcel& carry,
+    const WalkSaveTag& verifiedNewTag,std::string& error){
+    return stageOccupied(bytes,size,binding,rewards,&carry,&verifiedNewTag,error);
+}
 std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::size_t size,
     const HgssWalkBinding& prior,const HgssEmptyRewards& empty,std::string& error){
     try{
@@ -973,6 +1064,36 @@ std::optional<HgssReturn> stageHgssCombinedReturn(const std::uint8_t* bytes,std:
         ordinary->wattsAdded+=empty->wattsAdded;
         return ordinary;
     }catch(const std::exception& ex){error=ex.what();return {};}
+}
+
+HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerCheckpoint& checkpoint,
+    std::uint64_t fingerprint,const WalkSession& next){
+    std::string error;
+    auto result=emptyWalkReturnData(old,checkpoint,fingerprint,error);
+    if(!result||result->joined||checkpoint.walkingPokemon||!result->captures.empty())
+        return {HgssReplacement::Blocked,"Return the current Pokemon first.",{}};
+    auto cards=pendingHgssTrainerCards(checkpoint.peer);
+    if(!result->steps&&!result->watts&&result->items.empty()&&result->friendGifts.empty()&&cards.empty())
+        return {HgssReplacement::Clean,{},{}};
+    std::string summary=std::to_string(result->steps)+" steps, "+std::to_string(result->watts)+" Watts, "+
+        std::to_string(result->items.size())+" items, "+std::to_string(result->friendGifts.size())+" gifts, "+
+        std::to_string(cards.size())+" trainer records.";
+    if(!old.saveTag()||!next.saveTag()||old.saveTag()->identity!=next.saveTag()->identity)
+        return {HgssReplacement::Discard,"The pending rewards belong to the previous save. "+summary,{}};
+    const auto age=std::uint32_t(next.saveTag()->departureCounter-old.saveTag()->departureCounter);
+    if(age<2||age>=0x80000000u)
+        return {HgssReplacement::Blocked,"This save is too old for the pending walk rewards.",{}};
+    unsigned course=0;
+    if(old.routeId().empty()||old.routeId().size()>2||
+       std::any_of(old.routeId().begin(),old.routeId().end(),[](char c){return c<'0'||c>'9';}))
+        return {HgssReplacement::Blocked,"The previous route cannot be identified.",{}};
+    for(char c:old.routeId())course=course*10+static_cast<unsigned>(c-'0');
+    if(!hgss::course(course))return {HgssReplacement::Blocked,"The previous route is unsupported.",{}};
+    HgssCarryParcel carry{*old.saveTag(),course,{}};
+    carry.rewards.steps=result->steps;carry.rewards.watts=result->watts;
+    carry.rewards.items=std::move(result->items);carry.rewards.friendGifts=std::move(result->friendGifts);
+    carry.rewards.trainerCards=std::move(cards);
+    return {HgssReplacement::Carry,"Your unclaimed rewards will come back with this stroll. "+summary,std::move(carry)};
 }
 
 }

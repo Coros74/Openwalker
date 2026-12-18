@@ -11,7 +11,7 @@ bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,st
 bool returnNativeRemoteWalk(const std::string& root,std::string& error);
 // Before a clean registered walker is replaced, retain the previous
 // pairing in a fallback chain; abandon it only after another activation.
-bool suspendNativeRemoteRegistration(const std::string& root,std::string& error);
+bool suspendNativeRemoteRegistration(const std::string& root,std::string& error,bool reviewPending=false);
 bool retireNativeRemoteFallback(const std::string& root,std::string& error);
 bool nativeRemoteFallbackPresent(const std::string& root);
 }

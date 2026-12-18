@@ -370,6 +370,9 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_activeWalk(JNIEn
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_registeredWalk(JNIEnv*,jclass){
     return ready()&&runtime->registered;
 }
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_emptyRegistration(JNIEnv*,jclass){
+    return ready()&&runtime->registered&&!runtime->game->walkingPokemon()&&!runtime->game->captures().count();
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_cleanRegistered(JNIEnv*,jclass){
     return ready()&&runtime->registered&&!runtime->game->walkingPokemon()&&
         !runtime->game->walkState().totalSteps&&!runtime->game->walkState().watts&&
@@ -400,8 +403,7 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_launchWalker(JNI
 }
 JNIEXPORT void JNICALL Java_org_openwalker_app_NativeWalker_setReceiveAvailable(JNIEnv*,jclass,jboolean available) {
     if(ready())runtime->game->setReceiveAvailable(available==JNI_TRUE&&(!runtime->session||
-        (runtime->registered&&!runtime->game->walkingPokemon()&&!runtime->game->walkState().totalSteps&&
-         !runtime->game->walkState().watts&&!runtime->game->inventory().count()&&!runtime->game->captures().count()&&!runtime->game->peers().giftCount())));
+        (runtime->registered&&!runtime->game->walkingPokemon()&&!runtime->game->captures().count())));
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_receiveRequested(JNIEnv*,jclass) {
     return ready()&&runtime->game->receiveRequested();

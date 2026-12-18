@@ -450,7 +450,8 @@ int main() {
             !game->inventory().count()&&!game->captures().count()&&!game->peers().giftCount();
     };
     const auto setReceiveAvailable=[&]{
-        bool allowed=(startup->unregistered()||cleanRegistered())&&!frozenTransfer();
+        const bool remoteEmpty=remote==RemoteWalkerState::Registered&&!game->walkingPokemon();
+        bool allowed=(startup->unregistered()||cleanRegistered()||remoteEmpty)&&!frozenTransfer();
 #if PWX_WITH_HGSS_DEMO
         allowed=allowed&&(!local.busy()||cleanRegistered());
 #endif
@@ -563,8 +564,9 @@ int main() {
             bool stay=true;
             if(receive){
                 const bool resuming=remote==RemoteWalkerState::Prepared;
-                bool blocked=!resuming&&(remoteFrozen()||(!startup->unregistered()&&!cleanRegistered())||
-                    (remoteActive()&&!cleanRegistered()));
+                const bool remoteEmpty=remote==RemoteWalkerState::Registered&&!game->walkingPokemon();
+                bool blocked=!resuming&&(remoteFrozen()||(!startup->unregistered()&&!cleanRegistered()&&!remoteEmpty)||
+                    (remoteActive()&&!remoteEmpty));
 #if PWX_WITH_HGSS_DEMO
                 if(!resuming&&local.busy()&&(!cleanRegistered()||!local.suspendRegistration(error)))blocked=true;
 #endif

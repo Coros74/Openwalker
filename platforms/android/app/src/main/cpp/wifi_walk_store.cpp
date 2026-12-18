@@ -195,6 +195,58 @@ Saved inspectChain(const std::string& root,const std::string& path,bool recoverT
 bool moveChain(const std::string& a,const std::string& b){
     return !exists(b)&&rename(a.c_str(),b.c_str())==0&&syncDirectory(parent(a))&&syncDirectory(parent(b));
 }
+using namespace pwx::host;
+HgssReplacementReview replacement(const std::string& root,const Saved& prior,const pwx::WalkSession& next){
+    if(prior.state==State::Idle)return {HgssReplacement::Clean,{},{}};
+    if(prior.state!=State::Registered||!prior.record)return {HgssReplacement::Blocked,"Finish the previous transfer first.",{}};
+    std::string error;auto old=openProfile(root,*prior.record,prior.sequence,error);
+    return old?reviewHgssReplacement(*old->session,old->state.walker,old->state.sessionFingerprint,next):
+        HgssReplacementReview{HgssReplacement::Blocked,error,{}};
+}
+std::optional<Bytes> replacementPlan(const std::string& root,const Saved& prior,
+    const HgssReplacementReview& review,std::string& error){
+    if(review.decision==HgssReplacement::Blocked||!prior.record)return {};
+    auto offer=checkpointOffer(root,prior,error);
+    auto proof=offer?encodeReturn(*offer):std::nullopt;
+    if(!proof)return {};
+    Bytes plan{static_cast<std::uint8_t>(review.decision==HgssReplacement::Carry?'C':'D')};
+    plan.insert(plan.end(),proof->begin(),proof->end());
+    return plan;
+}
+bool finishReplacement(const std::string& root,const HandoffRecord& next,std::string& error){
+    if(!exists(fallback(root)))return true;
+    const auto prior=inspectChain(root,fallback(root),true);
+    auto session=pwx::parseWalkSession(next.offer.document,error);
+    if(!session||!prior.record)return false;
+    const auto review=replacement(root,prior,*session);
+    if(review.decision==HgssReplacement::Blocked){error=review.message;return false;}
+    if(review.decision!=HgssReplacement::Clean){
+        const auto p=folder(root,next.offer.walkId);
+        auto plan=replacementPlan(root,prior,review,error);
+        auto saved=read(p+"/replacement",kReturnWireLimit+1,error);
+        if(!plan||saved!=plan){error="The previous reward decision differs. Original files preserved.";return false;}
+    }
+    return setup(root)&&moveChain(fallback(root),root+"/wifi-retired/"+prior.record->offer.walkId);
+}
+}
+pwx::host::HgssReplacementReview reviewIncoming(const std::string& root,const pwx::WalkSession& next){
+    return replacement(root,inspectChain(root,fallback(root),true),next);
+}
+bool approveIncoming(const std::string& root,const pwx::WalkSession& next,bool discard,std::string& error){
+    if(!next.transfer())return false;
+    const auto prior=inspectChain(root,fallback(root),true);
+    const auto review=replacement(root,prior,next);
+    if(review.decision==HgssReplacement::Blocked||
+       (review.decision==HgssReplacement::Discard)!=discard){error=review.message;return false;}
+    if(review.decision==HgssReplacement::Clean)return true;
+    auto plan=replacementPlan(root,prior,review,error);
+    const auto p=folder(root,next.transfer()->walkId);
+    if(!plan||p.empty()||!setup(root)||!secureDir(p)||!writeOnce(p+"/replacement",*plan))return false;
+    if(review.carry){
+        auto payload=encodeHgssCarrySupplement({{},*review.carry});
+        if(!payload||!writeOnce(p+"/carried-rewards",*payload))return false;
+    }
+    return true;
 }
 std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Saved& saved,std::string& error){
     if(!saved.record)return {};
@@ -204,6 +256,19 @@ std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Saved
         auto doc=pwx::makeWalkReturnResult(*profile->session,profile->state.walker,profile->state.sessionFingerprint,error);
         const auto data=doc?pwx::parseWalkReturnResult(*doc):std::nullopt;
         if(!data)return {};
+        auto parcel=read(folder(root,saved.record->offer.walkId)+"/carried-rewards",8192,error);
+        if(!error.empty())return {};
+        if(parcel){
+            auto carry=pwx::host::decodeHgssCarrySupplement(*parcel);
+            if(!carry||!carry->occupiedCards.empty()||!profile->session->saveTag()||
+               profile->session->saveTag()->identity!=carry->parcel.previous.identity){
+                error="Carried walk rewards could not be verified.";return {};
+            }
+            carry->occupiedCards=pwx::host::pendingHgssTrainerCards(profile->state.walker.peer);
+            auto complete=pwx::host::encodeHgssCarrySupplement(*carry);
+            if(!complete){error="Carried rewards exceed the return limit.";return {};}
+            supplement=std::move(*complete);
+        }
         return makeReturnOffer(*saved.record,ReturnResults{
             data->steps,data->watts,data->items,data->friendGifts,data->captures,false,std::move(supplement)});
     }
@@ -215,7 +280,12 @@ std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Saved
 }
 Saved inspect(const std::string& root,bool recoverTail){
     auto saved=inspectChain(root,live(root),recoverTail);
-    if(saved.state!=State::Idle)return saved;
+    if(saved.state!=State::Idle){
+        if(saved.record&&saved.record->phase==HandoffPhase::WalkerActive&&
+           saved.state!=State::Error&&saved.state!=State::Recovery&&
+           !finishReplacement(root,*saved.record,saved.error))saved.state=State::Error;
+        return saved;
+    }
     if(exists(fallback(root))){
         auto prior=inspectChain(root,fallback(root),recoverTail);
         if(prior.state!=State::Registered&&prior.state!=State::RegisteredFrozen)
@@ -236,12 +306,14 @@ bool completeReturn(const std::string& root,const Saved& saved,const ReturnMessa
     }
     return true;
 }
-bool suspendRegistration(const std::string& root,std::string& error){
+bool suspendRegistration(const std::string& root,std::string& error,bool reviewPending){
     const auto saved=inspect(root,true);
     if(saved.state==State::Idle)return true;
     if(saved.state!=State::Registered||!saved.record){error="Return the current walk first.";return false;}
     auto previous=openProfile(root,*saved.record,saved.sequence,error);
-    if(!previous||!pwx::platform::cleanEmptyInterval(*previous->session,previous->state)){
+    if(!previous||previous->state.walker.walkingPokemon||previous->state.walker.companion.generated||
+       (!reviewPending&&(!pwx::platform::cleanEmptyInterval(*previous->session,previous->state)||
+        !pwx::host::pendingHgssTrainerCards(previous->state.walker.peer).empty()))){
         error="Return new empty-walk rewards before receiving another Pokemon.";return false;
     }
     if(saved.chainPath==fallback(root))return true;
@@ -252,7 +324,8 @@ bool retireFallback(const std::string& root,std::string& error){
     const auto prior=inspectChain(root,fallback(root),true);
     if(prior.state!=State::Registered||!prior.record){error="Prior registration is not clean.";return false;}
     auto profile=openProfile(root,*prior.record,prior.sequence,error);
-    if(!profile||!pwx::platform::cleanEmptyInterval(*profile->session,profile->state))return false;
+    if(!profile||!pwx::platform::cleanEmptyInterval(*profile->session,profile->state)||
+       !pwx::host::pendingHgssTrainerCards(profile->state.walker.peer).empty())return false;
     return setup(root)&&moveChain(fallback(root),root+"/wifi-retired/"+prior.record->offer.walkId);
 }
 bool prepareActivation(const std::string& root,const HandoffRecord& r,std::string& error){
@@ -264,14 +337,14 @@ bool prepareActivation(const std::string& root,const HandoffRecord& r,std::strin
         if(exists(fallback(root))){
             auto prior=inspectChain(root,fallback(root),true);
             auto old=prior.record?openProfile(root,*prior.record,prior.sequence,error):std::nullopt;
-            if(!old||!pwx::platform::cleanEmptyInterval(*old->session,old->state))return false;
+            if(!old||old->state.walker.walkingPokemon||old->state.walker.companion.generated)return false;
             profile.walker.settings=old->state.walker.settings;profile.walker.rng=old->state.walker.rng;
             profile.systemSteps=old->state.systemSteps;
         }
     }
     auto session=pwx::platform::prepareSession(profile,status==LoadProfile::Loaded,base.c_str(),incoming.c_str(),false,{},error);
     return session&&session->transfer()&&session->transfer()->walkId==r.offer.walkId&&
-        store.save(profile)&&retireFallback(root,error);
+        store.save(profile);
 }
 bool retire(const std::string& root,const std::string& id){
     if(!hexId(id)||!setup(root))return false;

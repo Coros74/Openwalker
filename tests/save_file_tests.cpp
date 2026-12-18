@@ -315,6 +315,28 @@ int main(int argc,char** argv){
         check(publishHgssTransaction(combinedTx,error,[](auto b){return b!=HgssWriteBoundary::Footer;},combinedGuard)==HgssPublication::Pending,"interrupt combined write");
         check(publishHgssTransaction(combinedTx,error,{},combinedGuard)==HgssPublication::Committed,"recover combined write");
         check(publishHgssTransaction(combinedTx,error,{},combinedGuard)==HgssPublication::AlreadyCommitted,"combined rewards cannot replay");
+        HgssCarrySupplement wireObject{};
+        wireObject.parcel={{std::string(64,'a'),again->binding.departureCounter},again->binding.course,empty.rewards};
+        const pwx::WalkSaveTag tag{std::string(64,'a'),next->binding.departureCounter};
+        auto wire=encodeHgssCarrySupplement(wireObject);
+        check(wire&&isHgssCarrySupplement(*wire),"encode authenticated portable carry parcel");
+        auto parcel=decodeHgssCarrySupplement(*wire);
+        check(parcel&&encodeHgssCarrySupplement(*parcel)==wire,"exact carry codec roundtrip");
+        auto incomplete=*wire;incomplete.pop_back();
+        check(!decodeHgssCarrySupplement(incomplete),"truncated carry parcel fails closed");
+        auto claimed=stageHgssPortableReturn(next->image.data(),next->image.size(),next->binding,rewards,parcel->parcel,tag,error);
+        check(claimed&&claimed->wattsAdded==35&&claimed->xpAdded==500,"separate portable carry credited without extra XP");
+        auto wrongTag=tag;wrongTag.identity[0]='b';
+        check(!stageHgssPortableReturn(next->image.data(),next->image.size(),next->binding,rewards,parcel->parcel,wrongTag,error),"portable carry rejects wrong trainer tag");
+        writeFixture(conflictPath,next->image);
+        HgssTransaction portableTx{token(109),conflictPath.string(),journalRoot.string()};
+        check(prepareHgssTransaction(portableTx,txBackups.string(),next->image,HgssPortableReturnRecipe{{next->binding,rewards},tag,*wire},error),"replay exact portable carry operation");
+        const HgssPublishGuard portableGuard=[&](const auto& r,const auto& before,const auto& after){
+            const auto* p=std::get_if<HgssPortableReturnRecipe>(&r);
+            return p&&p->supplement==*wire&&before==next->image&&after==claimed->image;
+        };
+        check(publishHgssTransaction(portableTx,error,{},portableGuard)==HgssPublication::Committed&&
+            publishHgssTransaction(portableTx,error,{},portableGuard)==HgssPublication::AlreadyCommitted,"portable parcel credited exactly once");
         check(readHgssSaveFile(argv[1],error)==fixture,"independent original synthetic fixture unchanged");
 
     }

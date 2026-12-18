@@ -17,7 +17,7 @@ struct ReturnMessage {
     std::uint32_t emptySequence=0; // 0: original occupied return; 1+: registered successors
 };
 constexpr std::size_t kReturnFrameSize=112; // legacy frames and fixed prefix
-constexpr std::size_t kReturnSupplementLimit=4096;
+constexpr std::size_t kReturnSupplementLimit=8192;
 constexpr std::size_t kReturnWireLimit=kReturnFrameSize+2+kReturnSupplementLimit;
 std::optional<std::vector<std::uint8_t>> encodeReturn(const ReturnMessage&);
 std::optional<ReturnMessage> decodeReturn(const std::uint8_t*,std::size_t);

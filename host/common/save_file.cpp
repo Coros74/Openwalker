@@ -227,7 +227,7 @@ bool writeVerified(const std::string& path,const Bytes& data){
     return writeNewFile(path,data.data(),data.size())&&readBounded(path,data.size())==data;
 }
 void put(Bytes& out,std::uint32_t n){for(unsigned i=0;i<4;++i)out.push_back(static_cast<std::uint8_t>(n>>(8*i)));}
-void putString(Bytes& out,const std::string& s){put(out,static_cast<std::uint32_t>(s.size()));out.insert(out.end(),s.begin(),s.end());}
+void putString(Bytes& out,std::string_view s){put(out,static_cast<std::uint32_t>(s.size()));out.insert(out.end(),s.begin(),s.end());}
 void putVec(Bytes& out,const std::vector<unsigned>& v){put(out,static_cast<std::uint32_t>(v.size()));for(auto n:v)put(out,n);}
 void putBinding(Bytes& out,const HgssWalkBinding& b){
     out.insert(out.end(),b.trainerIdentity.begin(),b.trainerIdentity.end());
@@ -241,8 +241,8 @@ struct Reader{
         if(b.size()-pos<4){ok=false;return 0;}
         std::uint32_t n=0;for(unsigned i=0;i<4;++i)n|=std::uint32_t(b[pos++])<<(8*i);return n;
     }
-    std::string str(){
-        auto n=number();if(n>4096||n>b.size()-pos){ok=false;return {};}
+    std::string str(unsigned max=4096){
+        auto n=number();if(n>max||n>b.size()-pos){ok=false;return {};}
         std::string v(b.begin()+pos,b.begin()+pos+n);pos+=n;return v;
     }
     template<std::size_t N> void array(std::array<std::uint8_t,N>& a){
@@ -317,6 +317,10 @@ Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRe
     else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
         putBinding(data,returned->binding);putRewards(data,returned->rewards);
         putTrainerCards(data,returned->rewards.trainerCards);
+    }else if(const auto* portable=std::get_if<HgssPortableReturnRecipe>(&recipe)){
+        putBinding(data,portable->occupied.binding);putRewards(data,portable->occupied.rewards);
+        putString(data,portable->tag.identity);put(data,portable->tag.departureCounter);
+        putString(data,std::string_view(reinterpret_cast<const char*>(portable->supplement.data()),portable->supplement.size()));
     }else if(const auto* carry=std::get_if<HgssCombinedReturnRecipe>(&recipe)){
         putBinding(data,carry->occupied.binding);putRewards(data,carry->occupied.rewards);
         putCardBlock(data,carry->occupied.rewards.trainerCards);
@@ -383,6 +387,14 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
             if(!readCardBlock(r,x.carry.interval.rewards.trainerCards))return std::nullopt;
             recipe=std::move(x);break;
         }
+        case 5:{
+            HgssPortableReturnRecipe x{};x.occupied.binding=r.binding();
+            auto w=readRewards(r);if(!w)return std::nullopt;
+            x.occupied.rewards=std::move(*w);x.tag.identity=r.str();x.tag.departureCounter=r.number();
+            const auto payload=r.str(8192);
+            x.supplement.assign(payload.begin(),payload.end());
+            recipe=std::move(x);break;
+        }
         default:return std::nullopt;
     }
     if(!r.ok||r.pos!=meta.size()||encodeMeta(t,backup,recipe)!=meta)return std::nullopt;
@@ -405,6 +417,13 @@ std::optional<Bytes> replay(const Bytes& before,const HgssRecipe& recipe,std::st
         if(staged)return std::move(staged->image);
     }else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
         auto staged=stageHgssReturn(before.data(),before.size(),returned->binding,returned->rewards,error);
+        if(staged)return std::move(staged->image);
+    }else if(auto portable=std::get_if<HgssPortableReturnRecipe>(&recipe)){
+        auto decoded=decodeHgssCarrySupplement(portable->supplement);
+        if(!decoded){error="Malformed portable carryover.";return {};}
+        auto r=portable->occupied.rewards;r.trainerCards=std::move(decoded->occupiedCards);
+        auto staged=stageHgssPortableReturn(before.data(),before.size(),portable->occupied.binding,
+            r,decoded->parcel,portable->tag,error);
         if(staged)return std::move(staged->image);
     }else if(auto combined=std::get_if<HgssCombinedReturnRecipe>(&recipe)){
         auto staged=stageHgssCombinedReturn(before.data(),before.size(),combined->occupied.binding,
@@ -716,7 +735,7 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     calculated.reset();
     const auto* departure=std::get_if<HgssDepartureRecipe>(&*recipe);
     if(((departure&&departure->remote)||std::holds_alternative<HgssEmptyReturnRecipe>(*recipe)||
-        std::holds_alternative<HgssCombinedReturnRecipe>(*recipe))&&!guard)
+        std::holds_alternative<HgssCombinedReturnRecipe>(*recipe)||std::holds_alternative<HgssPortableReturnRecipe>(*recipe))&&!guard)
         return reject("Missing authenticated handoff or registration guard.");
     if(guard&&!guard(*recipe,*before,*after))
         return reject("Prepared native transaction does not match the authorized handoff.");

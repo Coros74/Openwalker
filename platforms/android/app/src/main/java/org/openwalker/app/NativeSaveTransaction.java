@@ -23,6 +23,9 @@ final class NativeSaveTransaction {
     static native byte[] stageReturnWithTrainer(byte[] source,byte[] binding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
         int seed,int[] natureStarts,int year,int month,int day,int[] summary,byte[] supplement);
+    static native byte[] stagePortableReturn(byte[] source,byte[] binding,int steps,int watts,
+        int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
+        int seed,int[] natureStarts,int year,int month,int day,int[] summary,byte[] supplement,String verifiedTag);
     static native byte[] stageReturnWithCarry(byte[] source,byte[] binding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
         int seed,int[] natureStarts,int year,int month,int day,int[] summary,byte[] supplement,
