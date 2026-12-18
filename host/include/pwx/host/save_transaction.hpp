@@ -18,8 +18,9 @@ struct HgssDepartureRecipe { BoxSlot slot; unsigned course; std::optional<HgssRe
 struct HgssRecoveryRecipe { HgssWalkBinding binding; };
 struct HgssReturnRecipe { HgssWalkBinding binding; HgssRewards rewards; };
 struct HgssEmptyReturnRecipe { HgssWalkBinding priorBinding; HgssEmptyRewards rewards; };
+struct HgssCombinedReturnRecipe { HgssReturnRecipe occupied; HgssCarriedRewards carry; };
 // Append only: existing on-disk recipe tags must not change.
-using HgssRecipe=std::variant<HgssDepartureRecipe,HgssRecoveryRecipe,HgssReturnRecipe,HgssEmptyReturnRecipe>;
+using HgssRecipe=std::variant<HgssDepartureRecipe,HgssRecoveryRecipe,HgssReturnRecipe,HgssEmptyReturnRecipe,HgssCombinedReturnRecipe>;
 struct HgssTransaction {
     std::string id, sourcePath, journalRoot;
 };

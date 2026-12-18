@@ -121,4 +121,15 @@ struct HgssEmptyRewards {
 std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::size_t size,
     const HgssWalkBinding& priorBinding,const HgssEmptyRewards& rewards,std::string& error);
 
+// A settled, unoccupied previous interval. The caller authenticates its
+// separate registration and ensures its receipt has not been applied.
+struct HgssCarriedRewards {
+    HgssWalkBinding priorBinding;
+    HgssEmptyRewards interval;
+};
+// Stage an ordinary return and its same-save carryover as one native write.
+std::optional<HgssReturn> stageHgssCombinedReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,const HgssRewards& rewards,const HgssCarriedRewards& carry,
+    std::string& error);
+
 }

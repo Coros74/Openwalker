@@ -7,7 +7,7 @@
 using namespace pwx;
 using namespace pwx::platform;
 int main(int argc,char** argv){
-    assert(argc==4);
+    assert(argc==5);
     const std::string root=argv[1], original=argv[2], save=root+"/Twilight"+argv[3];
     const std::string malformed=root+"/Twilight.sav12x";
     std::string error;
@@ -114,5 +114,43 @@ int main(int argc,char** argv){
     auto current=host::readHgssSaveFile(save,error);assert(current);
     auto scp=second.checkpoint();assert(scp&&b.finish(save,*current,*scp,details,error));
     assert(b.read(error)&&b.cleanRegistered());
+    const auto idleSession=b.session(error);assert(idleSession);
+    ProfileStore idleStore(b.profilePath());LocalProfile idleAgain;assert(idleStore.load(idleAgain)==LoadProfile::Loaded);
+    WalkerGame pending(idleSession->view());assert(pending.restore(idleAgain.walker));pending.addSteps(200);
+    auto pendingCheckpoint=pending.checkpoint();assert(pendingCheckpoint);idleAgain.walker=*pendingCheckpoint;
+    assert(idleStore.save(idleAgain));
+    auto other=host::readHgssSaveFile(argv[4],error);assert(other);
+    auto same=host::readHgssSaveFile(save,error);assert(same);
+    assert(b.reviewReplacement(*other,{18,30},0,error)==LocalReplacement::Discard);
+    assert(!b.depart(argv[4],*other,{18,30},0,3000,83,idleAgain,{},error));
+    assert(b.replaceableRegistration()&&!b.cleanRegistered());
+    assert(host::readHgssSaveFile(argv[4],error)==other);
+    assert(b.reviewReplacement(*same,preview->companion,0,error)==LocalReplacement::Carry);
+    assert(b.depart(save,*same,preview->companion,0,3000,84,idleAgain,{},error));
+    NativeLocal resumed(root);assert(resumed.read(error)&&!resumed.registered());
+    auto occupied=resumed.session(error);assert(occupied);
+    LocalProfile o;ProfileStore occupiedStore(resumed.profilePath());assert(occupiedStore.load(o)==LoadProfile::Loaded);
+    WalkerGame third(occupied->view());assert(third.restore(o.walker));
+    assert(third.walkState().totalSteps==0&&third.walkState().watts==0);
+    third.addSteps(60);
+    auto tcp=third.checkpoint();assert(tcp);
+    details.encounterSeed=3000;current=host::readHgssSaveFile(save,error);assert(current);
+    auto combined=resumed.previewReturn(*current,*tcp,details,error);
+    assert(combined&&combined->wattsAdded==13&&combined->xpAdded==60);
+    assert(!resumed.finish(save,*current,*tcp,details,error,[](auto boundary){
+        return boundary!=host::HgssWriteBoundary::ImageFlushed;
+    }));
+    assert(resumed.read(error)&&resumed.returning()&&resumed.resume(error));
+    assert(resumed.read(error)&&resumed.cleanRegistered());
+    assert(host::readHgssSaveFile(save,error)==std::optional<std::vector<std::uint8_t>>(combined->image));
+    // Explicit switch discards only on successful activation.
+    auto againEmpty=resumed.session(error);assert(againEmpty);
+    LocalProfile e2;ProfileStore e2Store(resumed.profilePath());assert(e2Store.load(e2)==LoadProfile::Loaded);
+    WalkerGame undesired(againEmpty->view());assert(undesired.restore(e2.walker));undesired.addSteps(40);
+    auto cp=undesired.checkpoint();assert(cp);e2.walker=*cp;assert(e2Store.save(e2));
+    assert(!resumed.depart(argv[4],*same,{18,30},0,4000,85,e2,{},error,{},true));
+    assert(resumed.replaceableRegistration()&&!resumed.cleanRegistered());
+    assert(resumed.depart(argv[4],*other,{18,30},0,4000,86,e2,{},error,{},true));
+    assert(resumed.read(error)&&resumed.active()&&!resumed.registered());
     assert(host::readHgssSaveFile(original,error)==initial);
 }

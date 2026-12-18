@@ -947,4 +947,32 @@ std::optional<HgssReturn> stageHgssEmptyReturn(const std::uint8_t* bytes,std::si
     }catch(const std::exception& ex){error=ex.what();return std::nullopt;}
 }
 
+std::optional<HgssReturn> stageHgssCombinedReturn(const std::uint8_t* bytes,std::size_t size,
+    const HgssWalkBinding& binding,const HgssRewards& rewards,const HgssCarriedRewards& carry,
+    std::string& error){
+    try{
+        error.clear();
+        auto original=checkedImage(bytes,size);
+        const auto& prior=carry.priorBinding;
+        const auto age=std::uint32_t(binding.departureCounter-prior.departureCounter);
+        if(binding.trainerIdentity!=prior.trainerIdentity||age<2||age>=0x80000000u||
+           carry.interval.joined||!carry.interval.rewards.captures.empty())
+            throw std::runtime_error("Carryover is not an empty interval from this save.");
+        auto ordinary=stageHgssReturn(bytes,size,binding,rewards,error);
+        if(!ordinary)return {};
+        auto empty=stageHgssEmptyReturn(ordinary->image.data(),ordinary->image.size(),prior,carry.interval,error);
+        if(!empty)return {};
+        auto combined=checkedImage(empty->image.data(),empty->image.size());
+        // The two preview operations alternate sectors in memory. Publish
+        // only the combined logical state into the ORIGINAL inactive sector
+        // so the active before-image remains available through a torn write.
+        PendingImage pending(original);
+        pending.general.assign(combined.general(),combined.general()+generalSize);
+        pending.storage.assign(combined.storage(),combined.storage()+storageSize);
+        ordinary->image=pending.publish({});
+        ordinary->wattsAdded+=empty->wattsAdded;
+        return ordinary;
+    }catch(const std::exception& ex){error=ex.what();return {};}
+}
+
 }

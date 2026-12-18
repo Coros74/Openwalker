@@ -252,6 +252,28 @@ int main(int argc,char** argv){
         check(publishHgssTransaction(emptyTx,error,{},guard)==HgssPublication::Committed,"resume empty return");
         check(publishHgssTransaction(emptyTx,error,{},guard)==HgssPublication::AlreadyCommitted,"empty receipt is idempotent");
         check(readHgssSaveFile(conflictPath.string(),error)==std::optional<std::vector<std::uint8_t>>(noMon->image),"verified empty return exact image");
+        // Use a fresh next departure without crediting the preceding empty
+        // interval. The occupied and parked rewards must publish together.
+        auto next=stageHgssDeparture(returned->image.data(),returned->image.size(),returned->companion,0,error);
+        check(next.has_value(),"stage next departure for carryover");
+        HgssCarriedRewards carry{again->binding,empty};
+        auto combined=stageHgssCombinedReturn(next->image.data(),next->image.size(),next->binding,rewards,carry,error);
+        check(combined.has_value()&&combined->wattsAdded==35&&combined->xpAdded==500,"combine empty steps without rewarding companion XP twice");
+        auto wrongCarry=carry;
+        wrongCarry.priorBinding.trainerIdentity[0]^=1;
+        check(!stageHgssCombinedReturn(next->image.data(),next->image.size(),next->binding,rewards,wrongCarry,error),"reject different save carryover");
+        wrongCarry=carry;wrongCarry.interval.joined=true;
+        check(!stageHgssCombinedReturn(next->image.data(),next->image.size(),next->binding,rewards,wrongCarry,error),"reject occupied carryover");
+        writeFixture(conflictPath,next->image);
+        HgssTransaction combinedTx{token(108),conflictPath.string(),journalRoot.string()};
+        check(prepareHgssTransaction(combinedTx,txBackups.string(),next->image,HgssCombinedReturnRecipe{{next->binding,rewards},carry},error),"prepare combined return");
+        check(publishHgssTransaction(combinedTx,error)==HgssPublication::Rejected,"carry requires authorization");
+        const HgssPublishGuard combinedGuard=[&](const auto& r,const auto& before,const auto& after){
+            return std::holds_alternative<HgssCombinedReturnRecipe>(r)&&before==next->image&&after==combined->image;
+        };
+        check(publishHgssTransaction(combinedTx,error,[](auto b){return b!=HgssWriteBoundary::Footer;},combinedGuard)==HgssPublication::Pending,"interrupt combined write");
+        check(publishHgssTransaction(combinedTx,error,{},combinedGuard)==HgssPublication::Committed,"recover combined write");
+        check(publishHgssTransaction(combinedTx,error,{},combinedGuard)==HgssPublication::AlreadyCommitted,"combined rewards cannot replay");
         check(readHgssSaveFile(argv[1],error)==fixture,"independent original synthetic fixture unchanged");
 
     }

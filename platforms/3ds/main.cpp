@@ -649,6 +649,8 @@ int main() {
         bool canReplace=game->registeredEmpty()&&!frozenTransfer()&&!game->walkingPokemon()&&
             !game->walkState().totalSteps&&!game->walkState().watts&&!game->inventory().count()&&
             !game->captures().count()&&!game->peers().giftCount();
+        if(action==HomeAction::LocalStroll&&!canReplace&&!frozenTransfer()&&game->registeredEmpty()&&
+            !game->walkingPokemon()&&local.replaceableRegistration())canReplace=true;
         if(selectingNewWalk&&!canReplace&&(local.busy()||!startup->unregistered()
 #if PWX_WITH_WIFI_TEST
             ||remote!=RemoteWalkerState::Idle
@@ -762,6 +764,22 @@ int main() {
 #if PWX_WITH_WIFI_TEST
                     if(remote==RemoteWalkerState::Registered&&!pwx::platform::suspendNativeRemoteRegistration(current,notice))return false;
 #endif
+                    using pwx::platform::LocalReplacement;
+                    const auto replacement=local.reviewReplacement(bytes,{box,slot},route,notice);
+                    if(replacement==LocalReplacement::Blocked)return false;
+                    const bool discard=replacement==LocalReplacement::Discard;
+                    if(discard){
+                        const auto choice=pwx::platform::wireless_board::choose("Switch game saves?",
+                            "These rewards belong to the previous save.\n"+local.pendingRewardSummary()+
+                            "\nYou can return them to that save instead.",
+                            {"Keep rewards","Discard rewards and switch saves"},false,"Game saves");
+                        if(choice!=1){notice.clear();return false;}
+                    }else if(replacement==LocalReplacement::Carry){
+                        const auto choice=pwx::platform::wireless_board::choose("Keep your walk rewards",
+                            "Your unclaimed rewards will come back with this stroll.\n"+local.pendingRewardSummary(),
+                            {"Continue","Go back"},true,"Game saves");
+                        if(choice!=0){notice.clear();return false;}
+                    }
                     const pwx::platform::TransferProgress progress("Preparing your stroll...", "Creating and verifying a save backup.\nSaving your Pokemon to the walker.");
                     pwx::platform::NativeWalkArt art;
                     changed=local.depart(path,bytes,{box,slot},route,pwx::platform::localSeconds(),
@@ -770,7 +788,7 @@ int main() {
                         pwx::SelectedSessionArt& out,pwx::SpriteView& routeArt){
                             art.load(assets.current().sprites,assets.current().routes,background,mon,encounters);
                             out=art.selected();if(art.route().valid())routeArt=art.route();
-                        },notice,enhancements);
+                        },notice,enhancements,discard);
 #if PWX_WITH_WIFI_TEST
                     if(changed&&remote==RemoteWalkerState::Registered){
                         if(!pwx::platform::retireNativeRemoteFallback(current,notice)){

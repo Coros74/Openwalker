@@ -271,6 +271,17 @@ bool readTrainerCards(Reader& r,std::vector<HgssTrainerCard>& cards){
     for(auto& card:cards)r.array(card);
     return r.ok;
 }
+void putCardBlock(Bytes& data,const std::vector<HgssTrainerCard>& cards){
+    if(cards.empty())put(data,0);
+    else putTrainerCards(data,cards);
+}
+bool readCardBlock(Reader& r,std::vector<HgssTrainerCard>& cards){
+    const auto count=r.number();
+    if(count>kHgssTrainerHouseLimit)return false;
+    cards.resize(count);
+    for(auto& card:cards)r.array(card);
+    return r.ok;
+}
 Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRecipe& recipe){
     Bytes data;putString(data,"OPENWALKER-HGSS-TRANSACTION-1");putString(data,t.id);
     putString(data,t.sourcePath);putString(data,t.journalRoot);putString(data,backup);
@@ -287,6 +298,13 @@ Bytes encodeMeta(const HgssTransaction& t,const std::string& backup,const HgssRe
     else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
         putBinding(data,returned->binding);putRewards(data,returned->rewards);
         putTrainerCards(data,returned->rewards.trainerCards);
+    }else if(const auto* carry=std::get_if<HgssCombinedReturnRecipe>(&recipe)){
+        putBinding(data,carry->occupied.binding);putRewards(data,carry->occupied.rewards);
+        putCardBlock(data,carry->occupied.rewards.trainerCards);
+        putBinding(data,carry->carry.priorBinding);putRewards(data,carry->carry.interval.rewards);
+        put(data,carry->carry.interval.joined?1:0);
+        put(data,carry->carry.interval.joiningNatureStart);put(data,carry->carry.interval.captureSeed);
+        putCardBlock(data,carry->carry.interval.rewards.trainerCards);
     }else{
         const auto& empty=std::get<HgssEmptyReturnRecipe>(recipe);
         putBinding(data,empty.priorBinding);putRewards(data,empty.rewards.rewards);
@@ -331,6 +349,21 @@ std::optional<HgssRecipe> decodeMeta(const Bytes& meta,const HgssTransaction& t,
             if(!readTrainerCards(r,x.rewards.rewards.trainerCards))return std::nullopt;
             recipe=std::move(x);break;
         }
+        case 4:{
+            HgssCombinedReturnRecipe x{};
+            x.occupied.binding=r.binding();
+            auto w=readRewards(r);if(!w)return std::nullopt;
+            x.occupied.rewards=std::move(*w);
+            if(!readCardBlock(r,x.occupied.rewards.trainerCards))return std::nullopt;
+            x.carry.priorBinding=r.binding();
+            auto old=readRewards(r);if(!old)return std::nullopt;
+            x.carry.interval.rewards=std::move(*old);
+            const auto joined=r.number();if(joined>1)return std::nullopt;
+            x.carry.interval.joined=joined!=0;
+            x.carry.interval.joiningNatureStart=r.number();x.carry.interval.captureSeed=r.number();
+            if(!readCardBlock(r,x.carry.interval.rewards.trainerCards))return std::nullopt;
+            recipe=std::move(x);break;
+        }
         default:return std::nullopt;
     }
     if(!r.ok||r.pos!=meta.size()||encodeMeta(t,backup,recipe)!=meta)return std::nullopt;
@@ -353,6 +386,10 @@ std::optional<Bytes> replay(const Bytes& before,const HgssRecipe& recipe,std::st
         if(staged)return std::move(staged->image);
     }else if(auto returned=std::get_if<HgssReturnRecipe>(&recipe)){
         auto staged=stageHgssReturn(before.data(),before.size(),returned->binding,returned->rewards,error);
+        if(staged)return std::move(staged->image);
+    }else if(auto combined=std::get_if<HgssCombinedReturnRecipe>(&recipe)){
+        auto staged=stageHgssCombinedReturn(before.data(),before.size(),combined->occupied.binding,
+            combined->occupied.rewards,combined->carry,error);
         if(staged)return std::move(staged->image);
     }else{
         const auto& empty=std::get<HgssEmptyReturnRecipe>(recipe);
@@ -523,7 +560,8 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     if(!calculated||*calculated!=*after)return reject("Journal snapshots do not match the native transaction.");
     calculated.reset();
     const auto* departure=std::get_if<HgssDepartureRecipe>(&*recipe);
-    if(((departure&&departure->remote)||std::holds_alternative<HgssEmptyReturnRecipe>(*recipe))&&!guard)
+    if(((departure&&departure->remote)||std::holds_alternative<HgssEmptyReturnRecipe>(*recipe)||
+        std::holds_alternative<HgssCombinedReturnRecipe>(*recipe))&&!guard)
         return reject("Missing authenticated handoff or registration guard.");
     if(guard&&!guard(*recipe,*before,*after))
         return reject("Prepared native transaction does not match the authorized handoff.");
