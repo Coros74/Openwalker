@@ -944,7 +944,7 @@ static std::optional<HgssReturn> stageOccupied(const std::uint8_t* bytes,std::si
                 throw std::runtime_error("Carryover belongs to a different or stale game save.");
             applyBag(pending.general,*hgss::course(carry->course),carry->rewards);
             auto progress=carry->rewards;
-            progress.steps=std::min(counterCap,progress.steps+r.steps);
+            progress.steps=std::min<std::uint32_t>(counterCap,progress.steps+r.steps);
             progress.watts+=r.watts;
             applyProgress(pending.general,progress);
             applyTrainerHouse(pending.general,carry->rewards.trainerCards);

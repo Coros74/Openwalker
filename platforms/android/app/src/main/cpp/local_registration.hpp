@@ -115,9 +115,12 @@ inline bool successor(const std::string& root,const std::string& id,std::uint32_
     auto prior=load(root,Registration{id,seq},error);
     return prior&&retainEmptySuccessor(base(root,id,seq),*prior->session,prior->profile,base(root,id,seq+1),error);
 }
-inline bool retire(const std::string& root,std::string& error){
+inline bool retire(const std::string& root,std::string& error,const std::string* exact=nullptr){
     auto r=read(root,error);if(!r)return error.empty();
-    if(!clean(root,error)){if(error.empty())error="Previous local registration still has rewards.";return false;}
+    if(exact){
+        auto now=replaceableResult(root,error);
+        if(!now||*now!=*exact){error="Previous local rewards changed. Original files preserved.";return false;}
+    }else if(!clean(root,error)){if(error.empty())error="Previous local registration still has rewards.";return false;}
     const auto destination=folder(root,r->id)+"/superseded-registration-"+std::to_string(r->sequence);
     if(profileFilePresent(destination)||std::rename(marker(root).c_str(),destination.c_str())!=0){
         error="Cannot archive local registration.";return false;

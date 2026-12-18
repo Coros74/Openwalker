@@ -145,7 +145,12 @@ std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Hando
         const auto doc=makeWalkReturnResult(*saved.session,saved.profile.walker,saved.profile.sessionFingerprint,error);
         const auto data=doc?parseWalkReturnResult(*doc):std::nullopt;
         if(!data)return {};
-        const auto p=folder(root,r.offer.walkId)+"/carried-rewards";
+        const auto base=folder(root,r.offer.walkId);
+        const auto p=base+"/carried-rewards",decision=base+"/replacement";
+        auto plan=present(decision)?readBounded(decision,kReturnWireLimit+1):std::nullopt;
+        if((present(decision)&&!plan)||bool(present(p))!=(plan&&plan->front()=='C')){
+            error="The carried rewards are missing or incomplete.";return {};
+        }
         if(present(p)){
             auto bytes=readBounded(p,8192);
             auto carry=bytes?host::decodeHgssCarrySupplement(*bytes):std::nullopt;
@@ -257,10 +262,15 @@ bool finishReplacement(const std::string& root,const HandoffRecord& next,std::st
         auto expected=replacementPlan(root,prior,error);
         auto saved=expected?readFrame(folder(root,next.offer.walkId)+"/replacement",expected->size()):std::nullopt;
         if(!expected||saved!=expected){error="The previous reward decision differs. Original files preserved.";return false;}
+        if(prior.review.carry){
+            auto canonical=encodeHgssCarrySupplement({{},*prior.review.carry});
+            if(!canonical||readFrame(folder(root,next.offer.walkId)+"/carried-rewards",canonical->size())!=canonical){
+                error="The previous walk rewards could not be verified.";return false;
+            }
+        }
     }
     return moveChain(fallback(root),folder(root,prior.record->offer.walkId)+"/retired");
 }
-#ifndef PWX_NATIVE_WALKER_TEST
 bool approveIncoming(const std::string& root,const WalkSession& next,bool discard,std::string& error){
     if(!next.transfer())return false;
     const auto prior=reviewPrior(root,next);
@@ -276,7 +286,6 @@ bool approveIncoming(const std::string& root,const WalkSession& next,bool discar
     }
     return true;
 }
-#endif
 std::unique_ptr<HandoffFileStore> currentStore(const std::string& root,std::string& error){
     auto live=std::make_unique<HandoffFileStore>(chain(root),PairSide::Receiver);
     if(!load(*live,error,true))return {};

@@ -53,8 +53,7 @@ struct Flow {
                    !ow::wifi::writeOnce(ow::wifi::folder(root,store.current()->offer.walkId)+"/cancelled",Bytes{1}))
                     return false;
             }
-            if(r.phase==HandoffPhase::WalkerActive&&(!ow::wifi::prepareActivation(root,r,error)||
-                !ow::local::retire(root,error)))return false;
+            if(r.phase==HandoffPhase::WalkerActive&&!ow::wifi::prepareActivation(root,r,error))return false;
             return store.save(r);
         }){}
     void fail(std::string why){error=std::move(why);phase=9;}
@@ -80,7 +79,9 @@ struct Flow {
             if(!loadReturn(saved)||!handoff.restore(*saved.record))return false;
             return true;
         }
-        if(!ow::local::clean(root,error)){fail("Return local empty-walker rewards first.");return false;}
+        if(!ow::local::clean(root,error)&&!ow::local::replaceableResult(root,error)){
+            fail("Return the local Pokemon or recover an unfinished transfer first.");return false;
+        }
         if(saved.state==State::Registered){
             if(!ow::wifi::suspendRegistration(root,error,true)){fail(error);return false;}
         }else if(saved.state==State::Frozen||saved.state==State::RegisteredFrozen||saved.state==State::Active){

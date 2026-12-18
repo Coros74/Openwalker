@@ -25,6 +25,10 @@ int main(int argc,char** argv){
     std::string e;
     std::ifstream file(argv[1]);
     std::string doc((std::istreambuf_iterator<char>(file)),{});
+    doc.replace(doc.find("example.custom"),std::string("example.custom").size(),"hgss");
+    doc.replace(doc.find("moonlit-meadow"),std::string("moonlit-meadow").size(),"0");
+    const std::string owner(64,'a');
+    check(appendWalkSaveTag(doc,{owner,10}),"host advertises the authenticated registration tag");
     auto end=doc.rfind('}');check(end!=std::string::npos,"read session fixture");
     doc.insert(end,",\"transfer\":{\"schema\":1,\"walk_id\":\"0123456789abcdef0123456789abcdef\","
         "\"departure_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}");
@@ -108,7 +112,52 @@ int main(int argc,char** argv){
     check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,"registered again after wild return");
     auto clean=openNativeRemoteWalker(root,e);
     check(clean&&cleanEmptyInterval(*clean->session,clean->profile),"clean after joined return");
-    check(retireNativeRemoteFallback(root,e)&&inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Idle,
-        "only a clean superseded registration can be archived");
+    WalkerGame dirty(clean->session->view());check(dirty.restore(clean->profile.walker),"restore interval for carry");
+    dirty.addSteps(200);clean->profile.walker=*dirty.checkpoint();
+    check(clean->store->save(clean->profile),"save old interval with rewards");
+    check(!retireNativeRemoteFallback(root,e),"cannot silently retire a dirty registration");
+    check(suspendNativeRemoteRegistration(root,e,true),"dirty registration may wait for incoming review");
+    const auto newDoc=[&](char token,char identity){
+        auto candidate=doc;
+        candidate.replace(candidate.find(owner),owner.size(),std::string(64,identity));
+        candidate.replace(candidate.find("0123456789abcdef0123456789abcdef"),32,std::string(32,token));
+        const auto key=candidate.find("\"departure_counter\":10");
+        check(key!=std::string::npos,"find foundation serial");
+        candidate.replace(key+std::string("\"departure_counter\":").size(),2,"12");
+        return candidate;
+    };
+    auto wrong=parseWalkSession(newDoc('2','b'),e);
+    check(wrong&&reviewPrior(root,*wrong).review.decision==host::HgssReplacement::Discard,"other save offers explicit discard");
+    check(!approveIncoming(root,*wrong,false,e)&&inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,
+        "unapproved different save leaves rewards intact");
+    auto same=parseWalkSession(newDoc('3','a'),e);
+    check(same&&reviewPrior(root,*same).review.decision==host::HgssReplacement::Carry,"same save carries previous interval");
+    check(approveIncoming(root,*same,false,e)&&inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Registered,
+        "review does not consume earlier rewards");
+    HandoffFileStore nextStore(chain(root),PairSide::Receiver);check(load(nextStore,e),"new receiver journal");
+    StrollHandoff nextHost(PairSide::Sender,[](const auto&){return true;});
+    StrollHandoff nextDevice(PairSide::Receiver,[&](const HandoffRecord& r){
+        return (r.phase!=HandoffPhase::WalkerActive||prepareProfile(root,r,idle))&&nextStore.save(r);
+    });
+    check(nextHost.startHost(std::string(same->document())),"start next same-save transfer");
+    auto nextPrepared=nextDevice.prepareWalker(*nextHost.offer());
+    check(nextPrepared&&nextHost.acceptPrepared(*nextPrepared),"reviewed next transfer prepared");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Prepared&&nativeRemoteFallbackPresent(root),
+        "prepared ownership keeps previous rewards across restart");
+    check(nextHost.authorizeCommit()&&nextHost.commit([](auto&,auto&){return true;}),"next host commit");
+    auto nextAck=nextDevice.applyDecision(*nextHost.decision());
+    check(nextAck&&nextHost.acceptAcknowledgment(*nextAck),"next activation delivered");
+    check(inspectNativeRemoteWalker(root,e)==RemoteWalkerState::Active&&!nativeRemoteFallbackPresent(root),
+        "restart archives previous registration only after active");
+    auto active=openNativeRemoteWalker(root,e);
+    check(active&&active->profile.walker.walk.totalSteps==0,"new companion starts at zero steps");
+    auto results=checkpointOffer(root,*nextDevice.record(),Interval{},*active,e);
+    auto carried=results?host::decodeHgssCarrySupplement(results->results.supplement):std::nullopt;
+    auto framed=results?encodeReturn(*results):std::nullopt;
+    check(carried&&carried->parcel.rewards.steps==200&&carried->parcel.rewards.watts==10&&results->results.steps==0,
+        "older rewards remain separate from occupied stroll");
+    check(framed&&(*framed)[3]=='4'&&decodeReturn(framed->data(),framed->size())&&verifyReturnOffer(*nextHost.record(),*results),
+        "older receivers cannot accept a carry and silently omit it");
+
     std::cout<<"Native wireless walker preparation, frozen receipts, registered empty lifecycle and recovery passed.\n";
 }
