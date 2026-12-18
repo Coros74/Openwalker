@@ -204,11 +204,17 @@ bool NativeLocal::suspend(bool allowPending,std::string& error){
     if(!sameMove(control(),fallback())){error="Cannot preserve the last local registration.";return false;}
     fallbackSelected_=true;return true;
 }
-bool NativeLocal::retireFallback(std::string& error){
+std::optional<host::HgssWalkBinding> NativeLocal::registrationBinding(std::string& error) const{
+    if(!replaceableRegistration()){error="No replaceable local registration.";return {};}
+    auto prior=host::inspectHgssDepartureJournal(*departure_,error);
+    if(!prior)return {};
+    return prior->binding;
+}
+bool NativeLocal::retireFallback(std::string& error,bool authorizedReplacement){
     if(!profileFilePresent(fallback()))return true;
     NativeLocal prior(root_);
     if(!prior.loadFrom(fallback(),error))return false;
-    if(!prior.cleanRegistered()){
+    if(!prior.cleanRegistered()&&!authorizedReplacement){
         const auto plan=departure_&&!fallbackSelected_&&!registered()?readPrivate(replacementPath()):std::nullopt;
         const auto exact=prior.departure_?prior.returnId():std::string{};
         if(!prior.replaceableRegistration()||!plan||plan->size()!=exact.size()+1||
@@ -225,7 +231,7 @@ bool NativeLocal::retireFallback(std::string& error){
 bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>& bytes,host::BoxSlot selected,
     unsigned courseId,std::uint32_t seed,std::uint64_t nonce,const LocalProfile& previous,
     const std::function<void(const Encounter&,const SessionEncounters&,unsigned,SelectedSessionArt&,SpriteView&)>& loadArt,
-    std::string& error,const LocalWalkRules& rules,bool discard){
+    std::string& error,const LocalWalkRules& rules,bool discard,const NativeRemoteOrigin* source){
     const auto replacement=reviewReplacement(bytes,selected,courseId,error);
     if(replacement==LocalReplacement::Blocked)return false;
     if((replacement==LocalReplacement::Discard)!=discard){
@@ -257,6 +263,9 @@ bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>
             jsonBool(rules.noSleep)+",\"uncapped_xp\":"+jsonBool(rules.uncappedXp)+
             ",\"walking_friendship\":"+jsonBool(rules.walkingFriendship)+"}");
     }
+    if(source&&(source->tag.departureCounter!=stage->binding.departureCounter||!appendWalkSaveTag(doc,source->tag))){
+        error="The selected save registration changed.";return false;
+    }
     auto parsed=parseWalkSession(doc,error,true);
     if(!parsed)return false;
     if(!ensureDir(journal())){error="Cannot create local transaction folder.";return false;}
@@ -287,12 +296,40 @@ bool NativeLocal::depart(const std::string& path,const std::vector<std::uint8_t>
             error="Cannot retain the previous walk decision.";return false;
         }
     }
+    if(source&&!source->decision.empty()){
+        const auto out=journal()+"/"+id+"/remote-origin";
+        const auto persist=[&](const std::string& path,const std::vector<std::uint8_t>& data){
+            const std::string bytes(data.begin(),data.end());
+            return writeNew(path,bytes)&&readPrivate(path)==bytes;
+        };
+        if(!persist(out,source->decision)||(!source->carried.empty()&&!persist(out+".carry",source->carried))){
+            error="Cannot retain the previous wireless walk rewards.";return false;
+        }
+    }
     if(!suspend(replacement!=LocalReplacement::Clean,error))return false;
     if(!writeNew(control(),id)||readPrivate(control())!=id){
         error="Cannot safely record the pending walk.";return false;
     }
     departure_=std::move(tx);sequence_=0;fallbackSelected_=false;
     return resume(error);
+}
+std::optional<std::vector<std::uint8_t>> NativeLocal::remoteCarry(const std::string& path,std::string& error) const{
+    if(path.empty()||registered()||!profileFilePresent(path))return {};
+    auto decision=readPrivate(path);
+    if(!decision||decision->empty()||((*decision)[0]!='C'&&(*decision)[0]!='D')){
+        error="Previous wireless replacement decision is unavailable.";return {};
+    }
+    if((*decision)[0]=='D')return {};
+    auto bytes=readPrivate(path+".carry");
+    if(!bytes||bytes->empty()||bytes->size()>8192){
+        error="Previous wireless rewards are missing.";return {};
+    }
+    std::vector<std::uint8_t> wire(bytes->begin(),bytes->end());
+    const auto decoded=host::decodeHgssCarrySupplement(wire);
+    if(!decoded||!decoded->occupiedCards.empty()){
+        error="Previous wireless rewards are invalid.";return {};
+    }
+    return wire;
 }
 std::optional<host::HgssCarriedRewards> NativeLocal::carried(const host::HgssRewards& date,std::string& error) const{
     error.clear();
@@ -336,6 +373,25 @@ bool NativeLocal::resume(std::string& error,const host::HgssWriteObserver& obser
                 const auto* returned=std::get_if<host::HgssEmptyReturnRecipe>(&recipe);
                 return returned&&sameBinding(returned->priorBinding,binding)&&sameEmpty(returned->rewards,expected);
             };
+        }else if(profileFilePresent(remoteOriginPath())){
+            auto wire=remoteCarry(remoteOriginPath(),error);
+            if(!error.empty())return false;
+            if(wire){
+                auto d=host::inspectHgssDepartureJournal(*departure_,error);
+                LocalProfile saved;ProfileStore store(profilePath());auto package=session(error);
+                if(!d||!package||!package->saveTag()||store.load(saved)!=LoadProfile::Loaded)return false;
+                host::HgssRewards detail;detail.encounterSeed=saved.seed;
+                auto expected=rewards(saved.walker,detail,package->localRules());
+                auto parcel=host::decodeHgssCarrySupplement(*wire);
+                parcel->occupiedCards=std::move(expected.trainerCards);expected.trainerCards.clear();
+                auto complete=host::encodeHgssCarrySupplement(*parcel);if(!complete)return false;
+                guard=[binding=d->binding,expected,complete,tag=*package->saveTag()](const auto& recipe,const auto&,const auto&){
+                    const auto* r=std::get_if<host::HgssPortableReturnRecipe>(&recipe);
+                    return r&&sameBinding(r->occupied.binding,binding)&&
+                        sameEmpty({r->occupied.rewards},{expected})&&r->supplement==*complete&&
+                        r->tag.identity==tag.identity&&r->tag.departureCounter==tag.departureCounter;
+                };
+            }
         }else if(profileFilePresent(replacementPath())){
             auto d=host::inspectHgssDepartureJournal(*departure_,error);
             LocalProfile saved;ProfileStore store(profilePath());auto package=session(error);
@@ -371,9 +427,17 @@ std::optional<host::HgssReturn> NativeLocal::previewReturn(const std::vector<std
         return host::stageHgssEmptyReturn(bytes.data(),bytes.size(),d->binding,
             emptyRewards(checkpoint,details,sequence_),error);
     }
+    auto wire=remoteCarry(remoteOriginPath(),error);
+    if(!error.empty())return {};
     auto old=carried(details,error);
     if(!error.empty())return {};
     const auto occupied=rewards(checkpoint,details,package->localRules());
+    if(wire){
+        auto parcel=host::decodeHgssCarrySupplement(*wire);
+        if(!parcel||!package->saveTag())return {};
+        return host::stageHgssPortableReturn(bytes.data(),bytes.size(),d->binding,occupied,
+            parcel->parcel,*package->saveTag(),error);
+    }
     return old?host::stageHgssCombinedReturn(bytes.data(),bytes.size(),d->binding,occupied,*old,error):
         host::stageHgssReturn(bytes.data(),bytes.size(),d->binding,occupied,error);
 }
@@ -396,7 +460,19 @@ bool NativeLocal::finish(const std::string& path,const std::vector<std::uint8_t>
     host::HgssTransaction tx{returnId(),path,journal()};
     auto old=carried(details,error);
     if(!error.empty())return false;
-    const host::HgssRecipe recipe=old?host::HgssRecipe{host::HgssCombinedReturnRecipe{
+    auto wire=remoteCarry(remoteOriginPath(),error);
+    if(!error.empty())return false;
+    std::optional<host::HgssPortableReturnRecipe> portable;
+    if(wire){
+        auto parcel=host::decodeHgssCarrySupplement(*wire);
+        if(!parcel||!package->saveTag())return false;
+        auto occupied=rewards(checkpoint,details,package->localRules());
+        parcel->occupiedCards=std::move(occupied.trainerCards);occupied.trainerCards.clear();
+        auto complete=host::encodeHgssCarrySupplement(*parcel);
+        if(!complete)return false;
+        portable=host::HgssPortableReturnRecipe{{d->binding,std::move(occupied)},*package->saveTag(),std::move(*complete)};
+    }
+    const host::HgssRecipe recipe=portable?host::HgssRecipe{std::move(*portable)}:old?host::HgssRecipe{host::HgssCombinedReturnRecipe{
         {d->binding,rewards(checkpoint,details,package->localRules())},*old}}:registered()?host::HgssRecipe{host::HgssEmptyReturnRecipe{
         d->binding,emptyRewards(checkpoint,details,sequence_)}}:host::HgssRecipe{
         host::HgssReturnRecipe{d->binding,rewards(checkpoint,details,package->localRules())}};

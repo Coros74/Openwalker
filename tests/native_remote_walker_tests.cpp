@@ -25,6 +25,7 @@ int main(int argc,char** argv){
     std::string e;
     std::ifstream file(argv[1]);
     std::string doc((std::istreambuf_iterator<char>(file)),{});
+    doc.resize(doc.rfind('}')+1);
     doc.replace(doc.find("example.custom"),std::string("example.custom").size(),"hgss");
     doc.replace(doc.find("moonlit-meadow"),std::string("moonlit-meadow").size(),"0");
     const std::string owner(64,'a');

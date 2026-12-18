@@ -2,6 +2,10 @@
 #include "../common/local_profile.hpp"
 #include "pwx/host/save_transaction.hpp"
 namespace pwx::platform {
+struct NativeRemoteOrigin {
+    WalkSaveTag tag;
+    std::vector<std::uint8_t> decision,carried;
+};
 enum class LocalReplacement { Clean, Carry, Discard, Blocked };
 class NativeLocal {
 public:
@@ -18,13 +22,16 @@ public:
         unsigned course,std::string& error) const;
     std::string pendingRewardSummary() const;
     bool suspendRegistration(std::string& error);
-    bool retireFallback(std::string& error);
+    bool suspendRegistrationForReview(std::string& error){return suspend(true,error);}
+    bool retireFallback(std::string& error,bool authorizedReplacement=false);
+    std::optional<host::HgssWalkBinding> registrationBinding(std::string& error) const;
     std::unique_ptr<WalkSession> session(std::string& error) const;
     std::string profilePath() const;
+    std::string remoteOriginPath() const {return departure_?journal()+"/"+departure_->id+"/remote-origin":"";}
     bool depart(const std::string&,const std::vector<std::uint8_t>&,host::BoxSlot,unsigned,
         std::uint32_t seed,std::uint64_t nonce,const LocalProfile&,
         const std::function<void(const Encounter&,const SessionEncounters&,unsigned,SelectedSessionArt&,SpriteView&)>&,
-        std::string&,const LocalWalkRules& rules={},bool discard=false);
+        std::string&,const LocalWalkRules& rules={},bool discard=false,const NativeRemoteOrigin* source=nullptr);
     bool resume(std::string&,const host::HgssWriteObserver& observer={});
     bool finish(const std::string&,const std::vector<std::uint8_t>&,const WalkerCheckpoint&,
         const host::HgssRewards&,std::string&,const host::HgssWriteObserver& observer={});
@@ -38,6 +45,7 @@ private:
     bool loadFrom(const std::string& path,std::string& error);
     bool advance(std::string& error);
     bool suspend(bool allowPending,std::string& error);
+    std::optional<std::vector<std::uint8_t>> remoteCarry(const std::string& path,std::string& error) const;
     std::optional<host::HgssCarriedRewards> carried(const host::HgssRewards& date,std::string& error) const;
     std::string replacementPath() const {return journal()+"/"+departure_->id+"/supersedes";}
     std::string profilePath(std::uint32_t sequence) const;

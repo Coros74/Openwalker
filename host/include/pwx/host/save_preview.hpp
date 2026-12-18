@@ -156,6 +156,10 @@ struct HgssReplacementReview {
     std::optional<HgssCarryParcel> carry;
 };
 HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerCheckpoint& checkpoint,
-    std::uint64_t fingerprint,const WalkSession& next);
+    std::uint64_t fingerprint,const std::optional<WalkSaveTag>& next,const WalkSaveTag* priorTag=nullptr);
+inline HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerCheckpoint& checkpoint,
+    std::uint64_t fingerprint,const WalkSession& next,const WalkSaveTag* priorTag=nullptr){
+    return reviewHgssReplacement(old,checkpoint,fingerprint,next.saveTag(),priorTag);
+}
 
 }

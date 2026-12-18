@@ -40,6 +40,11 @@ bool completeReturn(const std::string& root,const Saved&,const ReturnMessage&,st
 bool suspendRegistration(const std::string& root,std::string& error,bool reviewPending=false);
 pwx::host::HgssReplacementReview reviewIncoming(const std::string& root,const pwx::WalkSession& next);
 bool approveIncoming(const std::string& root,const pwx::WalkSession& next,bool discard,std::string& error);
+struct LocalTargetReview {pwx::host::HgssReplacement decision;std::string message,token;};
+LocalTargetReview reviewLocalTarget(const std::string& root,const pwx::WalkSession& next);
+bool approveLocalTarget(const std::string& root,const pwx::WalkSession& next,std::string_view token,
+    Bytes& carried,std::string& error);
+bool finishLocalTarget(const std::string& root,const pwx::WalkSession& next,std::string& error);
 bool retireFallback(const std::string& root,std::string& error);
 bool prepareActivation(const std::string& root,const HandoffRecord&,std::string& error);
 bool retire(const std::string& root,const std::string& id);

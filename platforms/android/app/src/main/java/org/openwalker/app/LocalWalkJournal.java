@@ -156,9 +156,12 @@ final class LocalWalkJournal {
         if(!phase().equals("none")&&!phase().equals("complete"))throw new IOException("A local Pokémon is already out.");
         archiveCompleted();
         Replacement replacement=reviewReplacement(prepared[1]);
+        final boolean replaceRemote=!hosted&&WifiTestActivity.available()&&
+            WifiWalkActivity.state(context)==WifiWalkActivity.REGISTERED;
+        if(replaceRemote&&replacement!=null)throw new IOException("Conflicting registered walkers.");
         if(replacement!=null&&!replacement.digest.equals(approvedReplacement))
             throw new IOException("Review the current empty walk rewards before replacing this stroll.");
-        if(replacement==null&&approvedReplacement!=null)
+        if(replacement==null&&!replaceRemote&&approvedReplacement!=null)
             throw new IOException("The previous walk changed. Review the departure again.");
         String id=hexBytes(random(16)),key=hexBytes(random(32)),before=hash(snapshot),after=hash(prepared[0]);
         LocalImagePlan plan=new LocalImagePlan(snapshot,prepared[0]);
@@ -170,6 +173,13 @@ final class LocalWalkJournal {
         LocalSaveFile src=new LocalSaveFile(context.getContentResolver(),source);
         if(!Arrays.equals(snapshot,src.read()))
             throw new IOException("Game save changed; reopen it before departing.");
+        byte[] remoteCarry=null;
+        if(replaceRemote){
+            final String token=approvedReplacement==null?"":approvedReplacement;
+            remoteCarry=WifiWalkActivity.nativeApproveLocalTarget(context.getFilesDir().getAbsolutePath(),
+                session.toString(),token);
+            if(remoteCarry==null)throw new IOException("Review the wireless walk rewards before starting this stroll.");
+        }
         // The independent dated backup is automatic and verified before we
         // even publish a pending journal, much less write the source.
         String backup=new LocalBackupStore(context.getFilesDir()).create("stroll",id,snapshot,backupOwner(source,snapshot));
@@ -181,6 +191,13 @@ final class LocalWalkJournal {
         write("departure-before.sav",snapshot);write("departure-after.sav",plan.after);
         write("binding.bin",prepared[1]);write("session.json",document);
         record.put("binding_hash",hash(prepared[1])).put("session_hash",hash(document));
+        if(replaceRemote){
+            record.put("replace_remote",true);
+            if(remoteCarry.length!=0){
+                write("remote-carry.bin",remoteCarry);
+                record.put("remote_carry",hash(remoteCarry));
+            }
+        }
         if(replacement!=null){
             record.put("supersedes",replacement.marker).put("discard_previous",replacement.discard);
             if(!replacement.discard){
@@ -387,6 +404,11 @@ final class LocalWalkJournal {
         int year=now.get(Calendar.YEAR),month=now.get(Calendar.MONTH)+1,day=now.get(Calendar.DAY_OF_MONTH);
         byte[] after;
         byte[] supplement=returnSupplement(result);
+        if(record.has("remote_carry")){
+            supplement=verified("remote-carry.bin",record.getString("remote_carry"),8192);
+            supplement=NativeSaveTransaction.attachPortableTrainerCards(supplement,returnSupplement(result));
+            if(supplement==null)throw new IOException("Could not verify carried rewards.");
+        }
         boolean portable=supplement!=null&&supplement.length>=4&&supplement[0]=='H'&&
             supplement[1]=='G'&&supplement[2]=='C'&&supplement[3]=='1';
         JSONObject selected=new JSONObject(new String(session(),StandardCharsets.UTF_8));
@@ -394,7 +416,7 @@ final class LocalWalkJournal {
             byte[] activeBinding=bindingBytes();
             String expected=saveTag(activeBinding).getString("identity");
             JSONObject tag=selected.optJSONObject("save_tag");
-            if(!hosted||record.has("carry_result")||tag==null||!expected.equals(tag.optString("identity")))
+            if((!hosted&&!record.has("remote_carry"))||record.has("carry_result")||tag==null||!expected.equals(tag.optString("identity")))
                 throw new IOException("The carried rewards do not match this transfer.");
             after=NativeSaveTransaction.stagePortableReturn(before,activeBinding,steps,walkWatts,
                 items,gifts,captures,record.getBoolean("uncapped"),rolls,record.getInt("seed"),nature,
@@ -458,6 +480,10 @@ final class LocalWalkJournal {
             if(old.exists()||new File(old.getPath()+".bak").exists()||new File(old.getPath()+".new").exists())
                 throw new IOException("Could not retire the previous registration. Resume activation.");
         }else atomic(new File(context.getFilesDir(),"active-local-walk"),id().getBytes(StandardCharsets.US_ASCII));
+        if(record.optBoolean("replace_remote")&&
+           !WifiWalkActivity.nativeFinishLocalTarget(context.getFilesDir().getAbsolutePath(),
+               new String(session(),StandardCharsets.UTF_8)))
+            throw new IOException("Could not archive the previous wireless registration. Resume activation.");
         }
     }
     void clearMarker()throws Exception{

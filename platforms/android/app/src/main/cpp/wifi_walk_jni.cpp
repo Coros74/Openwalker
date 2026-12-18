@@ -107,13 +107,13 @@ struct Flow {
     }
     void approve(std::uint64_t now){
         if(phase==static_cast<unsigned>(PilotState::Confirm)){pilot.approve(now);return;}
-        if(phase!=11&&phase!=16)return;
+        if(phase!=11&&phase!=18)return;
         if(!returning){
             std::string issue;
             auto next=departure?departure->offeredSession(issue):nullptr;
             {
                 std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
-                if(!next||!ow::wifi::approveIncoming(root,*next,phase==16,issue)){
+                if(!next||!ow::wifi::approveIncoming(root,*next,phase==18,issue)){
                     fail(issue.empty()?"Could not protect the previous walk rewards.":issue);return;
                 }
             }
@@ -159,7 +159,7 @@ struct Flow {
             if(!departure)departure=std::make_unique<DepartureExchange>(*link,PairSide::Receiver,handoff);
             switch(departure->tick(now)){
             case DepartureState::ReviewOffer:{
-                if(phase==11||phase==16)break;
+                if(phase==11||phase==18)break;
                 std::string e;auto offered=departure->offeredSession(e);
                 if(!offered||!offered->transfer()){
                     fail("Invalid walking Pokémon offer.");break;
@@ -173,7 +173,7 @@ struct Flow {
                     using R=pwx::host::HgssReplacement;
                     if(review.decision==R::Blocked){fail(review.message);break;}
                     if(!review.message.empty())summary+="\n"+review.message;
-                    phase=review.decision==R::Discard?16:11;
+                    phase=review.decision==R::Discard?18:11;
                 }
                 break;
             }
@@ -213,6 +213,44 @@ extern "C" {
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeSuspendRegistered(JNIEnv* env,jclass,jstring root){
     try{std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());std::string error;
         return ow::wifi::suspendRegistration(string(env,root),error);
+    }catch(...){return JNI_FALSE;}
+}
+JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeReviewLocalTarget(JNIEnv* env,jclass,jstring root,jstring document){
+    try{
+        std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
+        std::string error;auto next=pwx::parseWalkSession(string(env,document),error);
+        if(!next)return nullptr;
+        auto review=ow::wifi::reviewLocalTarget(string(env,root),*next);
+        auto cls=env->FindClass("java/lang/String");
+        auto result=cls?env->NewObjectArray(3,cls,nullptr):nullptr;
+        if(!result)return nullptr;
+        const std::string fields[]={std::to_string(static_cast<int>(review.decision)),review.message,review.token};
+        for(int i=0;i<3;++i){
+            auto item=env->NewStringUTF(fields[i].c_str());
+            if(!item)return nullptr;
+            env->SetObjectArrayElement(result,i,item);env->DeleteLocalRef(item);
+        }
+        return result;
+    }catch(...){return nullptr;}
+}
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeApproveLocalTarget(JNIEnv* env,jclass,
+    jstring root,jstring document,jstring token){
+    try{
+        std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
+        std::string error;auto next=pwx::parseWalkSession(string(env,document),error);
+        Bytes carried;
+        if(!next||!ow::wifi::approveLocalTarget(string(env,root),*next,string(env,token),carried,error))return nullptr;
+        auto result=env->NewByteArray(static_cast<jsize>(carried.size()));
+        if(result&&!carried.empty())env->SetByteArrayRegion(result,0,static_cast<jsize>(carried.size()),
+            reinterpret_cast<const jbyte*>(carried.data()));
+        return result;
+    }catch(...){return nullptr;}
+}
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeFinishLocalTarget(JNIEnv* env,jclass,jstring root,jstring document){
+    try{
+        std::lock_guard<std::mutex> lock(ow::wifi::storageMutex());
+        std::string error;auto next=pwx::parseWalkSession(string(env,document),error);
+        return next&&ow::wifi::finishLocalTarget(string(env,root),*next,error);
     }catch(...){return JNI_FALSE;}
 }
 JNIEXPORT jint JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeState(JNIEnv* env,jclass,jstring root){

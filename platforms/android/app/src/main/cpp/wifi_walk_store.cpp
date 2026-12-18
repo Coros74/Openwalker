@@ -292,6 +292,42 @@ bool approveIncoming(const std::string& root,const pwx::WalkSession& next,bool d
     }
     return true;
 }
+LocalTargetReview reviewLocalTarget(const std::string& root,const pwx::WalkSession& next){
+    const auto prior=inspect(root,true);
+    const auto review=replacement(root,prior,next);
+    if(review.decision==HgssReplacement::Blocked||review.decision==HgssReplacement::Clean)
+        return {review.decision,review.message,{}};
+    std::string error;
+    auto plan=replacementPlan(root,prior,review,error);
+    auto digest=plan?handoffSha256(plan->data(),plan->size()):std::nullopt;
+    if(!digest)return {HgssReplacement::Blocked,"Could not verify the available rewards.",{}};
+    return {review.decision,review.message,*digest};
+}
+bool approveLocalTarget(const std::string& root,const pwx::WalkSession& next,std::string_view token,
+    Bytes& carried,std::string& error){
+    const auto shown=reviewLocalTarget(root,next);
+    if(shown.decision==HgssReplacement::Blocked||shown.token!=token){
+        error="The previous rewards changed. Review the departure again.";return false;
+    }
+    if(!suspendRegistration(root,error,true)||!approveIncoming(root,next,shown.decision==HgssReplacement::Discard,error))
+        return false;
+    if(shown.decision==HgssReplacement::Carry){
+        const auto p=folder(root,next.transfer()->walkId);
+        auto saved=read(p+"/carried-rewards",8192,error);
+        if(!saved)return false;
+        carried=std::move(*saved);
+    }
+    return true;
+}
+bool finishLocalTarget(const std::string& root,const pwx::WalkSession& next,std::string& error){
+    if(!next.transfer()||exists(ow::local::marker(root))){
+        error="Conflicting registrations; no prior rewards retired.";return false;
+    }
+    HandoffRecord ref;
+    ref.offer.walkId=next.transfer()->walkId;
+    ref.offer.document=std::string(next.document());
+    return finishReplacement(root,ref,error);
+}
 std::optional<ReturnMessage> checkpointOffer(const std::string& root,const Saved& saved,std::string& error){
     if(!saved.record)return {};
     auto profile=openProfile(root,*saved.record,saved.sequence,error);if(!profile)return {};

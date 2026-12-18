@@ -1,5 +1,8 @@
 #pragma once
 #include "native_startup.hpp"
+#if PWX_WITH_HGSS_DEMO
+#include "native_local.hpp"
+#endif
 
 namespace pwx::platform {
 enum class RemoteWalkerState { Idle, Prepared, Active, Frozen, Registered, RegisteredFrozen, Error };
@@ -14,4 +17,15 @@ bool returnNativeRemoteWalk(const std::string& root,std::string& error);
 bool suspendNativeRemoteRegistration(const std::string& root,std::string& error,bool reviewPending=false);
 bool retireNativeRemoteFallback(const std::string& root,std::string& error);
 bool nativeRemoteFallbackPresent(const std::string& root);
+#if PWX_WITH_HGSS_DEMO
+struct NativeLocalTargetReview {
+    host::HgssReplacement decision=host::HgssReplacement::Blocked;
+    std::string message;
+    NativeRemoteOrigin origin;
+};
+NativeLocalTargetReview reviewNativeLocalTarget(const std::string& root,const WalkSaveTag& tag);
+bool retireNativeRemoteForLocal(const std::string& root,const NativeLocal& local,std::string& error);
+bool retirePriorNativeLocal(const std::string& root,NativeLocal& local,std::string& error);
+#endif
+
 }

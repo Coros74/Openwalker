@@ -30,6 +30,9 @@ public final class WifiWalkActivity extends Activity {
         REGISTERED=WalkLifecycle.REGISTERED, REGISTERED_FROZEN=WalkLifecycle.REGISTERED_FROZEN;
     private static native int nativeState(String path);
     private static native boolean nativeSuspendRegistered(String path);
+    static native String[] nativeReviewLocalTarget(String path,String document);
+    static native byte[] nativeApproveLocalTarget(String path,String document,String token);
+    static native boolean nativeFinishLocalTarget(String path,String document);
     static boolean suspendRegistered(android.content.Context context){return !WifiTestActivity.available()||nativeSuspendRegistered(context.getFilesDir().getAbsolutePath());}
     private static native long nativeTrainerStart(boolean receiver,BleGatt adapter,int ip,int mask,int broadcast,long now);
     private static native void nativeTrainerClose(long handle);
@@ -373,10 +376,10 @@ public final class WifiWalkActivity extends Activity {
             }else body.addView(label(returning?"Waiting for the game device to confirm and save the results.":
                 "Waiting for the game device to finish the transfer."));
             break;
-        case "11": case "15": case "16":
+        case "11": case "15": case "18":
             body.addView(label(data[4]));
             final boolean irreversible="15".equals(phase);
-            final boolean discard="16".equals(phase);
+            final boolean discard="18".equals(phase);
             final String action=discard?"Discard rewards and switch saves":trainer?"Confirm trainer encounter":hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
                 irreversible?"Resume verified departure":"Commit departure"):returning?"Send walk results":"Accept Pokémon";
             if(hosting)body.addView(label("Keep the game closed. The save will be verified before sending the confirmation."));

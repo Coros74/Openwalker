@@ -1067,7 +1067,7 @@ std::optional<HgssReturn> stageHgssCombinedReturn(const std::uint8_t* bytes,std:
 }
 
 HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerCheckpoint& checkpoint,
-    std::uint64_t fingerprint,const WalkSession& next){
+    std::uint64_t fingerprint,const std::optional<WalkSaveTag>& next,const WalkSaveTag* priorTag){
     std::string error;
     auto result=emptyWalkReturnData(old,checkpoint,fingerprint,error);
     if(!result||result->joined||checkpoint.walkingPokemon||!result->captures.empty())
@@ -1078,9 +1078,12 @@ HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerC
     std::string summary=std::to_string(result->steps)+" steps, "+std::to_string(result->watts)+" Watts, "+
         std::to_string(result->items.size())+" items, "+std::to_string(result->friendGifts.size())+" gifts, "+
         std::to_string(cards.size())+" trainer records.";
-    if(!old.saveTag()||!next.saveTag()||old.saveTag()->identity!=next.saveTag()->identity)
+    const auto* identity=priorTag?priorTag:(old.saveTag()?&*old.saveTag():nullptr);
+    if(!identity||!next)
+        return {HgssReplacement::Discard,"The save link cannot be verified. Return your rewards to the previous save to keep them. "+summary,{}};
+    if(identity->identity!=next->identity)
         return {HgssReplacement::Discard,"The pending rewards belong to the previous save. "+summary,{}};
-    const auto age=std::uint32_t(next.saveTag()->departureCounter-old.saveTag()->departureCounter);
+    const auto age=std::uint32_t(next->departureCounter-identity->departureCounter);
     if(age<2||age>=0x80000000u)
         return {HgssReplacement::Blocked,"This save is too old for the pending walk rewards.",{}};
     unsigned course=0;
@@ -1089,7 +1092,7 @@ HgssReplacementReview reviewHgssReplacement(const WalkSession& old,const WalkerC
         return {HgssReplacement::Blocked,"The previous route cannot be identified.",{}};
     for(char c:old.routeId())course=course*10+static_cast<unsigned>(c-'0');
     if(!hgss::course(course))return {HgssReplacement::Blocked,"The previous route is unsupported.",{}};
-    HgssCarryParcel carry{*old.saveTag(),course,{}};
+    HgssCarryParcel carry{*identity,course,{}};
     carry.rewards.steps=result->steps;carry.rewards.watts=result->watts;
     carry.rewards.items=std::move(result->items);carry.rewards.friendGifts=std::move(result->friendGifts);
     carry.rewards.trainerCards=std::move(cards);

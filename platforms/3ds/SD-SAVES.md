@@ -112,3 +112,14 @@ journal, verified backups, and recovery rules are identical to Wi-Fi.
 For initial physical validation, use a fresh unused numbered TWiLight
 save copy and close the game before any write. Do not use the live
 `.sav` for a test. Wi-Fi remains the option for Android or other platforms.
+
+### Start a new stroll from a registered empty walker
+
+An empty walker can accept another Pokémon without returning its pending
+steps, Watts, items, gifts, and trainer records first. If the new departure
+matches the last game save, it keeps those rewards separately and returns
+them with the next stroll. Earlier steps do not give the new companion XP.
+When changing saves, **Keep rewards** is the default. Return them to the
+previous save, or explicitly discard them when starting the new stroll.
+A cancelled or interrupted activation keeps the previous registration.
+A wild Pokémon already on the walker must be returned first.

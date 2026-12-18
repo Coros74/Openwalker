@@ -27,6 +27,7 @@
 #include "pwx/step_source.hpp"
 #if PWX_WITH_WIFI_TEST
 #include "native_remote_walker.hpp"
+#include "pwx/host/native_departure.hpp"
 #include "native_trainer.hpp"
 #include "wireless_board.hpp"
 #if PWX_WITH_HGSS_DEMO
@@ -317,12 +318,12 @@ int main() {
     if(remote!=RemoteWalkerState::Idle&&local.busy()){
         // Only an explicitly suspended clean registration may coexist with
         // a pending replacement. A completed replacement retires fallback.
-        if(local.fallbackRegistration()&&local.cleanRegistered()&&
+        if(local.fallbackRegistration()&&
            (remote==RemoteWalkerState::Active||remote==RemoteWalkerState::Frozen)){
-            if(!local.retireFallback(error))return quitWithError(error.c_str());
+            if(!pwx::platform::retirePriorNativeLocal(current,local,error))return quitWithError(error.c_str());
         }else if(remote==RemoteWalkerState::Registered&&pwx::platform::nativeRemoteFallbackPresent(current)&&
                  local.active()&&!local.registered()){
-            if(!pwx::platform::retireNativeRemoteFallback(current,error))return quitWithError(error.c_str());
+            if(!pwx::platform::retireNativeRemoteForLocal(current,local,error))return quitWithError(error.c_str());
             remote=pwx::platform::inspectNativeRemoteWalker(current,error);
             if(remote!=RemoteWalkerState::Idle)return quitWithError("Conflicting registration; files preserved.");
         }else if(!(local.fallbackRegistration()&&remote==RemoteWalkerState::Prepared)&&
@@ -453,7 +454,8 @@ int main() {
         const bool remoteEmpty=remote==RemoteWalkerState::Registered&&!game->walkingPokemon();
         bool allowed=(startup->unregistered()||cleanRegistered()||remoteEmpty)&&!frozenTransfer();
 #if PWX_WITH_HGSS_DEMO
-        allowed=allowed&&(!local.busy()||cleanRegistered());
+        const bool localEmpty=local.registered()&&!game->walkingPokemon()&&!frozenTransfer();
+        allowed=(allowed&&!local.busy())||localEmpty;
 #endif
         game->setReceiveAvailable(allowed);
         game->remoteReturnAvailable(remoteActive());
@@ -565,10 +567,14 @@ int main() {
             if(receive){
                 const bool resuming=remote==RemoteWalkerState::Prepared;
                 const bool remoteEmpty=remote==RemoteWalkerState::Registered&&!game->walkingPokemon();
-                bool blocked=!resuming&&(remoteFrozen()||(!startup->unregistered()&&!cleanRegistered()&&!remoteEmpty)||
+                bool localEmpty=false;
+#if PWX_WITH_HGSS_DEMO
+                localEmpty=local.replaceableRegistration()&&!game->walkingPokemon();
+#endif
+                bool blocked=!resuming&&(remoteFrozen()||(!startup->unregistered()&&!cleanRegistered()&&!remoteEmpty&&!localEmpty)||
                     (remoteActive()&&!remoteEmpty));
 #if PWX_WITH_HGSS_DEMO
-                if(!resuming&&local.busy()&&(!cleanRegistered()||!local.suspendRegistration(error)))blocked=true;
+                if(!resuming&&local.busy()&&(!localEmpty||!local.suspendRegistrationForReview(error)))blocked=true;
 #endif
                 if(blocked){if(error.empty())error="Finish the current walk or return first.";}
                 else stay=pwx::platform::receiveNativeRemoteWalk(current,startup->profile,error);
@@ -581,7 +587,8 @@ int main() {
             const auto updated=pwx::platform::inspectNativeRemoteWalker(current,inspectError);
             if(updated==RemoteWalkerState::Error)return quitWithError(inspectError.c_str());
 #if PWX_WITH_HGSS_DEMO
-            if(updated==RemoteWalkerState::Active&&local.fallbackRegistration()&&!local.retireFallback(error))
+            if(updated==RemoteWalkerState::Active&&local.fallbackRegistration()&&
+               !pwx::platform::retirePriorNativeLocal(current,local,error))
                 return quitWithError(error.c_str());
 #endif
             const bool changed=updated!=remote;
@@ -652,7 +659,11 @@ int main() {
             !game->walkState().totalSteps&&!game->walkState().watts&&!game->inventory().count()&&
             !game->captures().count()&&!game->peers().giftCount();
         if(action==HomeAction::LocalStroll&&!canReplace&&!frozenTransfer()&&game->registeredEmpty()&&
-            !game->walkingPokemon()&&local.replaceableRegistration())canReplace=true;
+            !game->walkingPokemon()&&(local.replaceableRegistration()
+#if PWX_WITH_WIFI_TEST
+              ||remote==RemoteWalkerState::Registered
+#endif
+            ))canReplace=true;
         if(selectingNewWalk&&!canReplace&&(local.busy()||!startup->unregistered()
 #if PWX_WITH_WIFI_TEST
             ||remote!=RemoteWalkerState::Idle
@@ -680,7 +691,7 @@ int main() {
                         changed=local.resume(error);
 #if PWX_WITH_WIFI_TEST
                         if(changed&&local.active()&&!local.registered()&&remote==RemoteWalkerState::Registered){
-                            if(!pwx::platform::retireNativeRemoteFallback(current,error))return quitWithError(error.c_str());
+                            if(!pwx::platform::retireNativeRemoteForLocal(current,local,error))return quitWithError(error.c_str());
                             remote=pwx::platform::inspectNativeRemoteWalker(current,error);
                         }
 #endif
@@ -763,8 +774,27 @@ int main() {
                     if(mode==pwx::platform::DepartureMode::Send)
                         return pwx::platform::sendNativeWalk(current,assets.current(),path,bytes,box,slot,route,notice,enhancements);
 #endif
+                    const pwx::platform::NativeRemoteOrigin* origin=nullptr;
 #if PWX_WITH_WIFI_TEST
-                    if(remote==RemoteWalkerState::Registered&&!pwx::platform::suspendNativeRemoteRegistration(current,notice))return false;
+                    pwx::platform::NativeLocalTargetReview remoteReview;
+                    if(remote==RemoteWalkerState::Registered){
+                        auto plan=pwx::host::stageHgssDeparture(bytes.data(),bytes.size(),{box,slot},route,notice);
+                        auto tag=plan?pwx::host::makeHgssSaveTag(plan->binding):std::nullopt;
+                        if(!tag)return false;
+                        remoteReview=pwx::platform::reviewNativeLocalTarget(current,*tag);
+                        using Decision=pwx::host::HgssReplacement;
+                        if(remoteReview.decision==Decision::Blocked){notice=remoteReview.message;return false;}
+                        if(remoteReview.decision==Decision::Discard||remoteReview.decision==Decision::Carry){
+                            bool discard=remoteReview.decision==Decision::Discard;
+                            const auto chosen=pwx::platform::wireless_board::choose(
+                                discard?"Switch game saves?":"Keep your walk rewards",remoteReview.message,
+                                discard?std::vector<std::string>{"Keep rewards","Discard rewards and switch saves"}:
+                                    std::vector<std::string>{"Go back","Continue"},false,"Game saves");
+                            if(chosen!=1){notice.clear();return false;}
+                        }
+                        if(!pwx::platform::suspendNativeRemoteRegistration(current,notice,true))return false;
+                        origin=&remoteReview.origin;
+                    }
 #endif
                     using pwx::platform::LocalReplacement;
                     const auto replacement=local.reviewReplacement(bytes,{box,slot},route,notice);
@@ -790,10 +820,10 @@ int main() {
                         pwx::SelectedSessionArt& out,pwx::SpriteView& routeArt){
                             art.load(assets.current().sprites,assets.current().routes,background,mon,encounters);
                             out=art.selected();if(art.route().valid())routeArt=art.route();
-                        },notice,enhancements,discard);
+                        },notice,enhancements,discard,origin);
 #if PWX_WITH_WIFI_TEST
                     if(changed&&remote==RemoteWalkerState::Registered){
-                        if(!pwx::platform::retireNativeRemoteFallback(current,notice)){
+                        if(!pwx::platform::retireNativeRemoteForLocal(current,local,notice)){
                             error=notice;return true;
                         }
                         remote=pwx::platform::inspectNativeRemoteWalker(current,notice);

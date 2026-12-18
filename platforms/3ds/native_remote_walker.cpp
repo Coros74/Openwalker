@@ -1,5 +1,9 @@
 #include "pwx/host/save_preview.hpp"
 #include "native_remote_walker.hpp"
+#if PWX_WITH_HGSS_DEMO
+#include "native_local.hpp"
+#include "pwx/host/native_departure.hpp"
+#endif
 #include "pwx/transport/departure_exchange.hpp"
 #include "pwx/transport/handoff_file_store.hpp"
 #include "pwx/transport/stroll_return.hpp"
@@ -231,9 +235,28 @@ struct PriorReview {
     std::optional<HandoffRecord> record;
     std::optional<Interval> settled;
     HgssReplacementReview review;
+    std::optional<Bytes> localWitness{};
 };
 PriorReview reviewPrior(const std::string& root,const WalkSession& next){
-    if(!present(fallback(root)))return {{},{},{HgssReplacement::Clean,{},{}}};
+    if(!present(fallback(root))){
+#if PWX_WITH_HGSS_DEMO
+        NativeLocal local(root);std::string reason;
+        if(!local.read(reason))return {{},{},{HgssReplacement::Blocked,reason,{}}};
+        if(local.fallbackRegistration()){
+            const auto binding=local.registrationBinding(reason);
+            auto package=local.session(reason);LocalProfile profile;
+            ProfileStore store(local.profilePath());
+            auto tag=binding?makeHgssSaveTag(*binding):std::nullopt;
+            if(!package||!tag||store.load(profile)!=LoadProfile::Loaded)
+                return {{},{},{HgssReplacement::Blocked,"Previous local registration could not be verified.",{}}};
+            auto result=reviewHgssReplacement(*package,profile.walker,profile.sessionFingerprint,next,&*tag);
+            const auto encoded=encodeProfile(profile);Bytes witness(encoded.begin(),encoded.end());
+            const auto path=local.profilePath();witness.insert(witness.end(),path.begin(),path.end());
+            return {{},{},std::move(result),std::move(witness)};
+        }
+#endif
+        return {{},{},{HgssReplacement::Clean,{},{}}};
+    }
     std::string error;HandoffFileStore old(fallback(root),PairSide::Receiver);
     if(!load(old,error,true)||!old.current()||state(root,old,error)!=RemoteWalkerState::Registered)
         return {{},{},{HgssReplacement::Blocked,"Finish the previous transfer first.",{}}};
@@ -244,6 +267,12 @@ PriorReview reviewPrior(const std::string& root,const WalkSession& next){
         profile->profile.walker,profile->profile.sessionFingerprint,next)};
 }
 std::optional<Bytes> replacementPlan(const std::string& root,const PriorReview& prior,std::string& error){
+    if(prior.localWitness){
+        auto digest=handoffSha256(prior.localWitness->data(),prior.localWitness->size());
+        if(!digest)return {};
+        Bytes plan{static_cast<std::uint8_t>(prior.review.decision==HgssReplacement::Carry?'C':'D'),'L'};
+        plan.insert(plan.end(),digest->begin(),digest->end());return plan;
+    }
     if(!prior.record||!prior.settled)return {};
     auto profile=readProfile(root,*prior.record,prior.settled->sequence,error);
     auto previous=profile?checkpointOffer(root,*prior.record,*prior.settled,*profile,error):std::nullopt;
@@ -334,6 +363,72 @@ bool suspendNativeRemoteRegistration(const std::string& root,std::string& error,
     if(!moveChain(chain(root),fallback(root))){error="Cannot preserve the previous registration.";return false;}
     return true;
 }
+#if PWX_WITH_HGSS_DEMO
+NativeLocalTargetReview reviewNativeLocalTarget(const std::string& root,const WalkSaveTag& tag){
+    std::string error;auto old=currentStore(root,error);
+    if(!old||!old->current()||state(root,*old,error)!=RemoteWalkerState::Registered)
+        return {HgssReplacement::Blocked,"Finish the previous transfer first.",{}};
+    const auto settled=interval(root,*old->current(),error);
+    const auto profile=settled?readProfile(root,*old->current(),settled->sequence,error):nullptr;
+    if(!profile)return {HgssReplacement::Blocked,error,{}};
+    auto review=reviewHgssReplacement(*profile->session,profile->profile.walker,profile->profile.sessionFingerprint,
+        std::optional<WalkSaveTag>(tag));
+    NativeLocalTargetReview result{review.decision,review.message,{tag,{},{}}};
+    if(review.decision==HgssReplacement::Blocked||review.decision==HgssReplacement::Clean)return result;
+    const auto expected=replacementPlan(root,PriorReview{*old->current(),settled,review},error);
+    if(!expected)return {HgssReplacement::Blocked,"Could not verify previous wireless rewards.",{}};
+    result.origin.decision=*expected;
+    if(review.carry){
+        auto payload=encodeHgssCarrySupplement({{},*review.carry});
+        if(!payload)return {HgssReplacement::Blocked,"The previous rewards cannot be retained.",{}};
+        result.origin.carried=std::move(*payload);
+    }
+    return result;
+}
+bool retireNativeRemoteForLocal(const std::string& root,const NativeLocal& local,std::string& error){
+    if(!present(fallback(root)))return true;
+    if(!present(local.remoteOriginPath()))return retireNativeRemoteFallback(root,error);
+    auto current=local.session(error);
+    if(!current||!current->saveTag())return false;
+    auto review=reviewNativeLocalTarget(root,*current->saveTag());
+    if(review.origin.decision.empty()||readFrame(local.remoteOriginPath(),review.origin.decision.size())!=review.origin.decision||
+        (!review.origin.carried.empty()&&readFrame(local.remoteOriginPath()+".carry",review.origin.carried.size())!=review.origin.carried)){
+        error="Previous wireless reward decision differs. Original files preserved.";return false;
+    }
+    HandoffFileStore old(fallback(root),PairSide::Receiver);
+    if(!load(old,error,true)||!old.current()||!moveChain(fallback(root),folder(root,old.current()->offer.walkId)+"/retired")){
+        if(error.empty())error="Could not archive the wireless registration.";return false;
+    }
+    return true;
+}
+#endif
+#if PWX_WITH_HGSS_DEMO
+bool retirePriorNativeLocal(const std::string& root,NativeLocal& local,std::string& error){
+    if(!local.fallbackRegistration())return true;
+    if(local.cleanRegistered())return local.retireFallback(error);
+    auto live=currentStore(root,error);
+    if(!live||!live->current()||live->current()->phase!=HandoffPhase::WalkerActive)return false;
+    const auto& next=*live->current();
+    auto session=parseWalkSession(next.offer.document,error);
+    if(!session)return false;
+    auto prior=reviewPrior(root,*session);
+    if(!prior.localWitness||prior.review.decision==HgssReplacement::Blocked||prior.review.decision==HgssReplacement::Clean){
+        error="Cannot verify previous local rewards.";return false;
+    }
+    const auto p=folder(root,next.offer.walkId);
+    auto expected=replacementPlan(root,prior,error);
+    if(!expected||readFrame(p+"/replacement",expected->size())!=expected){
+        error="Previous local reward decision changed.";return false;
+    }
+    if(prior.review.carry){
+        auto carried=encodeHgssCarrySupplement({{},*prior.review.carry});
+        if(!carried||readFrame(p+"/carried-rewards",carried->size())!=carried){
+            error="Previous local rewards could not be verified.";return false;
+        }
+    }
+    return local.retireFallback(error,true);
+}
+#endif
 bool nativeRemoteFallbackPresent(const std::string& root){return present(fallback(root));}
 bool retireNativeRemoteFallback(const std::string& root,std::string& error){
     error.clear();

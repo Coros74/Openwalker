@@ -164,6 +164,16 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
         uncapped,rolls,seed,nature,year,month,day,summary,supplement,&carry);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_attachPortableTrainerCards(JNIEnv* env,jclass,
+    jbyteArray carry,jbyteArray cards){
+    try{
+        auto decoded=decodeHgssCarrySupplement(bytes(env,carry,8192,false));
+        if(!decoded||!decoded->occupiedCards.empty())return nullptr;
+        if(cards)decoded->occupiedCards=decodeHgssTrainerCards(bytes(env,cards,4096,false));
+        auto exact=encodeHgssCarrySupplement(*decoded);
+        return exact?javaBytes(env,*exact):nullptr;
+    }catch(...){return nullptr;}
+}
 JNIEXPORT jint JNICALL Java_org_openwalker_app_NativeSaveTransaction_compareRegisteredSave(JNIEnv* env,jclass,
     jbyteArray prior,jbyteArray selected){
     try{

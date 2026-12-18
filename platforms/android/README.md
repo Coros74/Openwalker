@@ -275,3 +275,12 @@ both devices before confirming. Either side can cancel. No game, trainer, or
 save data is used. Leaving the screen closes the diagnostic. The test APK
 includes the Mbed TLS and TF-PSA-Crypto license notices under
 `assets/third-party-licenses/`.
+
+An empty registered walker can start a new stroll without first turning in
+pending rewards. A verified same-save departure keeps those rewards for the
+next return, without filling the new stroll's inventory or giving its
+companion extra XP. To switch saves, return the rewards to their original
+save or explicitly discard them; cancellation or failed activation does not
+discard anything. For old wireless registrations without a save tag, return
+the pending rewards once before starting a tagged stroll. Carryover over
+wireless requires updated builds on both devices.
