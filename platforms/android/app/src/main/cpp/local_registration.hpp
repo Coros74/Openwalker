@@ -67,7 +67,8 @@ inline bool clean(const std::string& root,std::string& error){
         error="A registered return still needs recovery.";return false;
     }
     auto p=load(root,*r,error);
-    return p&&cleanEmptyInterval(*p->session,p->profile);
+    return p&&cleanEmptyInterval(*p->session,p->profile)&&
+        pwx::host::pendingHgssTrainerCards(p->profile.walker.peer).empty();
 }
 inline std::optional<std::string> result(const std::string& root,const std::string& id,std::uint32_t seq,std::string& error){
     auto p=load(root,Registration{id,seq},error);if(!p)return {};
@@ -94,6 +95,16 @@ inline std::optional<std::string> result(const std::string& root,const std::stri
         ",\"captures\":"+list(data->captures)+"}";
     ow::appendReturnSupplement(json,supplement);
     return json;
+}
+inline std::optional<std::string> replaceableResult(const std::string& root,std::string& error){
+    auto r=read(root,error);if(!r)return {};
+    const auto pending=folder(root,r->id)+"/empty-return-"+std::to_string(r->sequence)+"/journal.json";
+    if(profileFilePresent(pending)||profileFilePresent(pending+".bak")||profileFilePresent(pending+".new")){
+        error="A registered return still needs recovery.";return {};
+    }
+    auto p=load(root,*r,error);
+    if(!p||p->profile.walker.walkingPokemon||p->profile.walker.companion.generated)return {};
+    return result(root,r->id,r->sequence,error);
 }
 inline bool successor(const std::string& root,const std::string& id,std::uint32_t seq,std::string_view frozen,std::string& error){
     if(!validId(id)||seq==UINT32_MAX){error="Invalid local successor identity.";return false;}

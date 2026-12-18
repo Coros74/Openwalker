@@ -221,6 +221,9 @@ A native outgoing companion blocks another departure.
 Browsing remains read-only. **Go for a stroll** automatically creates a dated
 backup in the app-private backup folder, verifies it, then stages and verifies
 the native outgoing image. A separate dated backup is made before return too.
+The 10 newest verified automatic backups per selected save are retained; extras
+needed for transfer recovery and older backups with unknown ownership aren't
+pruned. A moved save can start a new rotation group. Exported copies are unaffected.
 Use **Save backups** from settings (the hub gear or walker gear) or the pending-transfer screen
 to export a verified copy. Uninstalling the app removes these private backups.
 Only writable seekable local files are supported. Close the game/emulator before

@@ -149,6 +149,16 @@ final class RegisteredReturnJournal {
             throw new IOException("Return does not belong to this registered walk.");
         return r;
     }
+    byte[] carryBinding()throws Exception{
+        if(metadata()!=null)throw new IOException("Finish the pending registered return first.");
+        return verify(new File(root,"binding.bin"),registration.getString("binding_hash"),187);
+    }
+    JSONObject checkCarry(String raw)throws Exception{
+        JSONObject r=checkResult(raw);
+        if(r.getBoolean("joined")||LocalWalkJournal.list(r,"captures",3).length!=0)
+            throw new IOException("Return the wild Pokémon before starting another stroll.");
+        return r;
+    }
     private int draw(byte[] key,String domain,int index,int bound)throws Exception{
         byte[] input=LocalWalkJournal.join(domain.getBytes(StandardCharsets.US_ASCII),
             ByteBuffer.allocate(8).putInt(sequence).putInt(index).array());
@@ -189,7 +199,8 @@ final class RegisteredReturnJournal {
             if(!Arrays.equals(approved.plan.before,target(approved.target).read()))
                 throw new IOException("The save changed. Review the return again.");
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create registered return journal.");
-            String backup=new LocalBackupStore(context.getFilesDir()).create("return",id,approved.plan.before);
+            String backup=new LocalBackupStore(context.getFilesDir()).create("return",id,approved.plan.before,
+                LocalWalkJournal.backupOwner(approved.target,approved.plan.before));
             LocalWalkJournal.atomic(file("before.sav"),approved.plan.before);
             LocalWalkJournal.atomic(file("after.sav"),approved.plan.after);
             LocalWalkJournal.atomic(file("result.json"),raw.getBytes(StandardCharsets.UTF_8));
@@ -205,10 +216,12 @@ final class RegisteredReturnJournal {
         synchronized(LocalWalkJournal.LOCK){
             JSONObject m=metadata();if(m==null||!"complete".equals(m.getString("phase")))return false;
             if(!result().equals(raw))throw new IOException("Registered result differs from its committed receipt.");
-            byte[] before=verify(file("before.sav"),m.getString("before"),LocalImagePlan.SIZE);
+            // Durable completion and the verified private journal images
+            // are the receipt; only pending publication needs the external
+            // backup, which can now rotate out.
+            verify(file("before.sav"),m.getString("before"),LocalImagePlan.SIZE);
             verify(file("after.sav"),m.getString("after"),LocalImagePlan.SIZE);
-            if(!m.optBoolean("attempted")||m.optString("identity").isEmpty()||
-               !Arrays.equals(before,new LocalBackupStore(context.getFilesDir()).read(m.getString("backup"))))
+            if(!m.optBoolean("attempted")||m.optString("identity").isEmpty())
                 throw new IOException("Registered commit evidence differs.");
             return true;
         }
@@ -233,6 +246,7 @@ final class RegisteredReturnJournal {
             });
             m.put("phase","complete");
             LocalWalkJournal.atomic(file("journal.json"),m.toString().getBytes(StandardCharsets.UTF_8));
+            new LocalBackupStore(context.getFilesDir()).release(m.getString("backup"));
         }
     }
 }

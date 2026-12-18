@@ -75,7 +75,10 @@ Close the game/emulator before selecting the source or confirming a write.
   If an already authorized return is interrupted, choose
   **Resume authorized return** to resume it or replay the verified receipt. The walker must retain the frozen results.
   Do not delete the app's transaction or handoff folders. Backups are kept
-  in `/3ds/OpenWalker/backup` on the SD card.
+  in `/3ds/OpenWalker/backup` on the SD card. The 10 newest verified automatic
+  backups per selected save are retained, plus backups needed for interrupted
+  recovery and older backups with unknown ownership. Copy a backup out of this
+  folder to keep it permanently.
 
 ## Android host, 3DS walker
 

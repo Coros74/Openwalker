@@ -497,6 +497,15 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_cleanLocalRegist
     std::string path(a),error;env->ReleaseStringUTFChars(root,a);
     try{return ow::local::clean(path,error);}catch(...){return JNI_FALSE;}
 }
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_localReplacementResult(JNIEnv* env,jclass,jstring root){
+    if(!root)return nullptr;
+    auto a=env->GetStringUTFChars(root,nullptr);if(!a)return nullptr;
+    std::string path(a),error;env->ReleaseStringUTFChars(root,a);
+    try{
+        auto data=ow::local::replaceableResult(path,error);
+        return data?env->NewStringUTF(data->c_str()):nullptr;
+    }catch(...){return nullptr;}
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_finishLocalWalk(JNIEnv* env,jclass,jstring id) {
     if(!runtime||!runtime->session||!runtime->session->transfer())return JNI_TRUE;
     if(runtime->remote)return JNI_TRUE; // An old local completion cannot clear a wireless walk.

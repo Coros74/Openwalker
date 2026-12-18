@@ -40,6 +40,19 @@ public final class RegisteredReturnJournalSmoke {
         try{j.resume(result(id,digest,1,201,false));throw new AssertionError("altered result accepted");}catch(java.io.IOException expected){}
         j.resume(first);check(j.committed(first),"exact retry committed");
         byte[] firstReturn=Files.readAllBytes(copy);
+        JSONObject finished=new JSONObject(Files.readString(root.resolve("wifi-host-walks").resolve(id)
+            .resolve("empty-return-1").resolve("journal.json")));
+        LocalBackupStore store=new LocalBackupStore(root.toFile());
+        String owner=LocalWalkJournal.backupOwner(target,firstReturn);
+        check(owner!=null,"registered backup ownership established");
+        Thread.sleep(2);
+        for(int n=0;n<11;n++){
+            String rotated=store.create("return",String.format(java.util.Locale.ROOT,"%032x",n),firstReturn,owner);
+            store.release(rotated);
+        }
+        check(!Files.exists(root.resolve("backup").resolve(finished.getString("backup"))),
+            "committed registered backup aged out");
+        check(j.committed(first),"archived registered receipt remains valid after backup rotation");
         // Overwrite only the host singleton with another cancelled departure.
         // The completed root registration must independently remain usable.
         Path other=root.resolve("other.sav");Files.write(other,raw);
@@ -85,6 +98,31 @@ public final class RegisteredReturnJournalSmoke {
         check(NativeWalker.init(device.toString())==null&&NativeWalker.cleanRegistered()&&
               !RegisteredReturnJournal.localPending(localContext),"startup advances verified local receipt");
         check(new JSONObject(NativeWalker.localReturnResult()).getInt("empty_sequence")==2,"new local result identity after recovery");
+        check(NativeWalker.resetCounter()&&NativeWalker.sample(700)&&NativeWalker.sample(900),"previous rewards before next companion");
+        byte[] beforeNext=Files.readAllBytes(localSave);
+        byte[][] nextLocal=NativeSaveTransaction.depart(beforeNext,18,30,0,1235);
+        LocalWalkJournal.Replacement carry=local.reviewReplacement(nextLocal[1]);
+        check(carry!=null&&!carry.discard&&carry.summary.contains("10 Watts"),"review shared save carryover");
+        try{
+            local.begin(localUri,beforeNext,nextLocal,new JSONObject(new String(nextLocal[2],StandardCharsets.UTF_8)),1235,false,false,true);
+            throw new AssertionError("explicit review required");
+        }catch(java.io.IOException expected){}
+        check(Arrays.equals(beforeNext,Files.readAllBytes(localSave)),"unapproved departure leaves save unchanged");
+        local.begin(localUri,beforeNext,nextLocal,new JSONObject(new String(nextLocal[2],StandardCharsets.UTF_8)),1235,false,false,true,carry.digest);
+        // Republish activation as startup would after a crash. Neither the
+        // new owner nor the predecessor's reward escrow may be lost.
+        local=new LocalWalkJournal(localContext);
+        local.activateMarker();local.activateMarker();
+        check(RegisteredReturnJournal.localRegistration(localContext)==null,"old marker retired after activation");
+        check(NativeWalker.init(device.toString())==null&&NativeWalker.activeWalk(),"next companion starts active");
+        check(NativeWalker.resetCounter()&&NativeWalker.sample(1000)&&NativeWalker.sample(1060),"next walk tracks fresh steps");
+        String secondOccupied=NativeWalker.localReturnResult();
+        LocalWalkJournal.ReturnReview combined=local.reviewReturn(localUri,secondOccupied);
+        check(combined.xpGained==60&&combined.watts==13,"parked steps do not increase the next companion's XP");
+        local.commitReturn(combined);
+        check(NativeWalker.finishLocalWalk(local.id()),"second occupied return completed");
+        local.clearMarker();
+        check(NativeWalker.init(device.toString())==null&&NativeWalker.cleanRegistered(),"combined return credited once");
         check(Arrays.equals(raw,Files.readAllBytes(original)),"independent fixture remains intact");
         System.out.println("Android registered journal: archive, exact interrupted retry, four catches and old receipt replay passed.");
     }

@@ -10,8 +10,13 @@
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #else
 #include <unistd.h>
+#include <dirent.h>
 #endif
 
 namespace pwx::host {
@@ -74,13 +79,27 @@ bool writeNewFile(const std::string& path,const std::uint8_t* data,std::size_t s
     // verified marker, rather than risk deleting or clobbering other data.
     return ok;
 }
+std::optional<std::vector<std::string>> listEntries(const std::string& dir);
 std::optional<std::string> reserveBackupDirectory(const std::string& parent){
     const auto seconds=std::time(nullptr);
     if(seconds==static_cast<std::time_t>(-1))return std::nullopt;
     const auto* time=std::localtime(&seconds);
     char date[32]{};
     if(!time||!std::strftime(date,sizeof(date),"%Y%m%d-%H%M%S",time))return std::nullopt;
-    for(unsigned n=0;n<1000;++n){
+    // Do not reuse a lower same-second suffix retired by rotation.
+    unsigned first=0;
+    const auto names=listEntries(parent);
+    if(names){
+        const std::string prefix=std::string(date)+"-";
+        for(const auto& name:*names){
+            if(name.size()!=prefix.size()+3||name.compare(0,prefix.size(),prefix)!=0)continue;
+            const auto suffix=name.substr(prefix.size());
+            if(!std::all_of(suffix.begin(),suffix.end(),[](char c){return c>='0'&&c<='9';}))continue;
+            const auto next=unsigned(suffix[0]-'0')*100+unsigned(suffix[1]-'0')*10+unsigned(suffix[2]-'0')+1;
+            first=std::max(first,next);
+        }
+    }
+    for(unsigned n=first;n<1000;++n){
         char suffix[8]{};std::snprintf(suffix,sizeof(suffix),"-%03u",n);
         const auto path=pathJoin(parent,std::string(date)+suffix);
         // No rename-overwrite: both the reservation directory and the
@@ -449,6 +468,137 @@ bool durableMarker(const std::string& dir,const std::string& name,const Bytes& m
     }
     return false;
 }
+
+constexpr std::size_t kRollingBackups=10;
+
+// Only directories this version created for a verified transaction are
+// eligible. Exports, legacy copies, links, and unexpected entries are left
+// alone. The journals outlive backup rotation and are never pruned here.
+bool isOrdinaryPath(const std::string& path,bool wantDirectory){
+#ifdef _WIN32
+    const auto attrs=GetFileAttributesA(path.c_str());
+    if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_REPARSE_POINT))return false;
+    return bool(attrs&FILE_ATTRIBUTE_DIRECTORY)==wantDirectory;
+#else
+    Stat s{};
+#if defined(__3DS__)
+    // sdmc: is FAT and does not support symbolic links.
+    if(pathStat(path.c_str(),&s)!=0)return false;
+#else
+    if(lstat(path.c_str(),&s)!=0)return false;
+#endif
+    return wantDirectory?directory(s):regular(s);
+#endif
+}
+std::optional<std::vector<std::string>> listEntries(const std::string& dir){
+    std::vector<std::string> names;
+#ifdef _WIN32
+    WIN32_FIND_DATAA entry{};
+    const auto handle=FindFirstFileA(pathJoin(dir,"*").c_str(),&entry);
+    if(handle==INVALID_HANDLE_VALUE)return std::nullopt;
+    do {
+        std::string name=entry.cFileName;
+        if(name!="."&&name!="..")names.push_back(std::move(name));
+    }while(FindNextFileA(handle,&entry));
+    const bool ok=GetLastError()==ERROR_NO_MORE_FILES;
+    FindClose(handle);
+    if(!ok)return std::nullopt;
+#else
+    auto* handle=opendir(dir.c_str());
+    if(!handle)return std::nullopt;
+    for(;;){
+        errno=0;
+        const auto* entry=readdir(handle);
+        if(!entry){
+            const bool ok=errno==0;
+            closedir(handle);
+            if(!ok)return std::nullopt;
+            break;
+        }
+        std::string name=entry->d_name;
+        if(name!="."&&name!="..")names.push_back(std::move(name));
+    }
+#endif
+    return names;
+}
+bool datedBackupName(const std::string& name){
+    if(name.size()!=19)return false;
+    for(std::size_t i=0;i<name.size();++i){
+        if(i==8||i==15){if(name[i]!='-')return false;}
+        else if(name[i]<'0'||name[i]>'9')return false;
+    }
+    return true;
+}
+std::string backupGroup(const std::string& source,const SavePreview& save){
+    return source+"\n"+save.game+"\n"+save.trainerName+"\n"+std::to_string(save.tid)+":"+
+        std::to_string(save.sid)+":"+std::to_string(save.gender)+":"+std::to_string(save.language);
+}
+void rotateBackups(const HgssTransaction& current,const std::string& backupRoot,
+    const std::string& latest,const Bytes& image){
+    if(!isOrdinaryPath(backupRoot,true))return;
+    std::string error;const auto save=previewHgss(image.data(),image.size(),error);
+    if(!save)return;
+    const auto group=backupGroup(current.sourcePath,*save);
+    const std::string verifiedText="OPENWALKER-HGSS-VERIFIED-1\nsize=524288\nsource="+current.sourcePath+"\n";
+    const Bytes verifiedMarker(verifiedText.begin(),verifiedText.end());
+    const auto latestParent=parentDirectory(latest);
+    const auto latestName=latestParent.substr(latestParent.find_last_of("/\\")+1);
+    Bytes owner;putString(owner,"OPENWALKER-BACKUP-OWNER-1");putString(owner,group);
+    putString(owner,current.journalRoot);putString(owner,current.id);
+    if(!writeVerified(pathJoin(latestParent,"rotation"),owner)||!flushDirectory(latestParent))return;
+    auto names=listEntries(backupRoot);
+    if(!names)return;
+    std::sort(names->begin(),names->end(),std::greater<std::string>{});
+    std::size_t rank=0;
+    for(const auto& name:*names){
+        if(!datedBackupName(name))continue;
+        const auto dir=pathJoin(backupRoot,name);
+        const auto backup=pathJoin(dir,"original.sav");
+        const auto marker=pathJoin(dir,"verified.txt");
+        const auto rotation=pathJoin(dir,"rotation");
+        if(!isOrdinaryPath(dir,true)||!isOrdinaryPath(rotation,false)||
+           !isOrdinaryPath(marker,false)||!isOrdinaryPath(backup,false))continue;
+        const auto ownerRecord=readBounded(rotation,kMetaLimit);
+        if(!ownerRecord)continue;
+        Reader reader{*ownerRecord};
+        if(reader.str()!="OPENWALKER-BACKUP-OWNER-1"||reader.str()!=group)continue;
+        const auto journalRoot=reader.str(),id=reader.str();
+        HgssTransaction t{id,current.sourcePath,journalRoot};
+        if(!reader.ok||reader.pos!=ownerRecord->size()||!validTransaction(t))continue;
+        const auto journal=pathJoin(journalRoot,id);
+        const auto meta=readBounded(pathJoin(journal,"metadata"),kMetaLimit);
+        std::string recordedBackup;
+        if(!meta||!decodeMeta(*meta,t,recordedBackup)||recordedBackup!=backup||
+           readBounded(pathJoin(journal,"ready"),kMetaLimit)!=meta)continue;
+        Stat st{};
+        if(pathStat(backup.c_str(),&st)!=0||st.st_size!=static_cast<decltype(st.st_size)>(kHgssSaveSize)||
+           readBounded(marker,kMetaLimit)!=verifiedMarker)continue;
+        ++rank;
+        if(rank<=kRollingBackups||name>=latestName)continue;
+        // Keep prepared or interrupted transactions indefinitely, even
+        // after they age out of the ordinary rotation window.
+        if(!hasMarker(journal,"intent-",*meta)||!hasMarker(journal,"committed-",*meta))continue;
+        const auto entries=listEntries(dir);
+        if(!entries||entries->size()!=3)continue;
+        const auto before=readHgssSaveFile(pathJoin(journal,"before.sav"),error);
+        if(!before||!verifiedBackup(backup,t.sourcePath,*before))continue;
+        // Record exactly which already-committed evidence was intentionally
+        // retired, so an unexpected missing backup is not silently accepted.
+        if(!durableMarker(journal,"backup-retired-",*meta))continue;
+        if(std::remove(backup.c_str())!=0)continue;
+        std::remove(marker.c_str());std::remove(rotation.c_str());
+#ifdef _WIN32
+        _rmdir(dir.c_str());
+#else
+        rmdir(dir.c_str());
+#endif
+    }
+    flushDirectory(backupRoot);
+}
+bool intentionallyRetiredBackup(const std::string& dir,const Bytes& meta){
+    return hasMarker(dir,"intent-",meta)&&hasMarker(dir,"committed-",meta)&&
+        hasMarker(dir,"backup-retired-",meta);
+}
 std::optional<Bytes> readDescriptor(int fd){
     Stat s{};
     if(fileStat(fd,&s)!=0||!regular(s)||s.st_size!=static_cast<decltype(s.st_size)>(kHgssSaveSize)||
@@ -505,6 +655,9 @@ bool prepareHgssTransaction(const HgssTransaction& t,const std::string& backupDi
     if(!writeVerified(pathJoin(dir,"ready"),meta)||!flushDirectory(dir)||!flushDirectory(t.journalRoot)||!flushDirectory(parentDirectory(t.journalRoot))){
         error="Journal preparation did not complete.";return false;
     }
+    // Retention is best effort and can never make a verified save write
+    // depend on deleting an older copy.
+    rotateBackups(t,backupDirectory,*backup,expected);
     error.clear();return true;
 }
 std::optional<HgssTransaction> readHgssTransactionIdentity(const std::string& journalRoot,const std::string& id,std::string& error){
@@ -536,7 +689,7 @@ std::optional<HgssPreparedDeparture> inspectHgssDepartureJournal(const HgssTrans
     const auto* d=recipe?std::get_if<HgssDepartureRecipe>(&*recipe):nullptr;
     if(!d||!validRemote(*d)){error="Journal is not a valid departure.";return std::nullopt;}
     auto before=readHgssSaveFile(pathJoin(dir,"before.sav"),error),after=readHgssSaveFile(pathJoin(dir,"after.sav"),error);
-    if(!before||!after||!verifiedBackup(backup,t.sourcePath,*before)){error="Missing verified departure snapshots or backup.";return std::nullopt;}
+    if(!before||!after||(!intentionallyRetiredBackup(dir,*meta)&&!verifiedBackup(backup,t.sourcePath,*before))){error="Missing verified departure snapshots or backup.";return std::nullopt;}
     auto staged=stageHgssDeparture(before->data(),before->size(),d->slot,d->course,error);
     if(!staged||staged->image!=*after){error="Departure replay differs from journal.";return std::nullopt;}
     error.clear();return HgssPreparedDeparture{*d,staged->binding,staged->companion};
@@ -555,7 +708,9 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     if(!recipe)return reject("Transaction identity or recipe does not match.");
     auto before=readHgssSaveFile(pathJoin(dir,"before.sav"),error);
     auto after=readHgssSaveFile(pathJoin(dir,"after.sav"),error);
-    if(!before||!after||!verifiedBackup(backup,t.sourcePath,*before))return reject("Transaction backup or snapshots are missing or changed.");
+    const bool backupRetired=intentionallyRetiredBackup(dir,*meta);
+    if(!before||!after||(!backupRetired&&!verifiedBackup(backup,t.sourcePath,*before)))
+        return reject("Transaction backup or snapshots are missing or changed.");
     auto calculated=replay(*before,*recipe,error);
     if(!calculated||*calculated!=*after)return reject("Journal snapshots do not match the native transaction.");
     calculated.reset();
@@ -575,9 +730,9 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     const auto backupParent=backup.substr(0,backup.find_last_of("/\\"));
     if(!flushExisting(pathJoin(dir,"before.sav"))||!flushExisting(pathJoin(dir,"after.sav"))||
        !flushExisting(pathJoin(dir,"metadata"))||!flushExisting(pathJoin(dir,"ready"))||
-       !flushExisting(backup)||!flushExisting(pathJoin(backupParent,"verified.txt"))||
+       (!backupRetired&&(!flushExisting(backup)||!flushExisting(pathJoin(backupParent,"verified.txt"))||
        !flushDirectory(backupParent)||!flushDirectory(parentDirectory(backupParent))||
-       !flushDirectory(parentDirectory(parentDirectory(backupParent)))||!flushDirectory(dir)||
+       !flushDirectory(parentDirectory(parentDirectory(backupParent)))))||!flushDirectory(dir)||
        !flushDirectory(t.journalRoot)||!flushDirectory(parentDirectory(t.journalRoot)))
         return reject("Journal or backup flush failed.");
     const bool intent=hasMarker(dir,"intent-",*meta);

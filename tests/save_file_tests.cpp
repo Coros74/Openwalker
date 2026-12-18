@@ -201,6 +201,47 @@ int main(int argc,char** argv){
         std::copy_n(departure->image.begin()+footer.offset,footer.length/2,mixed.begin()+footer.offset);
         writeFixture(conflictPath,mixed);
         check(publishHgssTransaction(conflict,error)==HgssPublication::Committed,"resumable after torn footer");
+        // Rotation is per selected save and only follows a verified new
+        // backup. Unowned exports and the oldest still-pending backup survive.
+        const auto rollingRoot=temp.path/"rolling-backups",rollingJournal=temp.path/"rolling-journal";
+        const auto rollingSave=temp.path/"rolling.sav",otherSave=temp.path/"other.sav";
+        writeFixture(rollingSave,*fixture);writeFixture(otherSave,*fixture);
+        auto backupCount=[&](){
+            unsigned n=0;
+            for(const auto& e:fs::directory_iterator(rollingRoot))
+                if(fs::is_regular_file(e.path()/"original.sav"))++n;
+            return n;
+        };
+        auto legacy=createVerifiedHgssBackup(rollingSave.string(),*fixture,rollingRoot.string(),error);
+        check(legacy.has_value(),"legacy backup without rotation ownership");
+        const auto exported=rollingRoot/"player-export.sav";writeFixture(exported,*fixture);
+        HgssTransaction interrupted{token(200),rollingSave.string(),rollingJournal.string()};
+        check(prepareHgssTransaction(interrupted,rollingRoot.string(),*fixture,recipe,error),"prepare old pending rotation fixture");
+        check(publishHgssTransaction(interrupted,error,[](auto){return false;})==HgssPublication::Pending,"create unfinished write");
+        HgssTransaction other{token(201),otherSave.string(),rollingJournal.string()};
+        check(prepareHgssTransaction(other,rollingRoot.string(),*fixture,recipe,error),"prepare other save backup with same trainer");
+        check(publishHgssTransaction(other,error)==HgssPublication::Committed,"commit other save");
+        const HgssRecipe rotatingRecipe=HgssDepartureRecipe{{18,30},0,
+            HgssRemoteDepartureContext{0,false,false,false,std::string(64,'a')}};
+        const HgssPublishGuard rotationGuard=[](const auto&,const auto&,const auto&){return true;};
+        for(unsigned n=0;n<12;++n){
+            writeFixture(rollingSave,*fixture);
+            HgssTransaction tx{token(210+n),rollingSave.string(),rollingJournal.string()};
+            check(prepareHgssTransaction(tx,rollingRoot.string(),*fixture,rotatingRecipe,error),"prepare rolling backup");
+            check(publishHgssTransaction(tx,error,{},rotationGuard)==HgssPublication::Committed,"commit rolling backup");
+        }
+        check(backupCount()==13,"ten owned backups, one protected pending, one other save, one legacy");
+        check(fs::exists(*legacy)&&fs::exists(exported),"legacy and user export not pruned");
+        check(fs::exists(rollingJournal/token(210)/"backup-retired-0"),"prune is explicitly recorded in old journal");
+        HgssTransaction rotated{token(210),rollingSave.string(),rollingJournal.string()};
+        check(inspectHgssDepartureJournal(rotated,error).has_value(),"rotated departure can still authenticate a return");
+        check(publishHgssTransaction(rotated,error,{},rotationGuard)==HgssPublication::AlreadyCommitted,"rotated transaction is still idempotent");
+        HgssTransaction badNew{token(250),rollingSave.string(),rollingJournal.string()};
+        check(!prepareHgssTransaction(badNew,rollingRoot.string(),*fixture,recipe,error),"failed new backup cannot trigger rotation");
+        check(backupCount()==13,"no change after failed new backup");
+        writeFixture(rollingSave,*fixture);
+        check(publishHgssTransaction(interrupted,error)==HgssPublication::Committed,"old pending backup survived and can resume");
+
         // Separate actual recovery then return, using real native staging.
         HgssTransaction recover{token(102),conflictPath.string(),journalRoot.string()};
         check(prepareHgssTransaction(recover,txBackups.string(),departure->image,HgssRecoveryRecipe{departure->binding},error),"prepare native recovery");

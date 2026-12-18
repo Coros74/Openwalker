@@ -21,6 +21,7 @@ final class NativeWalker {
     static native boolean finishLocalWalk(String walkId);
     static native boolean retainLocalSuccessor(String filesDir,String walkId,int completedSequence,String frozenResult);
     static native boolean cleanLocalRegistration(String filesDir);
+    static native String localReplacementResult(String filesDir);
     static native boolean hasRemoteRegistration(String filesDir);
     static native boolean save();
     static native String theme(byte[] document, boolean apply);

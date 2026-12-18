@@ -45,7 +45,11 @@ the resume-only path will not start one.
 
 A writable portable executable directory gets a `backup` folder beside
 it. AppImages and installed folders that aren't writable use the app's
-per-user data folder instead. Private journals stay under the per-user
+per-user data folder instead. OpenWalker keeps the 10 latest verified automatic
+backups per selected save; older copies needed for interrupted transfers and
+copies whose ownership can't be verified are kept. A save at a different path
+starts its own rotation group. Copy a backup out of the app's backup directory
+if you want to keep it permanently. Private journals stay under the per-user
 `OpenWalker/save-manager` directory. Don't delete them to clear an
 interrupted transfer. If the program crashes and the Save Manager says
 it's busy, first verify that **no OpenWalker process is running**, then

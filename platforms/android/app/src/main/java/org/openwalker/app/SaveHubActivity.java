@@ -241,13 +241,15 @@ public final class SaveHubActivity extends Activity {
         body.addView(label("",4));
         int wifi=WifiWalkActivity.state(this);
         boolean noActiveWifi=wifi==WifiWalkActivity.IDLE||wifi==WifiWalkActivity.REGISTERED;
-        boolean canLocal=noActiveWifi&&(!NativeWalker.registeredWalk()||NativeWalker.cleanRegistered());
+        boolean clean=!NativeWalker.registeredWalk()||NativeWalker.cleanRegistered();
+        boolean canLocal=noActiveWifi&&(clean||(wifi==WifiWalkActivity.IDLE&&
+                NativeWalker.localReplacementResult(getFilesDir().getAbsolutePath())!=null));
         boolean wireless=WifiTestActivity.available();
         boolean pendingHost=wireless&&WifiHost.pending(this);
         card("Local Stroll",canLocal&&!pendingHost?"Choose a HeartGold or SoulSilver save on this device.":
             "Finish or recover the pending transfer first.",canLocal&&!pendingHost,()->chooseSave(false));
         card("Send to Walker",wireless?"Choose a Pokémon to walk on another device. This device keeps the game save.":
-            "This build does not support wireless transfers.",wireless&&canLocal&&!pendingHost,()->chooseSave(true));
+            "This build does not support wireless transfers.",wireless&&noActiveWifi&&clean&&!pendingHost,()->chooseSave(true));
         card("Receive Walk Results","Return a Pokémon and its rewards to a game save on this device.",
             wireless&&noActiveWifi,this::reviewReturnSource);
         card("Transfer Recovery","Resume an interrupted transfer or view your save backups.",true,this::showRecovery);
@@ -765,10 +767,13 @@ public final class SaveHubActivity extends Activity {
             c.restore();
         }
     }
-    private void departWithBackup(){
+    private void departWithBackup(){departWithBackup(null);}
+    private void departWithBackup(String approvedReplacement){
         int wireless=WifiWalkActivity.state(this);
+        boolean dirty=NativeWalker.registeredWalk()&&!NativeWalker.cleanRegistered();
         if((wireless!=WifiWalkActivity.IDLE&&wireless!=WifiWalkActivity.REGISTERED)||
-                (NativeWalker.registeredWalk()&&!NativeWalker.cleanRegistered())||
+                (dirty&&(sendMode||wireless!=WifiWalkActivity.IDLE||
+                 NativeWalker.localReplacementResult(getFilesDir().getAbsolutePath())==null))||
                 (WifiTestActivity.available()&&WifiHost.pending(this))){
             showError("Wireless transfer pending",new IOException("Finish the wireless transfer before starting a local walk."));return;
         }
@@ -796,9 +801,17 @@ public final class SaveHubActivity extends Activity {
                     });
                     return;
                 }
-                if(!WifiWalkActivity.suspendRegistered(this))throw new IOException("Return the registered walker rewards first.");
                 LocalWalkJournal j=new LocalWalkJournal(this);
-                j.begin(selected,snapshot,prepared,session,seed,xp,friend,awake);
+                LocalWalkJournal.Replacement replacement=j.reviewReplacement(prepared[1]);
+                if(replacement!=null&&approvedReplacement==null){
+                    runOnUiThread(()->{
+                        busy=false;if(isFinishing()||isDestroyed())return;
+                        showReplacement(replacement);
+                    });
+                    return;
+                }
+                if(!WifiWalkActivity.suspendRegistered(this))throw new IOException("Return the registered walker rewards first.");
+                j.begin(selected,snapshot,prepared,session,seed,xp,friend,awake,approvedReplacement);
                 j.activateMarker();
                 runOnUiThread(()->{busy=false;if(!isFinishing()&&!isDestroyed())openWalker();});
             }catch(Exception error){
@@ -809,6 +822,21 @@ public final class SaveHubActivity extends Activity {
                 });
             }
         },"local-walk-departure").start();
+    }
+    private void showReplacement(LocalWalkJournal.Replacement replacement){
+        begin(Page.READY,replacement.discard?"Switch game saves?":"Keep your walk rewards");
+        String detail=replacement.discard?
+            "These rewards belong to the previous save. You can return them there instead. Nothing is discarded unless the new stroll starts.":
+            "Your unclaimed rewards will come back with this stroll.";
+        body.addView(label(detail,16));
+        body.addView(label(replacement.summary,14));
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.addView(button(replacement.discard?"Keep rewards":"Continue",true,
+            replacement.discard?this::showHub:()->departWithBackup(replacement.digest)),
+            new LinearLayout.LayoutParams(-1,dp(48)));
+        footer.addView(button(replacement.discard?"Discard rewards and switch saves":"Go back",false,
+            replacement.discard?()->departWithBackup(replacement.digest):this::showHub),
+            new LinearLayout.LayoutParams(-1,dp(48)));
     }
     private void showPending(String phase){
         begin(Page.PENDING,"Resume local transfer");

@@ -98,9 +98,9 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_recov
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
 }
-JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturnWithTrainer(JNIEnv* env,jclass,
+static jbyteArray stageOccupied(JNIEnv* env,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
-    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement){
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement,const HgssCarriedRewards* carry){
     try{
         if(steps<0||watts<0||rolls< -1||seed<0||year<0||month<0||day<0)throw std::runtime_error("Invalid reward parameters.");
         auto input=bytes(env,source,kHgssSaveSize);auto b=decode(bytes(env,binding,bindingBytes));
@@ -112,7 +112,8 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
         auto draws=integers(env,nature,3);
         if(draws.size()!=3)throw std::runtime_error("Missing host nature draws.");
         std::copy(draws.begin(),draws.end(),r.natureStarts.begin());
-        std::string why;auto result=stageHgssReturn(input.data(),input.size(),b,r,why);
+        std::string why;auto result=carry?stageHgssCombinedReturn(input.data(),input.size(),b,r,*carry,why):
+            stageHgssReturn(input.data(),input.size(),b,r,why);
         if(!result)throw std::runtime_error(why);
         if(summary){
             if(env->GetArrayLength(summary)!=7)throw std::runtime_error("Invalid return summary buffer.");
@@ -123,6 +124,37 @@ JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stage
         }
         return javaBytes(env,result->image);
     }catch(const std::exception& e){error(env,e.what());return nullptr;}
+}
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturnWithTrainer(JNIEnv* env,jclass,
+    jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement){
+    return stageOccupied(env,source,binding,steps,watts,items,gifts,captures,
+        uncapped,rolls,seed,nature,year,month,day,summary,supplement,nullptr);
+}
+JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageReturnWithCarry(JNIEnv* env,jclass,
+    jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,
+    jboolean uncapped,jint rolls,jint seed,jintArray nature,jint year,jint month,jint day,jintArray summary,jbyteArray supplement,
+    jbyteArray prior,jint previousSteps,jint previousWatts,jintArray previousItems,
+    jintArray previousGifts,jbyteArray previousSupplement){
+    try{
+        if(previousSteps<0||previousWatts<0)throw std::runtime_error("Invalid carried walk rewards.");
+        HgssCarriedRewards carry{};carry.priorBinding=decode(bytes(env,prior,bindingBytes));
+        auto& r=carry.interval.rewards;
+        r.steps=previousSteps;r.watts=previousWatts;r.items=integers(env,previousItems,3);
+        r.friendGifts=integers(env,previousGifts,10);r.year=year;r.month=month;r.day=day;
+        if(previousSupplement)r.trainerCards=decodeHgssTrainerCards(bytes(env,previousSupplement,4096,false));
+        return stageOccupied(env,source,binding,steps,watts,items,gifts,captures,
+        uncapped,rolls,seed,nature,year,month,day,summary,supplement,&carry);
+    }catch(const std::exception& e){error(env,e.what());return nullptr;}
+}
+JNIEXPORT jint JNICALL Java_org_openwalker_app_NativeSaveTransaction_compareRegisteredSave(JNIEnv* env,jclass,
+    jbyteArray prior,jbyteArray selected){
+    try{
+        const auto previous=decode(bytes(env,prior,bindingBytes)),next=decode(bytes(env,selected,bindingBytes));
+        if(previous.trainerIdentity!=next.trainerIdentity)return 1;
+        const auto age=std::uint32_t(next.departureCounter-previous.departureCounter);
+        return age>=2&&age<0x80000000u?0:-1;
+    }catch(const std::exception& e){error(env,e.what());return -1;}
 }
 JNIEXPORT jbyteArray JNICALL Java_org_openwalker_app_NativeSaveTransaction_stageEmptyReturnWithTrainer(JNIEnv* env,jclass,
     jbyteArray source,jbyteArray binding,jint steps,jint watts,jintArray items,jintArray gifts,jintArray captures,

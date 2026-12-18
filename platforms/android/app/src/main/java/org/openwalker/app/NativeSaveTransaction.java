@@ -23,6 +23,11 @@ final class NativeSaveTransaction {
     static native byte[] stageReturnWithTrainer(byte[] source,byte[] binding,int steps,int watts,
         int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
         int seed,int[] natureStarts,int year,int month,int day,int[] summary,byte[] supplement);
+    static native byte[] stageReturnWithCarry(byte[] source,byte[] binding,int steps,int watts,
+        int[] items,int[] gifts,int[] captures,boolean uncappedXp,int friendshipRolls,
+        int seed,int[] natureStarts,int year,int month,int day,int[] summary,byte[] supplement,
+        byte[] priorBinding,int priorSteps,int priorWatts,int[] priorItems,int[] priorGifts,byte[] priorSupplement);
+    static native int compareRegisteredSave(byte[] priorBinding,byte[] selectedBinding);
     // Empty registered interval, with no native outgoing slot. Summary
     // retains the original layout plus a fourth species at index 7.
     static byte[] stageEmptyReturn(byte[] source,byte[] previousBinding,int steps,int watts,
