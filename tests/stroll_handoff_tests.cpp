@@ -630,6 +630,29 @@ int main(int argc,char** argv){
             }
             check(false,"return receive timeout");return ReturnMessage{};
         };
+        auto tag=hg::makeHgssSaveTag(departure->binding);
+        check(tag&&active->saveTag()&&tag->identity==active->saveTag()->identity,
+            "real receiver gets authenticated opaque save tag");
+        hg::HgssCarrySupplement carryWire{};
+        carryWire.parcel.previous={tag->identity,tag->departureCounter-2};
+        carryWire.parcel.course=departure->binding.course;
+        carryWire.parcel.rewards.steps=200;carryWire.parcel.rewards.watts=10;
+        carryWire.occupiedCards.assign(hg::kHgssTrainerHouseLimit,card);
+        carryWire.parcel.rewards.trainerCards.assign(hg::kHgssTrainerHouseLimit,card);
+        auto exactCarry=hg::encodeHgssCarrySupplement(carryWire);
+        check(exactCarry&&exactCarry->size()>4096,"both trainer logs fit the dedicated carry frame");
+        auto carried=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{},false,*exactCarry});
+        Pair carryPair(ReceivePurpose::Return);carryPair.pair();
+        auto receivedCarry=transferReturn(carryPair,*carried,true);
+        check(encodeReturn(receivedCarry)==encodeReturn(*carried)&&verifyReturnOffer(*gameHost->record(),receivedCarry),
+            "exact carry frame crossed real TLS");
+        auto carryReview=hg::reviewNativeReturn(*gameHost->record(),receivedCarry,journal,moved.string(),stage->image,{2026,12,15},error);
+        check(carryReview&&carryReview->summary.wattsAdded==15&&carryReview->summary.xpAdded==500,
+            "authenticated portable rewards preview separately from companion XP");
+        carryWire.parcel.previous.identity=std::string(64,'b');
+        auto wrong=makeReturnOffer(*gameWalker->record(),ReturnResults{500,5,{},{},{},false,*hg::encodeHgssCarrySupplement(carryWire)});
+        check(wrong&&!hg::reviewNativeReturn(*gameHost->record(),*wrong,journal,moved.string(),stage->image,{2026,12,15},error),
+            "valid transport authentication cannot redirect rewards to a different save");
         Pair returning(ReceivePurpose::Return);returning.pair();
         auto received=transferReturn(returning,*offer,true);
         auto changed=received;++changed.results.steps;

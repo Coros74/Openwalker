@@ -214,6 +214,9 @@ bool NativeLocal::retireFallback(std::string& error,bool authorizedReplacement){
     if(!profileFilePresent(fallback()))return true;
     NativeLocal prior(root_);
     if(!prior.loadFrom(fallback(),error))return false;
+    if(authorizedReplacement&&!prior.replaceableRegistration()){
+        error="Prior registration is occupied or has an unfinished return.";return false;
+    }
     if(!prior.cleanRegistered()&&!authorizedReplacement){
         const auto plan=departure_&&!fallbackSelected_&&!registered()?readPrivate(replacementPath()):std::nullopt;
         const auto exact=prior.departure_?prior.returnId():std::string{};
