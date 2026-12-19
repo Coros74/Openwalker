@@ -27,7 +27,9 @@ if OPENWALKER_RELEASE_CERT_SHA256=$(printf '%064d' 0) bash platforms/android/bui
     echo "Wrong signer unexpectedly accepted." >&2; exit 1
 fi
 bash platforms/android/build-sdk.sh release
-bash platforms/android/verify-release-apk.sh platforms/android/app/build/outputs/apk/release/app-release.apk
+verify_flags=()
+if [[ -n "${OPENWALKER_WIFI_TLS_SOURCE:-}" ]]; then verify_flags+=(--wireless); fi
+bash platforms/android/verify-release-apk.sh platforms/android/app/build/outputs/apk/release/app-release.apk "${verify_flags[@]}"
 # Existing debug APK must not be accepted as a release.
 if bash platforms/android/verify-release-apk.sh platforms/android/app/build/outputs/apk/debug/app-debug.apk; then
     echo "Debug APK unexpectedly accepted as release." >&2; exit 1
