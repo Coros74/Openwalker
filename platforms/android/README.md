@@ -130,7 +130,9 @@ to the debug key. The only uploaded release artifact is the verified APK
 and license notices (no secrets). This does not publish a GitHub Release.
 Normal push/PR CI still produces the ordinary debug test APK without secret
 access; its release-signing regression test uses an isolated disposable
-fixture that is never uploaded.
+fixture that is never uploaded. The signed workflow includes Wi-Fi and
+Bluetooth LE automatically and checks the installed manifest and packaged
+runtime notices. No wireless test checkbox is needed.
 
 The initial debug APK uses a different key, so Android will not let a release
 APK update it in place. If test progress matters, back it up before uninstall
@@ -251,30 +253,22 @@ framed white box and detail panels, and blue controls inspired by the original
 selection screens. The green hub and route pages use independently drawn dotted borders, framed route previews, five courses per page and red selection outlines.
 No screenshot or original interface art is shipped.
 
-### Optional Wi-Fi connection test
+### Wireless transfers in local builds
 
-A normal build is offline. To include the synthetic Wi-Fi diagnostic, fetch
-the pinned TLS source and pass its absolute path to the SDK script (or to Gradle):
+Official signed APKs include Wi-Fi and Bluetooth LE. A local build without
+the pinned wireless libraries stays offline. To match the wireless release
+locally, fetch the libraries and pass their absolute path to the signing
+helper (or to Gradle):
 
 ```sh
 bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
 OPENWALKER_WIFI_TLS_SOURCE="$PWD/build-tls-deps/mbedtls" \
-  OPENWALKER_WIFI_PYTHON=/usr/bin/python3 bash platforms/android/build-sdk.sh
+  OPENWALKER_WIFI_PYTHON=/usr/bin/python3 python3 platforms/android/signing.py build --sdk
 ```
 
 The selected Python needs Jinja2 and jsonschema for the upstream build.
-For an install-in-place APK, dispatch **Build signed Android release APK**
-from main with **wifi_test** checked. It uses the existing pinned release
-certificate and uploads a signed test artifact, not a public release.
-
-Select **Wi-Fi connection test** on the save hub or from the walker gear menu.
-Use **Receive test** on one device and **Send test** on the other. Prefer
-discovery; if it doesn't find the receiver, enter the exact receiver address
-(including its displayed port). Compare all six pairing-code digits on
-both devices before confirming. Either side can cancel. No game, trainer, or
-save data is used. Leaving the screen closes the diagnostic. The test APK
-includes the Mbed TLS and TF-PSA-Crypto license notices under
-`assets/third-party-licenses/`.
+The signed APK includes the Mbed TLS and TF-PSA-Crypto license notices
+under `assets/third-party-licenses/`.
 
 An empty registered walker can start a new stroll without first turning in
 pending rewards. A verified same-save departure keeps those rewards for the
@@ -293,3 +287,4 @@ closed. After confirmation, the game save is backed up, the original Pokémon
 returns without walk rewards, and the old walk cannot return later. A recovery
 interrupted on this phone appears under the same Send action. An already
 authorized return must be resumed instead of replaced.
+

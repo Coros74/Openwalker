@@ -1,0 +1,105 @@
+name: Linux AnyLinux AppImage
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build and packaging tools
+        run: |
+          pacman -Syu --noconfirm --needed git cmake ninja pkgconf sdl2-compat \
+            libpng minizip jansson python python-jinja python-jsonschema \
+            curl wget patchelf file strace desktop-file-utils libdecor libusb \
+            xorg-server-xvfb xorg-xauth dbus graphicsmagick
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the full desktop application
+        run: |
+          bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
+          cmake -S . -B build-appimage -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPWX_BUILD_SECURE_TRANSPORT=ON -DPWX_BUILD_TESTS=OFF \
+            -DPWX_MBEDTLS_SOURCE="$PWD/build-tls-deps/mbedtls"
+          cmake --build build-appimage --parallel
+          bash tools/build_linux_appimage.sh build-appimage/OpenWalker dist
+      - name: Generate a disposable HGSS picker fixture
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests python3 -c \
+            'from pathlib import Path; from test_hgss_save import fixture; Path("disposable.sav").write_bytes(fixture())'
+      - name: Upload package for compatibility tests
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OpenWalker-Linux-x86_64-AppImage-candidate
+          path: |
+            dist/OpenWalker-x86_64.AppImage
+            dist/SHA256SUMS
+            disposable.sav
+          if-no-files-found: error
+          retention-days: 2
+  compatibility:
+    needs: package
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12-slim']
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OpenWalker-Linux-x86_64-AppImage-candidate
+      - name: Install display test tools, but not SDL
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends xvfb xauth
+          if ldconfig -p | grep 'libSDL'; then
+            echo 'Compatibility environment must not provide SDL.'
+            exit 1
+          fi
+      - name: Verify the exact package and exercise walker and Save Manager
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          chmod +x OpenWalker-x86_64.AppImage
+          export HOME="$(mktemp -d)"
+          export SDL_AUDIODRIVER=dummy APPIMAGE_EXTRACT_AND_RUN=1
+          export SDL_VIDEODRIVER=dummy
+          timeout 60 ./OpenWalker-x86_64.AppImage --smoke-test
+          before="$(sha256sum ../disposable.sav)"
+          export SDL_VIDEODRIVER=x11
+          timeout 60 xvfb-run -a ./OpenWalker-x86_64.AppImage \
+            --save-manager-smoke "$PWD/../disposable.sav"
+          test "$before" = "$(sha256sum ../disposable.sav)"
+  artifact:
+    needs: compatibility
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OpenWalker-Linux-x86_64-AppImage-candidate
+      - name: Save the tested AppImage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OpenWalker-Linux-x86_64-AppImage
+          path: |
+            dist/OpenWalker-x86_64.AppImage
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

@@ -20,4 +20,19 @@ fi
 if ! grep -q "^package: name='org.openwalker.app'" <<<"$badging"; then
     echo "Release APK package ID mismatch." >&2; exit 1
 fi
+if [[ "${2:-}" == --wireless ]]; then
+    permissions=$("$tools/aapt2" dump permissions "$apk")
+    for permission in INTERNET ACCESS_NETWORK_STATE BLUETOOTH_SCAN BLUETOOTH_CONNECT BLUETOOTH_ADVERTISE; do
+        if ! grep -Fq "name='android.permission.$permission'" <<<"$permissions"; then
+            echo "Release APK lacks wireless permission: $permission." >&2; exit 1
+        fi
+    done
+    entries=$(unzip -Z1 "$apk")
+    for entry in lib/arm64-v8a/libopenwalker.so lib/x86_64/libopenwalker.so \
+        assets/third-party-licenses/Mbed-TLS-LICENSE.txt assets/third-party-licenses/TF-PSA-Crypto-LICENSE.txt; do
+        if ! grep -Fxq "$entry" <<<"$entries"; then
+            echo "Release APK lacks required entry: $entry." >&2; exit 1
+        fi
+    done
+fi
 echo "Verified OpenWalker release certificate SHA-256: $expected"

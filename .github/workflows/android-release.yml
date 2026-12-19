@@ -2,11 +2,6 @@ name: Build signed Android release APK
 
 on:
   workflow_dispatch:
-    inputs:
-      wifi_test:
-        description: Include Wi-Fi and Bluetooth LE stroll transfers (test build)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -31,8 +26,7 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Install pinned Android tooling
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-      - name: Prepare pinned Wi-Fi test libraries
-        if: inputs.wifi_test
+      - name: Prepare pinned wireless transfer libraries
         run: |
           sudo apt-get update && sudo apt-get install -y python3-jinja2 python3-jsonschema
           bash tools/fetch_mbedtls.sh "$PWD/build-tls-deps/mbedtls"
@@ -57,19 +51,20 @@ jobs:
           printf '%s' "$OPENWALKER_RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
           unset OPENWALKER_RELEASE_KEYSTORE_B64
           export OPENWALKER_RELEASE_KEYSTORE="$keystore"
+          : "${OPENWALKER_WIFI_TLS_SOURCE:?Signed builds require wireless transfers}"
           bash platforms/android/build-sdk.sh release
+          bash platforms/android/verify-release-apk.sh \
+            platforms/android/app/build/outputs/apk/release/app-release.apk --wireless
       - name: Package verified APK and notices
         run: |
           mkdir -p dist-android-release
           cp platforms/android/app/build/outputs/apk/release/app-release.apk dist-android-release/OpenWalker-Android-release.apk
           cp LICENSE dist-android-release/
           cp "$ANDROID_HOME/ndk/27.0.12077973/NOTICE" dist-android-release/NDK-NOTICE.txt
-          if [[ -n "${OPENWALKER_WIFI_TLS_SOURCE:-}" ]]; then
-            cp "$OPENWALKER_WIFI_TLS_SOURCE/LICENSE" dist-android-release/Mbed-TLS-LICENSE.txt
-            cp "$OPENWALKER_WIFI_TLS_SOURCE/tf-psa-crypto/LICENSE" dist-android-release/TF-PSA-Crypto-LICENSE.txt
-          fi
+          cp "$OPENWALKER_WIFI_TLS_SOURCE/LICENSE" dist-android-release/Mbed-TLS-LICENSE.txt
+          cp "$OPENWALKER_WIFI_TLS_SOURCE/tf-psa-crypto/LICENSE" dist-android-release/TF-PSA-Crypto-LICENSE.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.wifi_test && 'OpenWalker-Android-wifi-test-signed' || 'OpenWalker-Android-release-signed' }}
+          name: OpenWalker-Android-release-signed
           path: dist-android-release/
           if-no-files-found: error

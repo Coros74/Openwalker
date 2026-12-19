@@ -57,7 +57,7 @@ else
     debug_flag=(--debug-mode)
     version_name=0.1.0-test
 fi
-if [[ -n "$wifi_tls_source" ]]; then version_name+=-wifi-test; fi
+if [[ "$mode" != release && -n "$wifi_tls_source" ]]; then version_name+=-wifi-test; fi
 mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

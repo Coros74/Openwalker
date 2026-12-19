@@ -71,7 +71,6 @@ android {
     buildTypes {
         debug { versionNameSuffix (wifiTlsDir ? '-test-wifi-test' : '-test') }
         release {
-            if (wifiTlsDir) versionNameSuffix '-wifi-test'
             signingConfig signingConfigs.release
         }
     }

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenWalker
+Comment=Take a Pokémon on a stroll
+Exec=OpenWalker
+Icon=openwalker
+Terminal=false
+Categories=Game;

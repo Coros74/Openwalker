@@ -269,8 +269,8 @@ jobs:
         run: OPENWALKER_WIFI_TLS_SOURCE="$PWD/build-tls-deps/mbedtls" OPENWALKER_WIFI_PYTHON=/usr/bin/python3 bash platforms/android/build-sdk.sh
       - name: Test owner-side signing setup safeguards
         run: python3 platforms/android/tests/test_signing_setup.py
-      - name: Test release signing with temporary non-production key
-        run: bash platforms/android/tests/signing-smoke.sh
+      - name: Test wireless release signing with temporary non-production key
+        run: OPENWALKER_WIFI_TLS_SOURCE="$PWD/build-tls-deps/mbedtls" OPENWALKER_WIFI_PYTHON=/usr/bin/python3 bash platforms/android/tests/signing-smoke.sh
       - name: Verify installable APK and native libraries
         run: |
           apk=platforms/android/app/build/outputs/apk/debug/app-debug.apk
