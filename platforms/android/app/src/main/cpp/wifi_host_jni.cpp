@@ -279,6 +279,25 @@ JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiHost_cancellationStored(J
             store.current()->phase==HandoffPhase::HostCancelDone&&store.current()->offer.walkId==w;
     }catch(...){return false;}
 }
+JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiHost_mayRecoverCommitted(
+    JNIEnv* e,jclass,jstring root,jstring id,jstring departureHash){
+    try{
+        const auto r=value(e,root),w=value(e,id),hash=value(e,departureHash);if(!validId(w))return false;
+        const auto base=folder(r,w);std::string error;
+        HandoffFileStore store(base+"/handoff",PairSide::Sender);
+        auto status=store.load();
+        if(status!=HandoffStoreStatus::Ready||!store.current())return false;
+        const auto& walk=*store.current();
+        if(walk.offer.walkId!=w||walk.offer.departureHash!=hash||
+           (walk.phase!=HandoffPhase::HostCommitIntent&&walk.phase!=HandoffPhase::HostCommitted&&
+            walk.phase!=HandoffPhase::HostDone))return false;
+        // A frozen offer means the host already authorized returning it.
+        // Do not discard those results even if publication never began.
+        if(!migrateReturnHistory(base,walk,error))return false;
+        const auto intervals=ReturnFileHistory(base+"/returns",PairSide::Sender).inspect(walk,error);
+        return intervals&&intervals->empty();
+    }catch(...){return false;}
+}
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_WifiHost_receiptStored(JNIEnv* e,jclass,jstring root,jstring id){
     try{
         const auto r=value(e,root),w=value(e,id);if(!validId(w))return false;

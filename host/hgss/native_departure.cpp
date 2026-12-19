@@ -1,6 +1,9 @@
 #include "pwx/host/native_departure.hpp"
 #include "pwx/host/save_file.hpp"
 #include "pwx/hgss/routes.hpp"
+#include "pwx/transport/stroll_return.hpp"
+#include <cerrno>
+#include <sys/stat.h>
 
 namespace pwx::host {
 namespace {
@@ -100,9 +103,88 @@ std::optional<NativeDeparture> prepareNativeDeparture(const std::string& sourceP
     error.clear();
     return NativeDeparture{std::move(tx),std::move(document),*hash,*contextHash,staged->binding,*recipe.remote};
 }
+namespace {
+std::string recoveryId(const std::string& id){
+    if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos||
+       id.find_first_not_of('0')==std::string::npos)return {};
+    return id+"7265636f76657279"; // distinct from walk and return IDs
+}
+bool possiblyExists(const std::string& path){
+    struct stat info{};
+    return stat(path.c_str(),&info)==0||errno!=ENOENT;
+}
+std::optional<HgssWalkBinding> recoveryBinding(const HandoffRecord& walk,const std::string& root,
+    const std::string& history,std::string& error){
+    const auto& id=walk.offer.walkId;
+    if(recoveryId(id).empty()||walk.hostContextHash.empty()||
+       (walk.phase!=HandoffPhase::HostCommitIntent&&walk.phase!=HandoffPhase::HostCommitted&&
+        walk.phase!=HandoffPhase::HostDone)){
+        error="No committed departure can be recovered.";return {};
+    }
+    const auto original=readHgssTransactionIdentity(root,id,error);
+    if(!original||!hasHgssCommitReceipt(*original)){error="The departure was not verified as committed.";return {};}
+    const auto prepared=inspectHgssDepartureJournal(*original,error);
+    const auto doc=transport::handoffSha256(reinterpret_cast<const std::uint8_t*>(walk.offer.document.data()),
+        walk.offer.document.size());
+    if(!prepared||!prepared->recipe.remote||!doc||*doc!=prepared->recipe.remote->sessionSha256||
+        privateContextHash(*original,prepared->recipe,walk.offer.departureHash)!=walk.hostContextHash){
+        error="The departure does not match its verified save journal.";return {};
+    }
+    const auto intervals=ReturnFileHistory(history,PairSide::Sender).inspect(walk,error);
+    const auto returned=returnTransactionId(id);
+    if(!intervals||!intervals->empty()||!returned||possiblyExists(root+"/"+*returned+"/ready")){
+        error="A return was already authorized. Resume that return instead.";return {};
+    }
+    return prepared->binding;
+}
+bool sameRecoveryBinding(const HgssWalkBinding& a,const HgssWalkBinding& b){
+    return a.trainerIdentity==b.trainerIdentity&&a.originalPk4==b.originalPk4&&
+        a.original.box==b.original.box&&a.original.slot==b.original.slot&&a.course==b.course&&
+        a.priorState==b.priorState&&a.priorBox==b.priorBox&&a.priorCourse==b.priorCourse&&
+        a.departureCounter==b.departureCounter;
+}
+}
+NativeRecoveryState nativeRecoveryState(const std::string& root,const std::string& walkId){
+    const auto id=recoveryId(walkId);
+    if(id.empty()||!possiblyExists(root+"/"+id+"/ready"))return NativeRecoveryState::None;
+    std::string error;
+    auto tx=readHgssTransactionIdentity(root,id,error);
+    return tx&&hasHgssCommitReceipt(*tx)?NativeRecoveryState::Complete:NativeRecoveryState::Pending;
+}
+bool mayRecoverNativeWalk(const HandoffRecord& walk,const std::string& root,const std::string& history,std::string& error){
+    return nativeRecoveryState(root,walk.offer.walkId)!=NativeRecoveryState::Complete&&
+        recoveryBinding(walk,root,history,error).has_value();
+}
+HgssPublication recoverNativeWalk(const HandoffRecord& walk,const std::string& root,const std::string& history,
+    const std::string& backups,const std::string& selected,const Bytes* review,
+    std::string& error,const HgssWriteObserver& observe){
+    auto binding=recoveryBinding(walk,root,history,error);
+    if(!binding)return HgssPublication::Rejected;
+    const auto id=recoveryId(walk.offer.walkId);
+    const auto state=nativeRecoveryState(root,walk.offer.walkId);
+    std::optional<HgssTransaction> tx;
+    if(state==NativeRecoveryState::None){
+        if(!review||selected.empty()){error="Choose a matching game save before recovery.";return HgssPublication::Rejected;}
+        HgssTransaction newTx{id,selected,root};
+        if(!prepareHgssTransaction(newTx,backups,*review,HgssRecoveryRecipe{*binding},error))
+            return HgssPublication::Rejected;
+        tx=std::move(newTx);
+    }else{
+        tx=readHgssTransactionIdentity(root,id,error);
+        if(!tx)return HgssPublication::Rejected;
+        if(review&&tx->sourcePath!=selected){error="Resume against the original recovery save.";return HgssPublication::Rejected;}
+    }
+    return publishHgssTransaction(*tx,error,observe,[&](const HgssRecipe& recipe,const Bytes&,const Bytes&){
+        const auto* recall=std::get_if<HgssRecoveryRecipe>(&recipe);
+        return recall&&sameRecoveryBinding(recall->binding,*binding);
+    });
+}
 HgssPublication commitNativeDeparture(HandoffFileStore& store,const std::string& journalRoot,
     const std::string& walkId,const std::string& departureHash,std::string& error,const HgssWriteObserver& observer){
     error.clear();
+    if(nativeRecoveryState(journalRoot,walkId)!=NativeRecoveryState::None){
+        error="This walk was retired for Pokémon recovery.";return HgssPublication::Rejected;
+    }
     if(store.load()!=HandoffStoreStatus::Ready||!store.current()||
        store.current()->phase!=HandoffPhase::HostCommitIntent||
        store.current()->offer.walkId!=walkId||store.current()->offer.departureHash!=departureHash||store.current()->hostContextHash.empty()){

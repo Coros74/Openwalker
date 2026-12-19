@@ -615,6 +615,7 @@ void resumeDeparture(Ui& ui,const DesktopHostPaths& paths){
         !ec&&i!=end&&ids.size()<512;i.increment(ec)){
         auto id=shownPath(i->path().filename());
         if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
+        if(host::nativeRecoveryState(paths.journal,id)!=host::NativeRecoveryState::None)continue;
         HandoffFileStore store(paths.transfers+"/"+id,PairSide::Sender);
         const auto status=store.load();
         if(store.current()&&status==HandoffStoreStatus::Ready){
@@ -638,6 +639,47 @@ void resumeDeparture(Ui& ui,const DesktopHostPaths& paths){
     if(net)runDeparture(ui,*departure,*net);
 }
 
+void recoverLostWalker(Ui& ui,const DesktopHostPaths& paths,const fs::path& pref){
+    std::vector<std::string> walks;
+    std::vector<std::string> labels;
+    std::error_code ec;
+    for(fs::directory_iterator i(utf8Path(paths.transfers),ec),end;!ec&&i!=end&&walks.size()<128;i.increment(ec)){
+        const auto id=shownPath(i->path().filename());
+        if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
+        HandoffFileStore store(paths.transfers+"/"+id,PairSide::Sender);
+        if(store.load()!=HandoffStoreStatus::Ready||!store.current()||store.current()->offer.walkId!=id)continue;
+        std::string reason;
+        if(!host::mayRecoverNativeWalk(*store.current(),paths.journal,paths.transfers+"/"+id+"-returns",reason))continue;
+        auto session=parseWalkSession(store.current()->offer.document,reason);
+        std::string name=session?std::string(session->view().companion.name):"Stroll";
+        if(host::nativeRecoveryState(paths.journal,id)==host::NativeRecoveryState::Pending)name="Resume recovery: "+name;
+        labels.push_back(name+"  /  "+id.substr(0,8));walks.push_back(id);
+    }
+    labels.push_back("Back");
+    const auto choice=ui.menu("Recover Pokémon",walks.empty()?"No committed walks can be recovered. An already authorized return must be resumed.":
+        "Choose the Pokémon to bring back without the other walker.",labels);
+    if(choice<0||std::size_t(choice)>=walks.size())return;
+    const auto& id=walks[choice];
+    HandoffFileStore selected(paths.transfers+"/"+id,PairSide::Sender);
+    if(selected.load()!=HandoffStoreStatus::Ready||!selected.current()||selected.current()->offer.walkId!=id){
+        ui.notice("Recovery unavailable","The departure journal could not be reopened.");return;
+    }
+    const auto& walk=*selected.current();
+    std::optional<HgssSelection> save;
+    if(host::nativeRecoveryState(paths.journal,id)==host::NativeRecoveryState::None){
+        save=chooseFile(ui,pref,"Choose the matching game save",nullptr);
+        if(!save)return;
+    }
+    if(ui.menu("Recover without the walker?",
+        "Close the game or emulator. The original Pokémon will return with no walk rewards. The old walk can no longer return.",
+        {"Back up and recover Pokémon","Back"})!=0)return;
+    std::string error;
+    const auto result=host::recoverNativeWalk(walk,paths.journal,paths.transfers+"/"+id+"-returns",paths.backups,
+        save?save->source():"",save?&save->snapshot():nullptr,error);
+    const bool done=result==host::HgssPublication::Committed||result==host::HgssPublication::AlreadyCommitted;
+    ui.notice(done?"Pokémon recovered":"Recovery did not finish",
+        done?"The original Pokémon is back in its PC Box. No stroll rewards were applied.":joinError(error));
+}
 void backupBesideExecutable(DesktopHostPaths& paths){
     // Prefer an adjacent backup folder for a portable build. Installed apps
     // and mounted AppImages may not be writable; keep their verified backup
@@ -717,8 +759,9 @@ bool showSaveManager(SDL_Window*,SDL_Renderer* renderer,const std::string& prefe
     const auto pref=root/"last-save-folder";
     while(!ui.closed){
         const auto choice=ui.menu("Manage Game Saves","Send a Pokemon to a walker or bring its stroll results back. The game save stays here.",
-            {"Send to walker","Receive from walker","Resume a departure","Resume an authorized return","Back to walker"});
-        if(choice<0||choice==4)break;
+            {"Send to walker","Receive from walker","Resume a departure","Resume an authorized return","Recover Pokémon","Back to walker"});
+        if(choice<0||choice==5)break;
+        if(choice==4){recoverLostWalker(ui,*paths,pref);continue;}
         if(choice==0){sendFromSave(ui,*paths,pref);continue;}
         if(choice==2){resumeDeparture(ui,*paths);continue;}
         std::optional<HgssSelection> target;

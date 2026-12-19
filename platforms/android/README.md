@@ -284,3 +284,12 @@ save or explicitly discard them; cancellation or failed activation does not
 discard anything. For old wireless registrations without a save tag, return
 the pending rewards once before starting a tagged stroll. Carryover over
 wireless requires updated builds on both devices.
+
+### Lost walker
+
+On the phone that sent the Pokémon, choose **Send to Walker → Recover lost
+walker Pokémon**, select the matching current game save, and keep the emulator
+closed. After confirmation, the game save is backed up, the original Pokémon
+returns without walk rewards, and the old walk cannot return later. A recovery
+interrupted on this phone appears under the same Send action. An already
+authorized return must be resumed instead of replaced.

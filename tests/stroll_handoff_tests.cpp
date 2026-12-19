@@ -591,6 +591,74 @@ int main(int argc,char** argv){
         check(hg::publishHgssTransaction(tx,error)==hg::HgssPublication::Rejected,"receipt retry still requires binding guard");
         check(hg::readHgssSaveFile(fixture.string(),error)==before,"independent fixture untouched");
         check(hg::readHgssSaveFile(copy.string(),error)==std::optional<std::vector<std::uint8_t>>(stage->image),"no duplicated native write");
+        // Recover a second committed departure with its receiver out of reach.
+        // Use the same fixture but a separate game file and walk identity.
+        {
+            const auto lostFile=root/"lost-walker.sav",movedLost=root/"lost-walker-moved.sav";
+            const auto historyPath=(root/"lost-return-history").string();
+            writeBytes(lostFile,*before);
+            auto lost=hg::prepareNativeDeparture(lostFile.string(),journal,backups,*before,opts,error);
+            check(lost.has_value(),"prepare lost walker departure");
+            DiskJournal lostHost(root/"lost-host"),lostDevice(root/"lost-device");
+            auto sender=lostHost.restart(PairSide::Sender),receiver=lostDevice.restart(PairSide::Receiver);
+            check(sender->startHost(lost->sessionDocument,lost->hostContextHash),"stage lost walker");
+            check(!hg::mayRecoverNativeWalk(*sender->record(),journal,historyPath,error),"untouched departure cannot be recalled");
+            Pair pair;pair.pair();
+            auto prepared=receiver->prepareWalker(pair.transfer(*sender->offer(),true));
+            check(prepared&&sender->acceptPrepared(pair.transfer(*prepared,false))&&sender->authorizeCommit(),"confirm lost walker departure");
+            check(sender->commit([&](const auto& oldId,const auto& oldHash){
+                return hg::commitNativeDeparture(*lostHost.store,journal,oldId,oldHash,error)==hg::HgssPublication::Committed;
+            }),"publish lost walker departure");
+            auto ack=receiver->applyDecision(pair.transfer(*sender->decision(),true));
+            check(ack&&sender->acceptAcknowledgment(pair.transfer(*ack,false)),"activate lost walker before disconnect");
+            auto late=makeReturnOffer(*receiver->record(),ReturnResults{500,5,{17},{},{}});
+            check(late.has_value(),"capture hypothetical later authenticated return");
+            auto image=hg::readHgssSaveFile(lostFile.string(),error);
+            check(image.has_value(),"read latest departed save");
+            // Simulate unrelated in-game progress in the current coherent
+            // general chunk, then refresh the standard save-format checksum.
+            auto live=hg::previewHgss(image->data(),image->size(),error);
+            check(live&&live->nativeCompanionPresent,"active save before unrelated game progress");
+            const auto base=std::size_t(live->sector)*0x40000;
+            (*image)[base+0xe708]=77; // game-side Watts, not these walk rewards
+            unsigned crc=0xffff;
+            for(std::size_t n=0;n<0xf618;++n){
+                crc^=unsigned((*image)[base+n])<<8;
+                for(unsigned bit=0;bit<8;++bit)crc=((crc<<1)^((crc&0x8000)?0x1021:0))&0xffff;
+            }
+            (*image)[base+0xf626]=static_cast<std::uint8_t>(crc);
+            (*image)[base+0xf627]=static_cast<std::uint8_t>(crc>>8);
+            (*image)[0x3fff0]=0x5a; // also preserve unknown bytes outside both chunks
+            writeBytes(lostFile,*image);fs::rename(lostFile,movedLost);
+            auto expected=hg::stageHgssRecovery(image->data(),image->size(),lost->binding,error);
+            check(expected&&expected->image[0x3fff0]==0x5a,"recovery preserves unrelated current data");
+            const auto& hosted=*sender->record();
+            ReturnFileHistory savedReturn((root/"authorized-return").string(),PairSide::Sender);
+            check(savedReturn.remember(hosted,*late,error),"record independently authorized return");
+            check(!hg::mayRecoverNativeWalk(hosted,journal,(root/"authorized-return").string(),error),
+                "authorized return cannot be replaced by recall");
+            check(hg::recoverNativeWalk(hosted,journal,historyPath,backups,movedLost.string(),&*image,error,
+                [](hg::HgssWriteBoundary boundary){return boundary!=hg::HgssWriteBoundary::ImageFlushed;})==hg::HgssPublication::Pending,
+                "interrupt recovery after durable save publication");
+            check(hg::nativeRecoveryState(journal,lost->transaction.id)==hg::NativeRecoveryState::Pending&&
+                hg::readHgssSaveFile(movedLost.string(),error)==std::optional<std::vector<std::uint8_t>>(expected->image),
+                "pending recovery already wrote the exact save but cannot yet be marked complete");
+            check(!hg::reviewNativeReturn(hosted,*late,journal,movedLost.string(),*image,{2026,12,18},error),
+                "late authenticated return rejected while recovery pending");
+            check(hg::recoverNativeWalk(hosted,journal,historyPath,backups,"",nullptr,error)==hg::HgssPublication::Committed&&
+                hg::nativeRecoveryState(journal,lost->transaction.id)==hg::NativeRecoveryState::Complete,"resume recovery with no receiver");
+            auto after=hg::readHgssSaveFile(movedLost.string(),error);
+            check(after&&*after==expected->image,"recovered save matches exact staged restore");
+            const auto preview=hg::previewHgss(after->data(),after->size(),error);
+            check(preview&&!preview->nativeCompanionPresent&&preview->pokemon.size()==2&&
+                std::count_if(preview->pokemon.begin(),preview->pokemon.end(),[](const auto& mon){
+                    return !mon.egg&&mon.species==25&&mon.level==25;
+                })==1&&preview->steps==123456&&preview->watts==77,
+                "original companion restored exactly, no unsettled rewards");
+            check(!hg::commitNativeReturn(hosted,*late,journal,backups,nullptr,error)&&
+                hg::recoverNativeWalk(hosted,journal,historyPath,backups,"",nullptr,error)==hg::HgssPublication::AlreadyCommitted,
+                "retired walk cannot return or recover twice");
+        }
         // The player's copy can be moved between departure and return.
         const auto moved=copy.parent_path()/"moved.sav12";
         fs::rename(copy,moved);

@@ -34,7 +34,7 @@ import java.util.List;
 
 /** Native host UI: inspect a local HGSS save and prepare a verified local stroll. */
 public final class SaveHubActivity extends Activity {
-    private static final int OPEN_SAVE=61, OPEN_RETURN_SAVE=62, SIZE=0x80000;
+    private static final int OPEN_SAVE=61, OPEN_RETURN_SAVE=62, OPEN_RECOVERY_SAVE=63, SIZE=0x80000;
     private static final int INK=0xff29323a, ACCENT=0xff246fba, MINT=0xffdceee9,
         LINE=0xff404d56, WHITE=0xfffafbfd, BOX_BLUE=0xff246fba;
     private enum Page { HUB, LOADING, WELCOME, BACKUP_NOTE, BOXES, ROUTES, SUMMARY, READY, PENDING, RECOVERY, SEND_RECOVERY, RETURN_SOURCE, RETURN_RECOVERY }
@@ -285,13 +285,25 @@ public final class SaveHubActivity extends Activity {
             boolean returning=!journal.cancelled()&&!WifiHost.needsReturnTarget(this);
             boolean alreadyOut=journal.walking();
             begin(Page.SEND_RECOVERY,"Transfer already started");
+            if(journal.recovering()){
+                body.addView(label("Pokémon recovery was interrupted. Close the game or emulator before continuing.",16));
+                body.addView(button("Resume Pokémon recovery",true,()->runLostWalkerRecovery(null)));
+                body.addView(button("Back",false,this::showHub));
+                return;
+            }
             body.addView(label(returning?"A previous return still needs to finish.":
                 alreadyOut?"This save has a Pokémon out on another walker. Return it first, or reconnect if the send was interrupted.":
                 "A send is already in progress. Reconnect to the same walker to resume it.",16));
             if(returning)body.addView(button("Resume return",true,this::showReturnRecovery));
             else{
                 body.addView(button("Resume send",true,()->startActivity(WifiWalkActivity.host(this,false,null))));
-                if(alreadyOut)body.addView(button("Receive Walk Results",false,this::reviewReturnSource));
+                if(alreadyOut){
+                    body.addView(button("Receive Walk Results",false,this::reviewReturnSource));
+                    if(WifiHost.canRecoverLostWalker(this))body.addView(button("Recover lost walker Pokémon",false,
+                        ()->returnPrompt(Page.SEND_RECOVERY,"Recover Pokémon without the walker?",
+                            "Close the game or emulator and select the matching save. The original Pokémon returns with no stroll rewards. The old walker can no longer return this stroll.",
+                            "Choose game save",()->openFile(OPEN_RECOVERY_SAVE))));
+                }
                 if(WifiHost.canCancelUnusedDraft(this))body.addView(button("Start new transfer",false,()->showCancelUnusedDraft(true)));
             }
             body.addView(button("Back",false,this::showHub));
@@ -335,6 +347,25 @@ public final class SaveHubActivity extends Activity {
             "Close your game or emulator. OpenWalker will verify the existing transfer before resuming. This cannot start a new return.",
             "Continue",()->startActivity(WifiWalkActivity.host(this,true,null)));
     }
+    private void runLostWalkerRecovery(Uri target){
+        if(busy)return;
+        busy=true;begin(Page.PENDING,"Recovering your Pokémon");
+        body.addView(label("Keeping unrelated save progress. Verifying the save and its backup.",16));
+        new Thread(()->{
+            try{
+                WifiHost.recoverLostWalker(this,target);
+                runOnUiThread(()->{
+                    busy=false;if(isFinishing()||isDestroyed())return;
+                    returnPrompt(Page.SEND_RECOVERY,"Pokémon recovered",
+                        "The original Pokémon is back in your PC Box. No rewards were applied. You can start a new transfer.",
+                        "Done",this::showHub);
+                });
+            }catch(Exception error){runOnUiThread(()->{
+                busy=false;if(isFinishing()||isDestroyed())return;
+                showSendRecovery();showError("Cannot recover Pokémon",error);
+            });}
+        },"recover-lost-walker").start();
+    }
     private void showCancelUnusedDraft(){showCancelUnusedDraft(false);}
     private void showCancelUnusedDraft(boolean restart){
         returnPrompt(restart?Page.SEND_RECOVERY:Page.RETURN_RECOVERY,restart?"Start new transfer?":"Cancel unused departure",
@@ -370,6 +401,18 @@ public final class SaveHubActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==OPEN_RECOVERY_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+            Uri uri=data.getData();
+            try{
+                final int access=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                if((data.getFlags()&access)!=access)throw new IOException("Choose a writable game save.");
+                getContentResolver().takePersistableUriPermission(uri,access);
+                returnPrompt(Page.SEND_RECOVERY,"Recover this Pokémon?",
+                    "OpenWalker will verify this save, back it up, and restore only the original Pokémon. The old stroll and its rewards will be forfeited.",
+                    "Recover Pokémon",()->runLostWalkerRecovery(uri));
+            }catch(Exception e){showError("Cannot open the game save for recovery",e);}
+            return;
+        }
         if(request==OPEN_RETURN_SAVE&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             Uri uri=data.getData();
             try {

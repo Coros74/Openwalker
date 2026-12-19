@@ -20,6 +20,8 @@ public:
     static std::optional<HgssSelection> open(const std::filesystem::path&,std::string& error);
     const host::SavePreview& preview() const noexcept {return preview_;}
     const std::string& filename() const noexcept {return filename_;}
+    const std::string& source() const noexcept {return source_;}
+    const std::vector<std::uint8_t>& snapshot() const noexcept {return bytes_;}
     const host::BoxedPokemon* choosePokemon(host::BoxSlot,std::string& error);
     const host::RoutePreview* chooseRoute(unsigned,std::string& error);
     // Read-only UI review, with no journal or backup side effects.

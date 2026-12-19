@@ -41,6 +41,15 @@ confirmed. An exact retry neither duplicates rewards nor authorizes a
 different write. An unapproved new return needs a matching selected save;
 the resume-only path will not start one.
 
+## Recover without the other walker
+
+Use **Game Saves → Recover Pokémon** only if the other walker is lost or can
+no longer return the stroll. Choose the matching current save, close the game,
+and confirm. OpenWalker backs it up, restores the original Pokémon without
+walk rewards, and retires the old walk ID. It does not roll back unrelated game
+progress. If recovery itself is interrupted, choose the same recovery again.
+A return already authorized must be resumed instead.
+
 ## Backups and builds
 
 A writable portable executable directory gets a `backup` folder beside

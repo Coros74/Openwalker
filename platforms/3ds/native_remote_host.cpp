@@ -92,6 +92,9 @@ public:
         if(channel_.failed()){state_=State::Failed;return;}
         if(!msg)return;
         if(state_!=State::Waiting||!walkId(msg->walkId)){state_=State::Failed;return;}
+        if(nativeRecoveryState(journalRoot(root_),msg->walkId)!=NativeRecoveryState::None){
+            error_="This walk was retired for Pokemon recovery.";state_=State::Failed;return;
+        }
         HandoffFileStore store(hostRoot(root_)+"/"+msg->walkId,PairSide::Sender);
         // The received ID is opaque and strictly validated. Only a verified
         // local departure journal may establish the source/trainer binding.
@@ -110,6 +113,9 @@ public:
             error_="No matching authenticated departure on this 3DS.";state_=State::Failed;return;
         }
         const bool retry=msg->emptySequence<intervals->size();
+        if(!retry&&source_.empty()){
+            error_="Choose the matching game save before receiving new results.";state_=State::Failed;return;
+        }
         if(retry&&encodeReturn((*intervals)[msg->emptySequence].offer)!=encodeReturn(*msg)){
             error_="These results differ from the frozen return.";state_=State::Failed;return;
         }
@@ -163,6 +169,7 @@ std::vector<std::string> savedWalks(const std::string& root){
 bool resumeDeparture(const std::string& root){
     const auto ids=savedWalks(root);std::vector<std::string> names,possible;
     for(const auto& id:ids){
+        if(nativeRecoveryState(journalRoot(root),id)!=NativeRecoveryState::None)continue;
         HandoffFileStore store(hostRoot(root)+"/"+id,PairSide::Sender);
         const auto s=store.load();
         if(s==HandoffStoreStatus::Error||s==HandoffStoreStatus::NeedsRecovery){possible.push_back(id);names.push_back("Recovery: "+id.substr(0,8));continue;}
@@ -228,12 +235,60 @@ bool runNativeReceiveWalkResults(const std::string& root){
     });return result&&open;
 }
 
+namespace {
+bool recoverLostWalker(const std::string& root){
+    std::vector<std::string> walks;
+    std::vector<std::string> labels;
+    for(const auto& id:savedWalks(root)){
+        HandoffFileStore store(hostRoot(root)+"/"+id,PairSide::Sender);
+        if(store.load()!=HandoffStoreStatus::Ready||!store.current()||store.current()->offer.walkId!=id)continue;
+        std::string reason;
+        if(!mayRecoverNativeWalk(*store.current(),journalRoot(root),returnHistory(root,id),reason))continue;
+        auto s=parseWalkSession(store.current()->offer.document,reason);
+        std::string name=s?std::string(s->view().companion.name):"Stroll";
+        if(nativeRecoveryState(journalRoot(root),id)==NativeRecoveryState::Pending)name="Resume recovery: "+name;
+        labels.push_back(name+" ("+id.substr(0,8)+")");walks.push_back(id);
+    }
+    labels.push_back("Back");
+    const auto choice=wireless_board::choose("Recover Pokemon",walks.empty()?
+        "No committed walks can be recovered. An authorized return must be resumed.":
+        "Select the Pokemon to bring back without the other walker.",labels);
+    if(choice<0)return choice!=-2;
+    if(std::size_t(choice)>=walks.size())return true;
+    const auto& id=walks[choice];
+    HandoffFileStore selected(hostRoot(root)+"/"+id,PairSide::Sender);
+    if(selected.load()!=HandoffStoreStatus::Ready||!selected.current()||selected.current()->offer.walkId!=id){
+        confirm("The original departure journal could not be reopened.");return true;
+    }
+    const auto& walk=*selected.current();
+    const auto run=[&](const std::string& source,const std::vector<std::uint8_t>* reviewed,std::string& notice){
+        if(!confirm("Close the game or emulator.\nRecover the original Pokemon with no rewards. The old walk can no longer return."))
+            return true;
+        std::string error;
+        wireless_board::progress("Recovering your Pokemon...", "Backing up and verifying the game save.");
+        const auto result=recoverNativeWalk(walk,journalRoot(root),returnHistory(root,id),root+"/backup",source,reviewed,error);
+        const bool done=result==HgssPublication::Committed||result==HgssPublication::AlreadyCommitted;
+        if(!done){notice=error;return false;}
+        confirm("Pokemon recovered to the PC Box.\nNo stroll rewards were applied.");return true;
+    };
+    if(nativeRecoveryState(journalRoot(root),id)==NativeRecoveryState::Pending){
+        std::string notice;
+        if(!run({},nullptr,notice))confirm(notice);
+        return true;
+    }
+    return runSaveSourcePicker([&](const std::string& source,const std::vector<std::uint8_t>& reviewed,std::string& notice){
+        if(!nativeSaveSlot(source)){notice="Choose a .sav or numbered .sav file.";return false;}
+        return run(source,&reviewed,notice);
+    });
+}
+}
 bool runNativeRemoteRecovery(const std::string& root){
     const auto choice=wireless_board::choose("Transfer recovery",
-        "Resume a transfer that was already started.\nKeep the game or emulator closed.",
-        {"Resume interrupted departure","Resume authorized return","Back"});
+        "Resume a transfer or bring back a Pokemon from a lost walker.\nKeep the game or emulator closed.",
+        {"Resume interrupted departure","Resume authorized return","Recover lost walker Pokemon","Back"});
     if(choice<0)return choice!=-2;
     if(choice==0)return resumeDeparture(root);
+    if(choice==2)return recoverLostWalker(root);
     if(choice==1){
         if(!confirm("Resume a previously authorized return.\nClose the game/emulator.\nNo new return can be authorized here."))return true;
         const std::string noSource;const std::vector<std::uint8_t> noBytes;

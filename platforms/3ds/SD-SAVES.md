@@ -123,3 +123,10 @@ When changing saves, **Keep rewards** is the default. Return them to the
 previous save, or explicitly discard them when starting the new stroll.
 A cancelled or interrupted activation keeps the previous registration.
 A wild Pokémon already on the walker must be returned first.
+
+If the remote walker is lost, open **Transfer Recovery → Recover lost walker
+Pokemon** on the sending 3DS. Select the current matching save with the game
+closed. Recovery makes a verified backup, restores the original Pokémon
+without stroll rewards, and retires that walk's return. An already authorized
+return must instead be resumed. If recovery is interrupted, reselect the same
+recovery entry; it will resume the exact journaled write.

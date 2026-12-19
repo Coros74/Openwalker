@@ -33,6 +33,18 @@ std::optional<NativeDeparture> prepareNativeDeparture(
     const std::string& sourcePath,const std::string& journalRoot,const std::string& backupDirectory,
     const std::vector<std::uint8_t>& reviewed,const NativeDepartureOptions& options,std::string& error);
 
+enum class NativeRecoveryState { None, Pending, Complete };
+// A prepared recovery blocks subsequent departure/return of this walk even
+// across restarts. Complete identifies a verified save publication.
+NativeRecoveryState nativeRecoveryState(const std::string& journalRoot,const std::string& walkId);
+bool mayRecoverNativeWalk(const transport::HandoffRecord&,const std::string& journalRoot,
+    const std::string& returnHistory,std::string& error);
+// New recovery requires an explicitly selected, immutable preview. Resume
+// with no preview follows the exact existing intent and original local path.
+HgssPublication recoverNativeWalk(const transport::HandoffRecord&,const std::string& journalRoot,
+    const std::string& returnHistory,const std::string& backups,const std::string& selectedPath,
+    const std::vector<std::uint8_t>* reviewed,std::string& error,const HgssWriteObserver& observer={});
+
 // Commit adapter for StrollHandoff::commit. Reload the actual private host
 // intent, require the exact authenticated ID and native image hash, recover
 // the source location from its own local journal (never from the network),

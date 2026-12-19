@@ -6,7 +6,7 @@ import java.util.Arrays;
 /** Fake local provider with injected interruption after inactive bodies. The
  * actual Java journal and native save stager run unchanged in the test. */
 final class LocalSaveFile {
-    static boolean failAfterBodies;
+    static boolean failAfterBodies,failAfterImage;
     private final Path path;
     LocalSaveFile(Object resolver,Uri uri){path=Path.of(uri.toString());}
     interface AuthorizeWrite{void record(String identity)throws Exception;}
@@ -28,5 +28,8 @@ final class LocalSaveFile {
             Files.write(path,plan.after);
         }
         if(!Arrays.equals(plan.after,read()))throw new IOException("Readback differs.");
+        if(failAfterImage){
+            failAfterImage=false;throw new IOException("Injected interruption after image publication.");
+        }
     }
 }

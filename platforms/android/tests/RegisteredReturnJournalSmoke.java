@@ -124,6 +124,34 @@ public final class RegisteredReturnJournalSmoke {
         local.clearMarker();
         check(NativeWalker.init(device.toString())==null&&NativeWalker.cleanRegistered(),"combined return credited once");
         check(Arrays.equals(raw,Files.readAllBytes(original)),"independent fixture remains intact");
+        // A hosted recall uses the current matching save, not a complete
+        // rollback, and its intent survives loss of the completion callback.
+        Path recallDevice=root.resolve("lost-device"),recallSave=root.resolve("lost-save.sav");
+        Files.createDirectories(recallDevice);Files.write(recallSave,raw);
+        Context recallContext=new Context(recallDevice.toFile());Uri recallUri=Uri.parse(recallSave.toString());
+        LocalWalkJournal recall=new LocalWalkJournal(recallContext,true);
+        recall.begin(recallUri,raw,staged,new JSONObject(new String(staged[2],StandardCharsets.UTF_8)),1234,false,false,false);
+        recall.resume();String lostId=recall.id(),lostHash=recall.departedHash();
+        byte[] changed=Files.readAllBytes(recallSave);changed[0x3fff0]=0x5a;
+        Path moved=recallSave.resolveSibling("lost-save-moved.sav");Files.move(recallSave,moved);
+        Files.write(moved,changed);Uri movedUri=Uri.parse(moved.toString());
+        try{recall.recoverHosted(target);throw new AssertionError("wrong/mismatched active record accepted");}
+        catch(IllegalArgumentException expected){}
+        LocalSaveFile.failAfterImage=true;
+        try{recall.recoverHosted(movedUri);throw new AssertionError("recall interruption expected");}
+        catch(java.io.IOException expected){}
+        recall=new LocalWalkJournal(recallContext,true);
+        check(recall.recovering()&&!recall.recovered(),"incomplete hosted recall remains recoverable");
+        recall.resumeHostedRecovery();
+        check(recall.recovered()&&!recall.walking(),"completion retires hosted walk");
+        byte[] recovered=Files.readAllBytes(moved);
+        check(Arrays.equals(recovered,NativeSaveTransaction.recover(changed,staged[1]))&&recovered[0x3fff0]==0x5a,
+            "original returns exactly and unrelated current bytes remain intact");
+        try{recall.reviewReturn(movedUri,result(lostId,lostHash,0,500,false));throw new AssertionError("late return accepted");}
+        catch(java.io.IOException expected){}
+        byte[][] newDeparture=NativeSaveTransaction.depart(recovered,18,30,0,1235);
+        recall.begin(movedUri,recovered,newDeparture,new JSONObject(new String(newDeparture[2],StandardCharsets.UTF_8)),1235,false,false,false);
+        check(!recall.id().equals(lostId),"recovered walk permits a new departure without registering a returned walker");
         System.out.println("Android registered journal: archive, exact interrupted retry, four catches and old receipt replay passed.");
     }
 }

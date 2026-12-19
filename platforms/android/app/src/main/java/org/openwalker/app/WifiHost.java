@@ -18,6 +18,7 @@ final class WifiHost implements AutoCloseable {
     private static native boolean markFreshDraft(String root,String id);
     private static native boolean isUnexposedDraft(String root,String id);
     private static native boolean cancellationStored(String root,String id);
+    private static native boolean mayRecoverCommitted(String root,String id,String departureHash);
     private static WifiHost active; // one host worker can own persistent native state at a time
     private final Context context;
     private final boolean returning;
@@ -29,14 +30,18 @@ final class WifiHost implements AutoCloseable {
         this.context=context.getApplicationContext();this.returning=returning;
     }
     static boolean needsReturnTarget(Context context){
-        try{String phase=new LocalWalkJournal(context,true).phase();return !phase.equals("complete")&&!phase.equals("returning");}
+        try{
+            LocalWalkJournal journal=new LocalWalkJournal(context,true);
+            return journal.recovered()||(!journal.phase().equals("complete")&&!journal.phase().equals("returning"));
+        }
         catch(Exception e){return true;}
     }
     static boolean pending(Context context){
         try{
             LocalWalkJournal j=new LocalWalkJournal(context,true);
             if(j.phase().equals("none"))return false;
-            if(j.pending()||j.walking()||!WifiTestActivity.available())return true;
+            if(j.recovered())return false;
+            if(j.pending()||j.walking()||j.recovering()||!WifiTestActivity.available())return true;
             final String root=context.getFilesDir().getAbsolutePath();
             return j.cancelled()?!cancellationStored(root,j.id()):!receiptStored(root,j.id());
         }catch(Exception e){return true;}
@@ -73,12 +78,37 @@ final class WifiHost implements AutoCloseable {
         if(!canCancelUnusedDraft(context))throw new IOException("This departure may have reached the walker. Reconnect to cancel it.");
         new LocalWalkJournal(context,true).cancelUnwrittenDeparture();
     }
+    private static boolean mayRecoverCommitted(Context context,LocalWalkJournal j)throws Exception{
+        return mayRecoverCommitted(context.getFilesDir().getAbsolutePath(),j.id(),j.departedHash());
+    }
+    static synchronized boolean canRecoverLostWalker(Context context){
+        if(active!=null||!WifiTestActivity.available())return false;
+        try{
+            LocalWalkJournal j=new LocalWalkJournal(context,true);
+            return (j.walking()||j.recovering())&&mayRecoverCommitted(context,j);
+        }catch(Exception e){return false;}
+    }
+    static synchronized void recoverLostWalker(Context context,Uri target)throws Exception{
+        if(active!=null||!WifiTestActivity.available())throw new IOException("Close the wireless transfer before recovering.");
+        LocalWalkJournal j=new LocalWalkJournal(context,true);
+        if((!j.walking()&&!j.recovering())||!mayRecoverCommitted(context,j))
+            throw new IOException("The departure cannot be recovered, or a return was already authorized.");
+        if(j.recovering()){
+            if(target!=null)throw new IOException("Resume recovery using the previously selected save.");
+            j.resumeHostedRecovery();
+        }else{
+            if(!writable(context,target))throw new IOException("Choose a writable matching game save.");
+            j.recoverHosted(target);
+        }
+    }
     void selectReturnTarget(Uri uri){target=uri;}
     private void prepare()throws Exception{
         close();callbackError=null;review=null;
         synchronized(WifiHost.class){
         if(active!=null)throw new IOException("Another wireless save transfer is open.");
         LocalWalkJournal journal=new LocalWalkJournal(context,true);
+        if(journal.recovering())throw new IOException("Finish the interrupted Pokémon recovery first.");
+        if(!returning&&journal.recovered())throw new IOException("This stroll was recovered and cannot be sent again.");
         if(!returning&&journal.cancelled()&&isUnexposedDraft(context.getFilesDir().getAbsolutePath(),journal.id()))
             throw new IOException("This unused departure was cancelled.");
         if(!returning&&journal.phase().equals("none"))throw new IOException("Choose a Pokémon from your save first.");
@@ -150,7 +180,10 @@ final class WifiHost implements AutoCloseable {
                     "\nItems: "+String.join(", ",review.itemNames)+"\nGifts: "+String.join(", ",review.giftNames);
             }
             LocalWalkJournal j=new LocalWalkJournal(context,true);
-            if(!id.equals(j.id())||!digest.equals(j.departedHash())||j.cancelled())return null;
+            if(!id.equals(j.id())||!digest.equals(j.departedHash())||j.cancelled()||j.recovered()||j.recovering()){
+                if(id.equals(j.id())&&j.recovered())callbackError="This Pokémon was recovered. The old stroll cannot be returned.";
+                return null;
+            }
             if(j.phase().equals("returning")||j.phase().equals("complete"))return "Finish the previously confirmed return.";
             if(target==null)throw new IOException("Select your writable game save.");
             review=j.reviewReturn(target,results);
@@ -162,7 +195,7 @@ final class WifiHost implements AutoCloseable {
     private boolean publishReturn(String id){
         try{
             LocalWalkJournal j=new LocalWalkJournal(context,true);
-            if(!id.equals(j.id())||j.cancelled())return false;
+            if(!id.equals(j.id())||j.cancelled()||j.recovered()||j.recovering())return false;
             if(j.phase().equals("returning"))j.resume();
             else if(j.walking()&&review!=null)j.commitReturn(review);
             LocalWalkJournal complete=new LocalWalkJournal(context,true);

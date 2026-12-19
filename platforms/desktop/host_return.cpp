@@ -18,6 +18,9 @@ bool HostReturn::receive(ReturnMessage msg,std::uint64_t now){
        msg.walkId.find_first_not_of('0')==std::string::npos){
         error_="Invalid return identity.";return false;
     }
+    if(host::nativeRecoveryState(paths_.journal,msg.walkId)!=host::NativeRecoveryState::None){
+        error_="This walk was retired for Pokémon recovery.";return false;
+    }
     HandoffFileStore store(paths_.transfers+"/"+msg.walkId,PairSide::Sender);
     auto status=store.load();
     if(status==HandoffStoreStatus::NeedsRecovery)status=store.recoverTail();

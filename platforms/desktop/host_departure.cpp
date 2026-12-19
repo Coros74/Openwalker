@@ -29,6 +29,9 @@ std::unique_ptr<HostDeparture> HostDeparture::start(const DesktopHostPaths& path
 std::unique_ptr<HostDeparture> HostDeparture::reopen(const DesktopHostPaths& paths,const std::string& id,std::string& error){
     error.clear();
     if(!validId(id)){error="Invalid departure ID.";return {};}
+    if(host::nativeRecoveryState(paths.journal,id)!=host::NativeRecoveryState::None){
+        error="This walk was retired for Pokémon recovery.";return {};
+    }
     auto out=std::unique_ptr<HostDeparture>(new HostDeparture(paths,id));
     auto status=out->store_.load();
     if(status==HandoffStoreStatus::NeedsRecovery)status=out->store_.recoverTail();

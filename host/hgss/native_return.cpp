@@ -25,6 +25,9 @@ struct Context {
 };
 std::optional<Context> context(const HandoffRecord& host,const ReturnMessage& offer,
                                const std::string& root,std::string& error){
+    if(nativeRecoveryState(root,offer.walkId)!=NativeRecoveryState::None){
+        error="This walk was retired for Pokémon recovery.";return {};
+    }
     if(!transport::verifyReturnOffer(host,offer)||host.hostContextHash.empty()){
         error="Wrong return identity or authentication.";return {};
     }
@@ -82,6 +85,9 @@ struct EmptyContext {
 };
 std::optional<EmptyContext> emptyContext(const HandoffRecord& host,const ReturnMessage& previous,
     const ReturnMessage& offer,const std::string& root,std::string& error){
+    if(nativeRecoveryState(root,offer.walkId)!=NativeRecoveryState::None){
+        error="This walk was retired for Pokémon recovery.";return {};
+    }
     if(!transport::verifyEmptyReturnOffer(host,previous,offer)||host.hostContextHash.empty()){
         error="Wrong empty return registration or authentication.";return {};
     }

@@ -51,13 +51,15 @@ final class LocalWalkJournal {
     String id(){return record==null?"":record.optString("id");}
     boolean pending(){return phase().equals("departing")||phase().equals("returning");}
     boolean walking(){return phase().equals("walking");}
+    boolean recovering(){return hosted&&phase().equals("recovering");}
+    boolean recovered(){return hosted&&phase().equals("complete")&&record.optBoolean("recovered");}
     private File dir(){return new File(root,id());}
     private File file(String name){return new File(dir(),name);}
     private static boolean hex(String s,int n){return s!=null&&s.matches("[0-9a-f]{"+n+"}");}
     private void validate()throws Exception{
         if(record.optInt("schema")!=1||!hex(id(),32)||!hex(record.optString("key"),64)||
             !hex(record.optString("departed"),64)||!hex(record.optString("original"),64)||
-            !(pending()||walking()||phase().equals("complete"))||record.optString("source").isEmpty())
+            !(pending()||walking()||recovering()||phase().equals("complete"))||record.optString("source").isEmpty())
             throw new IOException("Local walk journal is invalid. Original files have been kept.");
     }
     static void atomic(File file,byte[] bytes)throws IOException{
@@ -231,7 +233,7 @@ final class LocalWalkJournal {
     // publication of the occupied return; the singleton may later point
     // at a different stroll. No raw save data enters a network message.
     private void archiveCompleted()throws Exception{
-        if(!phase().equals("complete")||cancelled())return;
+        if(!phase().equals("complete")||cancelled()||recovered())return;
         bindingBytes();session();
         verified("return-before.sav",record.getString("return_before"),LocalImagePlan.SIZE);
         verified("return-after.sav",record.getString("return_after"),LocalImagePlan.SIZE);
@@ -298,6 +300,49 @@ final class LocalWalkJournal {
             backups.release(record.optString("backup_file"));
             backups.release(record.optString(backupKey));
         }
+        }
+    }
+    // Host-only escape hatch. Start from the current save, not the departure
+    // backup: unrelated game progress remains intact. No rewards are applied.
+    void recoverHosted(Uri targetUri)throws Exception{
+        synchronized(LOCK){reload();
+            if(!hosted||!walking())throw new IOException("This stroll is not available for recovery.");
+            byte[] binding=bindingBytes();session();
+            byte[] before=saveAt(targetUri).read();
+            byte[] after=NativeSaveTransaction.recover(before,binding);
+            new LocalImagePlan(before,after); // validate the publication plan before creating intent
+            String backup=new LocalBackupStore(context.getFilesDir()).create(
+                "return",id(),before,backupOwner(targetUri,before));
+            write("recovery-before.sav",before);write("recovery-after.sav",after);
+            record.put("recovery_before",hash(before)).put("recovery_after",hash(after))
+                .put("recovery_target",targetUri.toString()).put("recovery_backup",backup)
+                .put("phase","recovering");
+            persist();
+            resumeHostedRecovery();
+        }
+    }
+    void resumeHostedRecovery()throws Exception{
+        synchronized(LOCK){reload();
+            if(!recovering())throw new IOException("No interrupted recovery to resume.");
+            byte[] binding=bindingBytes();session();
+            byte[] before=verified("recovery-before.sav",record.getString("recovery_before"),LocalImagePlan.SIZE);
+            byte[] after=verified("recovery-after.sav",record.getString("recovery_after"),LocalImagePlan.SIZE);
+            if(!Arrays.equals(after,NativeSaveTransaction.recover(before,binding)))
+                throw new IOException("The recovery plan does not match this stroll.");
+            String backup=record.getString("recovery_backup");
+            LocalBackupStore backups=new LocalBackupStore(context.getFilesDir());
+            if(!Arrays.equals(before,backups.read(backup)))
+                throw new IOException("The recovery backup cannot be verified. Keep the save and recovery journal intact.");
+            LocalSaveFile target=saveAt(Uri.parse(record.getString("recovery_target")));
+            boolean attempted=record.optBoolean("recovery_attempted");
+            String identity=record.optString("recovery_identity");
+            if(attempted&&identity.isEmpty())throw new IOException("Missing recorded recovery save identity.");
+            target.commit(new LocalImagePlan(before,after),attempted,attempted?identity:null,verifiedIdentity->{
+                record.put("recovery_identity",verifiedIdentity).put("recovery_attempted",true);persist();
+            });
+            record.put("phase","complete").put("recovered",true);
+            persist();
+            backups.release(record.optString("backup_file"));backups.release(backup);
         }
     }
     // Abort only a departure that provably never modified the selected save.
