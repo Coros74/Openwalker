@@ -55,7 +55,28 @@ interrupted transfer. If the program crashes and the Save Manager says
 it's busy, first verify that **no OpenWalker process is running**, then
 remove only the empty `save-manager.lock` directory in that data folder.
 
-Build the manager with SDL2 and the pinned secure transport dependencies:
+### Linux AppImage
+
+The **Linux AnyLinux AppImage** workflow produces the x86-64 desktop build
+with SDL bundled, including Save Manager and Wi-Fi transfers. Download the
+`OpenWalker-Linux-x86_64-AppImage` artifact, extract the artifact ZIP, then
+run it from a regular folder in desktop mode:
+
+```sh
+sha256sum -c SHA256SUMS
+chmod +x OpenWalker-x86_64.AppImage
+./OpenWalker-x86_64.AppImage
+```
+
+If FUSE is unavailable (including on some SteamOS installations), run
+`APPIMAGE_EXTRACT_AND_RUN=1 ./OpenWalker-x86_64.AppImage`. Keep the AppImage
+and your backups somewhere writable on your own storage, not inside the
+temporary mounted or extracted AppImage. Steam Deck users should try it in
+Desktop Mode first. The package is tested in clean Ubuntu and Debian
+environments; that does not imply that every distribution, display server,
+or SteamOS hardware configuration has been tested.
+
+Build from source instead with SDL2 and the pinned secure transport dependencies:
 
 ```sh
 bash tools/fetch_mbedtls.sh "$PWD/mbedtls"
