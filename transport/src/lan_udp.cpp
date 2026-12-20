@@ -64,7 +64,7 @@ void LanUdp::close() noexcept {
     impl_->socket=invalid;impl_->listener=false;
     impl_->failure=nullptr;impl_->error=0;
 }
-bool LanUdp::openListener(std::uint16_t port){
+bool LanUdp::openListener(std::uint16_t port,std::uint32_t localIpv4){
     close();
     if(!impl_->ready) return false;
     impl_->socket=::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
@@ -75,7 +75,7 @@ bool LanUdp::openListener(std::uint16_t port){
     if(setsockopt(impl_->socket,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,
                   reinterpret_cast<const char*>(&exclusive),sizeof(exclusive))!=0){close();return false;}
 #endif
-    auto a=address(0,port);
+    auto a=address(localIpv4,port);
     if(!nonblock(impl_->socket) || ::bind(impl_->socket,reinterpret_cast<const sockaddr*>(&a),sizeof(a))!=0){
         close();return false;
     }

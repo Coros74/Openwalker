@@ -1,5 +1,6 @@
 #pragma once
 #include "pwx/transport/secure_link.hpp"
+#include "pwx/framebuffer.hpp"
 #include <functional>
 #include <memory>
 #include <string>
@@ -20,8 +21,12 @@ struct NativeWirelessTask {
     virtual bool mayLeave() const noexcept {return true;}
 };
 using NativeWirelessFactory=std::function<std::unique_ptr<NativeWirelessTask>(transport::SecureLink&)>;
+using TrainerWirelessFactory=std::function<std::unique_ptr<NativeWirelessTask>(transport::SecureLink&,transport::PairSide)>;
 // Return false for application exit; back, suspension and network failure
 // return true. The durable operation owner decides resume semantics.
+using TrainerLcdPaint=std::function<void(const Framebuffer&)>;
+bool runNativeTrainerWireless(const TrainerWirelessFactory& factory,std::string alias,
+                              const TrainerLcdPaint& paint);
 bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,
                        const NativeWirelessFactory& factory,std::string alias={});
 #endif

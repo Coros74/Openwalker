@@ -1,3 +1,4 @@
+#include "pwx/trainer_lcd.hpp"
 #include <jni.h>
 #include "pwx/walker.hpp"
 #include "pwx/step_source.hpp"
@@ -270,8 +271,7 @@ struct TrainerFlow {
             },[this]{if(current())owner->time();},owner->session?owner->session->trainerRecords():PeerExtensions{});
         if(!controller->initialize()){error=controller->error();return;}
         if(radio)pilot.startConnected(std::make_unique<ow::ble::Stream>(env,radio),side,now);
-        else if(side==PairSide::Receiver)pilot.startReceive(ip,mask,broadcast,owner->game->trainerName(),now);
-        else pilot.startBrowse(ip,mask,now);
+        else pilot.startTrainerRoster(ip,mask,broadcast,owner->game->trainerName(),now);
     }
     void approve(jlong now){
         if(!current())return;
@@ -281,7 +281,7 @@ struct TrainerFlow {
         if(!error.empty()||!current())return {"9",error.empty()?"Walker checkpoint unavailable. Reopen the walker.":error,"","",""};
         auto state=pilot.tick(now);
         if(!exchange&&state==PilotState::Paired){
-            exchange=controller->connect(*pilot.pairedLink(),side);
+            exchange=controller->connect(*pilot.pairedLink(),pilot.side());
             if(!exchange)return {"9","Could not start trainer encounter.","","",""};
         }
         if(exchange){
@@ -295,8 +295,9 @@ struct TrainerFlow {
         }
         auto code=pilot.pairingCode();auto address=pilot.receiverEndpoint();
         std::vector<std::string> out{std::to_string(int(state)),pilot.message(),address?formatEndpoint(*address):"",code?formatPairingCode(*code):"",""};
-        if(state==PilotState::Browsing)for(auto& c:pilot.candidates(now))if(auto e=endpointFor(c)){
-            out.push_back(c.beacon.deviceName);out.push_back(formatEndpoint(*e));
+        if(pilot.waitingForTrainer())out[0]="18";
+        else if(state==PilotState::Browsing)for(auto& c:pilot.candidates(now)){
+            out.push_back(c.beacon.deviceName);out.push_back(trainerRosterKey(c));
         }
         return out;
     }
@@ -311,22 +312,30 @@ JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_peerName(JNIEnv* 
     (void)env;return nullptr;
 }
 #ifdef OW_WIFI_WALK
-JNIEXPORT jlong JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerStart(JNIEnv* env,jclass,jboolean receiver,
+JNIEXPORT jlong JNICALL Java_org_openwalker_app_TrainerLcd_nativeTrainerStart(JNIEnv* env,jclass,jboolean receiver,
     jobject adapter,jint ip,jint mask,jint broadcast,jlong now){
     try{auto flow=std::make_unique<TrainerFlow>(receiver);flow->start(env,adapter,ip,mask,broadcast,now);
         return reinterpret_cast<std::uintptr_t>(flow.release());}catch(...){return 0;}
 }
-JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerClose(JNIEnv*,jclass,jlong h){
+JNIEXPORT void JNICALL Java_org_openwalker_app_TrainerLcd_nativeTrainerClose(JNIEnv*,jclass,jlong h){
     delete reinterpret_cast<TrainerFlow*>(h);
 }
-JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerApprove(JNIEnv*,jclass,jlong h,jlong now){
+JNIEXPORT void JNICALL Java_org_openwalker_app_TrainerLcd_nativeTrainerApprove(JNIEnv*,jclass,jlong h,jlong now){
     try{reinterpret_cast<TrainerFlow*>(h)->approve(now);}catch(...){}
 }
-JNIEXPORT void JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerConnect(JNIEnv* env,jclass,jlong h,jstring label,jlong now){
+JNIEXPORT void JNICALL Java_org_openwalker_app_TrainerLcd_nativeTrainerConnect(JNIEnv* env,jclass,jlong h,jstring label,jlong now){
     const char* chars=env->GetStringUTFChars(label,nullptr);
-    if(chars){try{reinterpret_cast<TrainerFlow*>(h)->pilot.connect(chars,now);}catch(...){} env->ReleaseStringUTFChars(label,chars);}
+    if(chars){
+        try{
+            auto& pilot=reinterpret_cast<TrainerFlow*>(h)->pilot;
+            for(const auto& peer:pilot.candidates(now))if(trainerRosterKey(peer)==chars){
+                pilot.selectTrainer(peer.beacon.id,peer.ipv4,now);break;
+            }
+        }catch(...){}
+        env->ReleaseStringUTFChars(label,chars);
+    }
 }
-JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTrainerTick(JNIEnv* env,jclass,jlong h,jlong now){
+JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_TrainerLcd_nativeTrainerTick(JNIEnv* env,jclass,jlong h,jlong now){
     try{
         const auto entries=reinterpret_cast<TrainerFlow*>(h)->tick(now);
         auto cls=env->FindClass("java/lang/String");if(!cls)return nullptr;
@@ -337,6 +346,25 @@ JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_WifiWalkActivity_nativeTr
     }catch(...){return nullptr;}
 }
 #endif
+
+JNIEXPORT void JNICALL Java_org_openwalker_app_TrainerLcd_nativeDraw(JNIEnv* env,jclass,jintArray output,
+    jstring message,jstring row,jboolean arrows,jstring code,jstring position){
+    if(!ready()||!output||env->GetArrayLength(output)!=pwx::kScreenWidth*pwx::kScreenHeight)return;
+    const auto get=[&](jstring value){
+        if(!value)return std::string{};
+        const auto* bytes=env->GetStringUTFChars(value,nullptr);
+        if(!bytes)return std::string{};
+        std::string text(bytes);env->ReleaseStringUTFChars(value,bytes);return text;
+    };
+    pwx::Framebuffer panel;
+    pwx::drawTrainerLcd(panel,get(message),get(row),arrows,get(code),get(position));
+    std::array<jint,pwx::kScreenWidth*pwx::kScreenHeight> pixels{};
+    for(std::size_t i=0;i<pixels.size();++i){
+        const auto c=pwx::lcdColor(panel.pixels()[i],runtime->game->settings().contrast);
+        pixels[i]=static_cast<jint>(0xff000000u|static_cast<unsigned>(c.r)<<16|static_cast<unsigned>(c.g)<<8|c.b);
+    }
+    env->SetIntArrayRegion(output,0,pixels.size(),pixels.data());
+}
 
 JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_init(JNIEnv* env,jclass,jstring directory) {
     if(!directory) return env->NewStringUTF("Missing application storage.");

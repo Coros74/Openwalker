@@ -68,8 +68,53 @@ void waitPair(ConnectionPilot& send,ConnectionPilot& receive){
     check(send.state()==PilotState::Success&&receive.state()==PilotState::Success,"synthetic diagnostic verified on both sides");
     check(!send.pairingCode()&&!receive.receiverEndpoint(),"diagnostic closes sockets and pairing state");
 }
+#ifndef _WIN32
+void trainerRoster(){
+    constexpr auto ipB=0x7f000002u;
+    ConnectionPilot a(ReceivePurpose::TrainerExchange),b(ReceivePurpose::TrainerExchange);
+    // Only A sends discovery packets. B must learn A from the query and reply
+    // by unicast, mirroring a 3DS where SO_BROADCAST is unavailable.
+    check(a.startTrainerRoster(ip,mask,ipB,"Same Name",now()),"trainer roster A starts");
+    check(b.startTrainerRoster(ipB,mask,0,"Same Name",now()),"trainer roster B starts");
+    auto counter=now()+3000;
+    while(now()<counter&&(a.candidates(now()).empty()||b.candidates(now()).empty())){
+        a.tick(now());b.tick(now());std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto ax=a.candidates(now()),bx=b.candidates(now());
+    check(ax.size()==1&&bx.size()==1&&ax[0].ipv4==ipB&&bx[0].ipv4==ip,"both rosters discover each other even with only one broadcaster");
+    check(trainerRosterKey(ax[0])!=trainerRosterKey(bx[0]),"duplicate trainer aliases have separate identities");
+    check(!a.selectTrainer(bx[0].beacon.id,ax[0].ipv4,now()),"cannot select self or wrong identity");
+    check(a.selectTrainer(ax[0].beacon.id,ax[0].ipv4,now())&&a.waitingForTrainer(),"first trainer selects");
+    counter=now()+500;
+    while(now()<counter){
+        a.tick(now());b.tick(now());std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(a.state()==PilotState::Browsing&&b.state()==PilotState::Browsing,"one-sided selection never opens pairing");
+    check(!a.approve(now())&&!b.approve(now()),"selection is not pairing approval");
+    check(b.selectTrainer(bx[0].beacon.id,bx[0].ipv4,now()),"second trainer selects");
+    counter=now()+3000;
+    while(now()<counter&&(a.state()!=PilotState::Confirm||b.state()!=PilotState::Confirm)){
+        a.tick(now());b.tick(now());std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(a.state()==PilotState::Confirm&&b.state()==PilotState::Confirm&&a.side()!=b.side(),"mutual selection elects one connector and one listener");
+    check(a.pairingCode()&&a.pairingCode()==b.pairingCode(),"matched trainer connection retains real code");
+    check(a.approve(now())&&!a.pairedLink()&&!b.pairedLink(),"no data channel after approval on only one LCD");
+    check(b.approve(now()),"second trainer approves");
+    counter=now()+3000;
+    while(now()<counter&&(!a.pairedLink()||!b.pairedLink())){
+        a.tick(now());b.tick(now());std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(a.pairedLink()&&b.pairedLink(),"both trainers pair");
+    a.cancel();b.cancel();
+    check(a.startTrainerRoster(ip,mask,ipB,"Retry",now()),"closing trainer link releases discovery sockets");
+}
+#endif
+
 }
 int main(){
+#ifndef _WIN32
+    trainerRoster();
+#endif
     constexpr std::uint32_t lanIp=0xc0a8012au,lanMask=0xffffff00u,lanBroadcast=0xc0a801ffu;
     check(pilotBroadcastTargets(lanIp,lanMask,lanBroadcast,false)==std::vector<std::uint32_t>{lanBroadcast},
           "ordinary interface uses only its valid directed broadcast");

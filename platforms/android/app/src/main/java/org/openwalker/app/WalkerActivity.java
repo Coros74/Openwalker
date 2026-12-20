@@ -36,10 +36,11 @@ import java.util.ArrayList;
 /** Small-window-friendly display. The platform UI never interprets game state. */
 public final class WalkerActivity extends Activity {
     static final String OPEN_SETTINGS="org.openwalker.app.OPEN_SETTINGS";
-    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26, WIFI_RETURN_REQUEST = 27, WIFI_RESUME_REQUEST = 28, TRAINER_REQUEST = 29;
+    private static final int ACTIVITY_PERMISSION = 20, NOTIFICATION_PERMISSION = 21, PACK_REQUEST = 25, RETURN_REQUEST = 26, WIFI_RETURN_REQUEST = 27, WIFI_RESUME_REQUEST = 28;
     private static final java.util.Set<File> ACTIVE_STAGING=new java.util.HashSet<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final int[] pixels = new int[96 * 64];
+    private TrainerLcd trainerLcd;
     private AudioTrack tone;
     private Lcd lcd;
     private WalkerCase walkerCase;
@@ -54,6 +55,14 @@ public final class WalkerActivity extends Activity {
         @Override public void run() {
             if (!visible || failed) return;
             long now = SystemClock.elapsedRealtime();
+            if(trainerLcd!=null){
+                lastFrame=now;
+                trainerLcd.tick();
+                trainerLcd.draw(pixels);
+                lcd.bitmap.setPixels(pixels,0,96,0,0,96,64);lcd.invalidate();
+                ui.postDelayed(this,trainerLcd.delay());
+                return;
+            }
             int elapsed = (int)Math.min(90000, Math.max(0, now - lastFrame));
             lastFrame = now;
             if (now - lastBattery >= 30000) {
@@ -225,6 +234,7 @@ public final class WalkerActivity extends Activity {
     }
 
     @Override public void onBackPressed(){
+        if(trainerLcd!=null){finishTrainerLcd();return;}
         if(transferBusy)return;
         if(initialized&&(!NativeWalker.activeWalk()||NativeWalker.registeredWalk())&&!failed&&!importingPack)openSaveHub();
         else super.onBackPressed();
@@ -272,6 +282,7 @@ public final class WalkerActivity extends Activity {
     }
 
     private void chooseSettings() {
+        if(trainerLcd!=null)return;
         if(importingPack)return;
         ArrayList<String> choices=new ArrayList<>();
         choices.add("Import OpenWalker asset pack (ZIP)");
@@ -535,14 +546,6 @@ public final class WalkerActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(request==TRAINER_REQUEST){
-            transferBusy=false;
-            if(NativeWalker.peerName()!=null)NativeWalker.press(1);
-            if(!NativeWalker.save()){fail("Could not verify the trainer checkpoint. Reopen OpenWalker to recover.");return;}
-            refreshAfterLocalConfiguration();
-            if(activityResumed&&!failed){visible=true;ui.removeCallbacks(loop);ui.post(loop);}
-            return;
-        }
         if(request==WIFI_RETURN_REQUEST){
             transferBusy=false;
             int state=WifiWalkActivity.state(this);
@@ -637,18 +640,25 @@ public final class WalkerActivity extends Activity {
     }
     private void press(int id) {
         if (failed||transferBusy||settingsOnly) return;
+        if(trainerLcd!=null){trainerLcd.press(id);return;}
         if (!NativeWalker.press(id)) fail("Unable to save the walker profile.");
         else {
             playSound();
             if(NativeWalker.peerName()!=null){
-                pauseForRemoteReturn();
-                startActivityForResult(WifiWalkActivity.trainer(this),TRAINER_REQUEST);
+                trainerLcd=new TrainerLcd(this);
             }else if(NativeWalker.receiveRequested()){
                 pauseForRemoteReturn();
                 startActivityForResult(WifiWalkActivity.launch(this,false,null),WIFI_RESUME_REQUEST);
             }else if(NativeWalker.returnDestination()==1)offerLocalReturn();
             else if(NativeWalker.returnDestination()==2&&NativeWalker.remoteWalk())offerRemoteReturn();
         }
+    }
+    void finishTrainerLcd(){
+        if(trainerLcd==null)return;
+        trainerLcd.close();trainerLcd=null;
+        if(NativeWalker.peerName()!=null)NativeWalker.press(1);
+        if(!NativeWalker.save()){fail("Could not verify the trainer checkpoint. Reopen OpenWalker to recover.");return;}
+        refreshAfterLocalConfiguration();
     }
     private void pauseForRemoteReturn(){
         transferBusy=true;held=false;visible=false;ui.removeCallbacks(loop);
@@ -723,6 +733,7 @@ public final class WalkerActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if(request==TrainerLcd.PERMISSION&&trainerLcd!=null){trainerLcd.onPermission();return;}
         if (request == ACTIVITY_PERMISSION) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) toggleWalking();
             else {
@@ -809,6 +820,7 @@ public final class WalkerActivity extends Activity {
         held = false;
         ui.removeCallbacks(loop);
         releaseAudio();
+        if(trainerLcd!=null&&!trainerLcd.permissionPending())finishTrainerLcd();
         if (initialized && !failed && !transferBusy && !NativeWalker.save()) {
             stopService(new Intent(this, WalkService.class));
         }

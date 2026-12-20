@@ -6,6 +6,11 @@
 namespace pwx::transport {
 namespace {
 constexpr std::uint16_t kQueryPort=45874;
+constexpr std::uint16_t kTrainerPort=45875;
+constexpr std::array<std::uint8_t,4> trainerKnock{{'O','W','T','Q'}};
+constexpr std::array<std::uint8_t,4> trainerAnswer{{'O','W','T','R'}};
+constexpr std::array<std::uint8_t,4> trainerSelect{{'O','W','T','S'}};
+constexpr std::size_t trainerSelectionSize=4+2*ReceiveId{}.size();
 constexpr std::size_t kQueryHeader=21;
 constexpr std::array<std::uint8_t,4> queryMagic{{'O','W','Q','2'}};
 constexpr std::array<std::uint8_t,4> queryReply{{'O','W','R','2'}};
@@ -55,6 +60,87 @@ struct ConnectionPilot::Impl {
     std::optional<std::uint64_t> lastQuery;
     std::array<std::uint8_t,kMaxDiscoveryDatagram> query{};
     BeaconBytes queryBeacon;
+    LanUdp trainerInbox,trainerBroadcast;
+    bool roster=false,trainerMutual=false;
+    std::vector<std::uint32_t> trainerTargets;
+    ReceiverList trainers{ReceivePurpose::TrainerExchange};
+    ReceiveId trainerId{};
+    std::optional<Candidate> chosenTrainer;
+    std::optional<std::uint64_t> lastRosterQuery,lastSelection;
+    void closeRoster(){
+        trainerInbox.close();trainerBroadcast.close();
+        roster=false;trainerMutual=false;trainerTargets.clear();trainers.clear();chosenTrainer.reset();lastRosterQuery.reset();lastSelection.reset();
+    }
+    void tickRoster(std::uint64_t now){
+        // Announce by querying with our short-lived alias. A 3DS that cannot
+        // send broadcasts still learns who asked and replies by unicast.
+        std::array<std::uint8_t,kMaxDiscoveryDatagram> data{};
+        auto beacon=[&](const auto& tag){
+            std::copy(tag.begin(),tag.end(),data.begin());
+            std::copy(queryBeacon.begin(),queryBeacon.end(),data.begin()+4);
+            return 4+queryBeacon.size();
+        };
+        if(!lastRosterQuery||expired(now,*lastRosterQuery,750)){
+            lastRosterQuery=now;const auto n=beacon(trainerKnock);
+            for(const auto target:trainerTargets)trainerBroadcast.send(data.data(),n,target,kTrainerPort);
+        }
+        auto select=[&]{
+            std::copy(trainerSelect.begin(),trainerSelect.end(),data.begin());
+            std::copy(trainerId.begin(),trainerId.end(),data.begin()+4);
+            const auto& dest=chosenTrainer->beacon.id;
+            std::copy(dest.begin(),dest.end(),data.begin()+4+trainerId.size());
+            trainerInbox.send(data.data(),trainerSelectionSize,chosenTrainer->ipv4,kTrainerPort);
+            lastSelection=now;
+        };
+        if(chosenTrainer&&(!lastSelection||expired(now,*lastSelection,350)))select();
+        bool mutual=false;
+        auto process=[&](LanUdp& socket,bool inbox){
+            for(unsigned n=0;n<16;++n){
+                Datagram d;const auto result=socket.poll(d,kMaxDiscoveryDatagram);
+                if(result==PollStatus::Empty||result==PollStatus::Error)break;
+                if(result!=PollStatus::Received||d.count<4||d.sourceIpv4==ip||
+                   !sameNetwork(ip,mask,{d.sourceIpv4,d.sourcePort}))continue;
+                if(inbox&&chosenTrainer&&d.sourcePort==kTrainerPort&&d.sourceIpv4==chosenTrainer->ipv4&&
+                   d.count==trainerSelectionSize&&std::equal(trainerSelect.begin(),trainerSelect.end(),d.bytes.begin())&&
+                   std::equal(chosenTrainer->beacon.id.begin(),chosenTrainer->beacon.id.end(),d.bytes.begin()+4)&&
+                   std::equal(trainerId.begin(),trainerId.end(),d.bytes.begin()+4+trainerId.size())){
+                    mutual=true;continue;
+                }
+                const bool knock=inbox&&std::equal(trainerKnock.begin(),trainerKnock.end(),d.bytes.begin());
+                const bool answer=!inbox&&d.sourcePort==kTrainerPort&&
+                    std::equal(trainerAnswer.begin(),trainerAnswer.end(),d.bytes.begin());
+                if(!knock&&!answer)continue;
+                if(!trainers.observe(d.bytes.data()+4,d.count-4,d.sourceIpv4,now))continue;
+                if(knock){
+                    const auto len=beacon(trainerAnswer);
+                    trainerInbox.send(data.data(),len,d.sourceIpv4,d.sourcePort);
+                }
+            }
+        };
+        process(trainerInbox,true);process(trainerBroadcast,false);
+        trainerMutual=trainerMutual||mutual;
+        if(!chosenTrainer)return;
+        // The listener continues sending its selection until TCP arrives,
+        // which covers lost/early UDP packets. Exactly one side dials.
+        if(trainerId<chosenTrainer->beacon.id){
+            if(!trainerMutual)return;
+            select();side=PairSide::Sender;
+            const auto remote=endpointFor(*chosenTrainer);
+            const auto status=remote?stream.connectTo(*remote,now,ip):ConnectStatus::Error;
+            if(status==ConnectStatus::Connected)beginPairing(now);
+            else if(status==ConnectStatus::Connecting){state=PilotState::Connecting;message="Connecting...";}
+            else finish(PilotState::Error,"Could not connect to selected trainer.");
+        }else{
+            side=PairSide::Receiver;
+            const auto status=listener.accept(stream);
+            if(status==AcceptStatus::Error){finish(PilotState::Error,"Trainer connection failed.");return;}
+            if(status==AcceptStatus::Accepted){
+                const auto remote=stream.peer();
+                if(remote&&remote->ipv4==chosenTrainer->ipv4)beginPairing(now);
+                else stream.close();
+            }
+        }
+    }
     void stopQuery() noexcept {
         discoveryQuery.close();queryActive=false;lastQuery.reset();queryBeacon.clear();
     }
@@ -131,13 +217,13 @@ struct ConnectionPilot::Impl {
         secure.reset();
         if(externalStream){externalStream->close();externalStream.reset();}
         stream.close();listener.close();advertiser.stop();browser.stop();stopQuery();
-        endpoint.reset();testPhase=0;received=0;
+        closeRoster();endpoint.reset();testPhase=0;received=0;
     }
     PilotState finish(PilotState result,std::string msg){
         close();message=std::move(msg);return state=result;
     }
     PilotState beginPairing(std::uint64_t now){
-        advertiser.stop();browser.stop();stopQuery();listener.close();
+        advertiser.stop();browser.stop();stopQuery();listener.close();closeRoster();
         secure=std::make_unique<SecureLink>(externalStream?*externalStream:static_cast<ByteStream&>(stream),side,purpose);
         if(!secure->start(now))return finish(PilotState::Error,
             "Secure handshake could not start. Reconnect and retry.");
@@ -238,6 +324,53 @@ bool ConnectionPilot::startBrowse(std::uint32_t ip,std::uint32_t mask,std::uint6
     if(i.browser.active())i.startQuery();
     i.state=PilotState::Browsing;return true;
 }
+bool ConnectionPilot::startTrainerRoster(std::uint32_t ip,std::uint32_t mask,std::uint32_t broadcast,
+    std::string_view alias,std::uint64_t now,bool nativeFallback){
+    if(impl_->purpose!=ReceivePurpose::TrainerExchange)return false;
+    cancel();auto& i=*impl_;
+    if(!validNetwork(ip,mask)){i.finish(PilotState::Error,"Connect to Wi-Fi first.");return false;}
+    i.ip=ip;i.mask=mask;i.phaseStart=now;
+    if(!i.listener.open(ip,0)){i.finish(PilotState::Error,"Cannot open trainer listener.");return false;}
+    i.endpoint=i.listener.localEndpoint();
+    if(!i.endpoint){i.finish(PilotState::Error,"Cannot open trainer listener.");return false;}
+    Beacon beacon;beacon.purpose=i.purpose;beacon.port=i.endpoint->port;beacon.deviceName=std::string(alias.substr(0,kMaxDeviceName));
+    for(auto& ch:beacon.deviceName)
+        if(static_cast<unsigned char>(ch)<32||static_cast<unsigned char>(ch)>126)ch='?';
+    if(beacon.deviceName.find_first_not_of(' ')==std::string::npos)beacon.deviceName="Trainer";
+    if(psa_crypto_init()!=PSA_SUCCESS||psa_generate_random(beacon.id.data(),beacon.id.size())!=PSA_SUCCESS){
+        i.finish(PilotState::Error,"Could not open trainer discovery.");return false;
+    }
+    auto encoded=encodeBeacon(beacon);
+    const bool loopback=(ip>>24)==127;
+    if(!encoded||!i.trainerInbox.openListener(kTrainerPort,loopback?ip:0)){
+        i.finish(PilotState::Error,"Could not open trainer discovery.");return false;
+    }
+    if(loopback){
+        // Deterministic socket integration tests on two loopback addresses.
+        if((broadcast>>24)==127&&broadcast!=ip&&i.trainerBroadcast.openListener(0,ip))
+            i.trainerTargets={broadcast};
+    }else if(i.trainerBroadcast.openBroadcaster()){
+        i.trainerTargets=pilotBroadcastTargets(ip,mask,broadcast,nativeFallback);
+        if(i.trainerTargets.empty()&&~mask>1)i.trainerTargets={ip|~mask};
+    } // transmitter optional on native 3DS
+    i.queryBeacon=std::move(*encoded);i.trainerId=beacon.id;
+    i.roster=true;i.state=PilotState::Browsing;i.message="Looking for trainers...";
+    return true;
+}
+bool ConnectionPilot::selectTrainer(const ReceiveId& id,std::uint32_t ipv4,std::uint64_t now){
+    auto& i=*impl_;
+    if(!i.roster||i.chosenTrainer||i.state!=PilotState::Browsing||id==i.trainerId)return false;
+    for(auto& candidate:candidates(now)){
+        if(candidate.ipv4==ipv4&&candidate.beacon.id==id){
+            i.chosenTrainer=std::move(candidate);
+            i.phaseStart=now;i.message="Waiting for the trainer to pick you.";
+            return true;
+        }
+    }
+    return false;
+}
+bool ConnectionPilot::waitingForTrainer() const noexcept {return impl_->roster&&impl_->chosenTrainer.has_value();}
+PairSide ConnectionPilot::side() const noexcept {return impl_->side;}
 bool ConnectionPilot::startConnected(std::unique_ptr<ByteStream> stream,PairSide side,std::uint64_t now){
     cancel();auto& i=*impl_;
     if(!stream||stream->status()!=ConnectStatus::Connected){
@@ -248,7 +381,7 @@ bool ConnectionPilot::startConnected(std::unique_ptr<ByteStream> stream,PairSide
     return i.beginPairing(now)!=PilotState::Error;
 }
 std::vector<Candidate> ConnectionPilot::candidates(std::uint64_t now){
-    auto& i=*impl_;auto list=i.browser.available(now);
+    auto& i=*impl_;auto list=i.roster?i.trainers.available(now):i.browser.available(now);
     list.erase(std::remove_if(list.begin(),list.end(),[&](const Candidate& c){
         const auto e=endpointFor(c);return !e||!sameNetwork(i.ip,i.mask,*e);
     }),list.end());return list;
@@ -263,7 +396,7 @@ bool ConnectionPilot::connect(std::string_view direct,std::uint64_t now){
 }
 bool ConnectionPilot::connect(Ipv4Endpoint e,std::uint64_t now){
     auto& i=*impl_;
-    if(i.state!=PilotState::Browsing)return false;
+    if(i.state!=PilotState::Browsing||i.roster)return false;
     if(!sameNetwork(i.ip,i.mask,e)){
         i.message="Enter a receiver IP on this local Wi-Fi subnet.";return false;
     }
@@ -288,6 +421,10 @@ bool ConnectionPilot::approve(std::uint64_t now){
 PilotState ConnectionPilot::tick(std::uint64_t now){
     auto& i=*impl_;
     if(i.externalStream)i.externalStream->poll(now);
+    if(i.roster&&i.state==PilotState::Browsing){
+        if(expired(now,i.phaseStart,kFindMs))return i.finish(PilotState::Error,"Trainer discovery timed out.");
+        i.tickRoster(now);return i.state;
+    }
     if(i.state==PilotState::Browsing||i.state==PilotState::ReceiveWaiting){
         if(expired(now,i.phaseStart,kFindMs))return i.finish(PilotState::Error,"Wi-Fi discovery timed out. Choose Retry.");
         i.tickQuery(now);

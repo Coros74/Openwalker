@@ -205,7 +205,11 @@ your step counter, save data, or imported artwork.
 
 On launch, OpenWalker opens **Save & transfer** when no linked walk exists.
 An active linked walk resumes in the walker itself; interrupted save transfers
-open a protected retry screen. The **Connect** menu offers trainer exchange, or **Return Pokémon → Local save / Send to device**.
+open a protected retry screen. The **Connect** menu offers trainer exchange on the walker LCD, or **Return Pokémon → Local save / Send to device**.
+For Wi-Fi trainer exchange, pick each other by trainer name, compare all six
+digits, and confirm the encounter. For Bluetooth, one phone selects **Find
+trainer** and the other **Wait for trainer**; both confirm on the LCD. Trainer
+names are visible to nearby OpenWalker devices only during discovery.
 A missing adapter never removes or clears the walk. The hub gear opens the asset/case settings without a demo walk. Local walking
 is the supported transfer path; sending/receiving between devices is deferred.
 Choose **Local walk**, select a writable raw 512 KiB English HGSS save using Android's file picker,

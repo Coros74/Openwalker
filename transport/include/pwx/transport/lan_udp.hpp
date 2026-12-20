@@ -24,7 +24,7 @@ public:
     LanUdp(const LanUdp&)=delete;
     LanUdp& operator=(const LanUdp&)=delete;
 
-    bool openListener(std::uint16_t port=kDiscoveryPort);
+    bool openListener(std::uint16_t port=kDiscoveryPort,std::uint32_t localIpv4=0);
     bool openBroadcaster();
     bool broadcast(const Beacon& beacon,std::uint32_t destination=0xffffffffu,
                    std::uint16_t discoveryPort=kDiscoveryPort);

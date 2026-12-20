@@ -34,11 +34,6 @@ public final class WifiWalkActivity extends Activity {
     static native byte[] nativeApproveLocalTarget(String path,String document,String token);
     static native boolean nativeFinishLocalTarget(String path,String document);
     static boolean suspendRegistered(android.content.Context context){return !WifiTestActivity.available()||nativeSuspendRegistered(context.getFilesDir().getAbsolutePath());}
-    private static native long nativeTrainerStart(boolean receiver,BleGatt adapter,int ip,int mask,int broadcast,long now);
-    private static native void nativeTrainerClose(long handle);
-    private static native void nativeTrainerApprove(long handle,long now);
-    private static native void nativeTrainerConnect(long handle,String endpoint,long now);
-    private static native String[] nativeTrainerTick(long handle,long now);
     private static native long nativeStart(String path,boolean returning,String results,int ip,int mask,int broadcast,long now);
     private static native long nativeStartBle(String path,boolean returning,String results,BleGatt adapter,long now);
     private static native void nativeClose(long handle);
@@ -55,7 +50,7 @@ public final class WifiWalkActivity extends Activity {
     private HandlerThread thread;
     private Handler io;
     private WifiHost host; // worker only
-    private boolean hosting,trainer,trainerReceiver,roleChosen;
+    private boolean hosting;
     private Uri target;
     private long handle; // worker only
     private WifiTestActivity.WifiAddress address; // worker only
@@ -76,7 +71,6 @@ public final class WifiWalkActivity extends Activity {
         return intent;
     }
 
-    static Intent trainer(android.content.Context context){return new Intent(context,WifiWalkActivity.class).putExtra("trainer",true);}
 
     static Intent host(android.content.Context context,boolean returning,Uri target){
         Intent intent=launch(context,returning,null).putExtra(HOST,true);
@@ -87,14 +81,12 @@ public final class WifiWalkActivity extends Activity {
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
         if(!WifiTestActivity.available()){finish();return;}
-        trainer=getIntent().getBooleanExtra("trainer",false);
         hosting=getIntent().getBooleanExtra(HOST,false);
         String savedTarget=getIntent().getStringExtra(TARGET);
         target=savedTarget==null?null:Uri.parse(savedTarget);
         returning=getIntent().getBooleanExtra(RETURN,false);
         results=getIntent().getStringExtra(RESULTS);
-        if(trainer)io=new Handler(Looper.getMainLooper());
-        else {thread=new HandlerThread("OpenWalker stroll transfer");thread.start();io=new Handler(thread.getLooper());}
+        thread=new HandlerThread("OpenWalker stroll transfer");thread.start();io=new Handler(thread.getLooper());
         ScrollView scroll=new ScrollView(this);
         LinearLayout shell=new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(16),dp(20),dp(24));
@@ -109,12 +101,12 @@ public final class WifiWalkActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setBackground(new SavePickerBackdrop(getResources().getDisplayMetrics().density,false));
         scroll.addView(shell);
-        String titleText=trainer?"Trainer encounter":hosting?(returning?"Receive Walk Results":"Send to Walker"):
+        String titleText=hosting?(returning?"Receive Walk Results":"Send to Walker"):
             returning?"Return Pokémon":"Receive Pokémon";
         TextView title=label(titleText);title.setTextSize(20);title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         shell.addView(title);
-        String help=trainer?"One trainer waits and the other finds them. Your trainer name is visible while waiting. Both trainers must accept.":hosting?(returning?
+        String help=hosting?(returning?
             "On the walker, select Connect and return to another device. Keep the game closed until the return finishes.":
             "On the other device, open Connect and choose Receive Pokémon. Your game save stays on this device."):
             returning?
@@ -152,12 +144,12 @@ public final class WifiWalkActivity extends Activity {
     }
     private void close(){
         if(host!=null){host.close();host=null;}
-        if(handle!=0){if(trainer)nativeTrainerClose(handle);else nativeClose(handle);handle=0;}
+        if(handle!=0){nativeClose(handle);handle=0;}
         if(ble!=null){ble.close();ble=null;}
         address=null;
     }
 
-    private boolean receiver(){return trainer?trainerReceiver:hosting==returning;}
+    private boolean receiver(){return hosting==returning;}
     private String[] missingBlePermissions(){
         java.util.ArrayList<String> missing=new java.util.ArrayList<>();
         String[] needed=android.os.Build.VERSION.SDK_INT>=31?
@@ -188,12 +180,11 @@ public final class WifiWalkActivity extends Activity {
     }
     private void start(){
         if(!foreground||departing||permissionPending)return;
-        if(trainer&&!roleChosen){stop();show(snapshot("17","Choose how to meet."));return;}
         if(mode==CHOOSE){stop();show(snapshot("16","Choose a connection method."));return;}
         if(mode==BLUETOOTH&&missingBlePermissions().length>0){
             mode=CHOOSE;show(snapshot("16","Bluetooth access is unavailable. Choose a connection method."));return;
         }
-        if(!trainer&&!hosting&&!returning&&WifiHost.pending(this)){
+        if(!hosting&&!returning&&WifiHost.pending(this)){
             show(snapshot("14","Finish the game-side transfer in Save & transfer before receiving a Pokémon here."));
             return;
         }
@@ -209,7 +200,7 @@ public final class WifiWalkActivity extends Activity {
             if(token!=epoch)return;
             if(selected==BLUETOOTH){
                 try{
-                    ble=new BleGatt(this,io,trainer?3:returning?BleGatt.RETURN:BleGatt.WALK,receiver(),trainer?NativeWalker.peerName():null);
+                    ble=new BleGatt(this,io,returning?BleGatt.RETURN:BleGatt.WALK,receiver(),null);
                     ble.start();poll(token);
                 }catch(Exception e){failTransfer(token,e);}
                 return;
@@ -219,8 +210,7 @@ public final class WifiWalkActivity extends Activity {
                 deliver(token,snapshot("9","Join the same Wi-Fi network, then try again."));return;
             }
             try {
-                if(trainer)handle=nativeTrainerStart(receiver(),null,address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
-                else if(hosting){
+                if(hosting){
                     host=new WifiHost(this,returning);
                     if(returning&&target!=null)host.selectReturnTarget(target);
                     host.start(address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
@@ -254,8 +244,7 @@ public final class WifiWalkActivity extends Activity {
                 }
                 try{
                     long now=SystemClock.elapsedRealtime();
-                    if(trainer)handle=nativeTrainerStart(receiver(),ble,0,0,0,now);
-                    else if(hosting){
+                    if(hosting){
                         host=new WifiHost(this,returning);
                         if(returning&&target!=null)host.selectReturnTarget(target);
                         host.startBle(ble,now);
@@ -272,7 +261,7 @@ public final class WifiWalkActivity extends Activity {
         String[] next;
         try {
             long now=SystemClock.elapsedRealtime();
-            next=trainer?nativeTrainerTick(handle,now):host==null?nativeTick(handle,now):host.tick(now);
+            next=host==null?nativeTick(handle,now):host.tick(now);
         } catch(Exception e){
             next=snapshot("9",e.getMessage()==null?"Could not continue the transfer.":e.getMessage());
         }
@@ -294,7 +283,7 @@ public final class WifiWalkActivity extends Activity {
             if(token!=epoch)return;
             try {
                 long now=SystemClock.elapsedRealtime();
-                if(trainer&&handle!=0)nativeTrainerApprove(handle,now);else if(host!=null)host.approve(now);else if(handle!=0)nativeApprove(handle,now);
+                if(host!=null)host.approve(now);else if(handle!=0)nativeApprove(handle,now);
             }catch(Exception e){failTransfer(token,e);}
         });
     }
@@ -315,7 +304,7 @@ public final class WifiWalkActivity extends Activity {
             try {
                 long now=SystemClock.elapsedRealtime();
                 if(ble!=null){ble.select(endpoint);return;}
-                if(trainer&&handle!=0)nativeTrainerConnect(handle,endpoint,now);else if(host!=null)host.connect(endpoint,now);else if(handle!=0)nativeConnect(handle,endpoint,now);
+                if(host!=null)host.connect(endpoint,now);else if(handle!=0)nativeConnect(handle,endpoint,now);
             }catch(Exception e){failTransfer(token,e);}
         });
     }
@@ -339,10 +328,6 @@ public final class WifiWalkActivity extends Activity {
         body.removeAllViews();
         if(!data[1].isEmpty())body.addView(label(data[1]));
         switch(phase){
-        case "17":
-            body.addView(button("Find trainer",()->{roleChosen=true;trainerReceiver=false;start();}));
-            body.addView(button("Wait for trainer",()->{roleChosen=true;trainerReceiver=true;start();}));
-            break;
         case "16":
             body.addView(button("Wi-Fi",()->choose(WIFI)));
             body.addView(button("Bluetooth",()->choose(BLUETOOTH)));
@@ -369,7 +354,6 @@ public final class WifiWalkActivity extends Activity {
                 body.addView(button("Codes match",this::accept));
             break;
         case "10":
-            if(trainer)break;
             if(hosting) {
                 if(data[1].isEmpty())body.addView(label(returning?"Receiving and verifying the walk results.":
                     "Exchanging your Pokémon securely. Keep the game closed."));
@@ -380,7 +364,7 @@ public final class WifiWalkActivity extends Activity {
             body.addView(label(data[4]));
             final boolean irreversible="15".equals(phase);
             final boolean discard="18".equals(phase);
-            final String action=discard?"Discard rewards and switch saves":trainer?"Confirm trainer encounter":hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
+            final String action=discard?"Discard rewards and switch saves":hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
                 irreversible?"Resume verified departure":"Commit departure"):returning?"Send walk results":"Accept Pokémon";
             if(hosting)body.addView(label("Keep the game closed. The save will be verified before sending the confirmation."));
             if(discard)body.addView(button("Keep rewards",this::done));
@@ -389,7 +373,6 @@ public final class WifiWalkActivity extends Activity {
                 body.addView(button("Cancel departure on both devices",false,()->{if(shown==data)cancelHostDeparture();}));
             break;
         case "12":
-            if(trainer){body.addView(button("Open walker",this::done));return;}
             body.addView(label(hosting?(returning?"Your Pokémon and rewards were saved. The return has been verified.":
                 "Pokémon sent! Your game save remains on this device."):
                 returning?"Your Pokémon and rewards were returned to the game save.":"Your Pokémon is ready for a stroll!"));
@@ -399,8 +382,7 @@ public final class WifiWalkActivity extends Activity {
             body.addView(button(hosting?"Done":"Try again",hosting?this::done:this::start));break;
         case "9":
             body.addView(button("Reconnect",this::start));
-            body.addView(button("Change connection method",false,()->choose(CHOOSE)));
-            if(trainer)body.addView(button("Change find / wait role",false,()->{roleChosen=false;choose(CHOOSE);}));break;
+            body.addView(button("Change connection method",false,()->choose(CHOOSE)));break;
         default: break;
         }
         body.addView(button("Back",false,this::done));

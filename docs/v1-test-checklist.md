@@ -19,9 +19,16 @@ Never clear app data to get past an interrupted transfer.
   phone over Wi-Fi and return to the test save. On Linux, launch the packaged
   AppImage rather than a loose binary. Steam Deck users can start in Desktop
   Mode. See [AppImage instructions](desktop-host.md#linux-appimage).
-- [ ] **Trainer Exchange.** Use two different trainer saves. Check the pairing
-  codes and confirm the exchange, then check gifts and bring a stroll back.
-  Verify the other trainer is available in the Viridian Trainer House.
+- [ ] **Trainer Exchange.** Use two different trainer saves. On the walker
+  LCD choose **Connect → Trainer Exchange → Wi-Fi** on both devices, then
+  pick each other's trainer name. Verify that picking on one device alone
+  doesn't start pairing, that the same six digits remain visible after the
+  first confirmation, and that both devices stay on the LCD throughout.
+  Confirm the encounter and check gifts, then return a stroll and verify the
+  other trainer appears in the Viridian Trainer House. Try again the same day
+  and check that no duplicate gift appears. On Android Bluetooth or 3DS Local
+  Wireless, use **Find trainer** opposite **Wait for trainer**; both still
+  approve on their walker LCDs.
 - [ ] **Lost walker (test last).** Use a spare receiver or a disposable
   walker profile. The abandoned walk stays on that receiver. Send one
   Pokémon, let the departure finish, and take the receiver offline. If

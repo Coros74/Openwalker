@@ -19,6 +19,13 @@ enum class PilotState { Idle=0, ReceiveWaiting=1, Browsing=2, Connecting=3,
 std::vector<std::uint32_t> pilotBroadcastTargets(std::uint32_t ip,std::uint32_t mask,
     std::uint32_t reported,bool nativeWifiBroadcastFallback);
 
+inline std::string trainerRosterKey(const Candidate& peer){
+    static constexpr char hex[]="0123456789abcdef";
+    std::string key=formatIpv4(peer.ipv4)+"/";
+    for(const auto byte:peer.beacon.id){key+=hex[byte>>4];key+=hex[byte&15];}
+    return key;
+}
+
 class ConnectionPilot {
 public:
     explicit ConnectionPilot(ReceivePurpose purpose=ReceivePurpose::Diagnostic);
@@ -29,6 +36,13 @@ public:
                       std::uint32_t broadcast,std::string_view deviceAlias,std::uint64_t nowMs,
                       bool nativeWifiBroadcastFallback=false);
     bool startBrowse(std::uint32_t localIpv4,std::uint32_t netmask,std::uint64_t nowMs);
+    // Trainer-only symmetric discovery. Mutual selection is only a rendezvous
+    // hint; identity and authorization still require normal code confirmation.
+    bool startTrainerRoster(std::uint32_t ip,std::uint32_t mask,std::uint32_t broadcast,
+                            std::string_view alias,std::uint64_t nowMs,bool nativeFallback=false);
+    bool selectTrainer(const ReceiveId& id,std::uint32_t ipv4,std::uint64_t nowMs);
+    bool waitingForTrainer() const noexcept;
+    PairSide side() const noexcept;
     // Transfer ownership of a platform-created, connected reliable stream.
     // No LAN discovery/socket is opened; the exact same TLS/approval flow
     // authenticates its advertised role and purpose before any data access.
