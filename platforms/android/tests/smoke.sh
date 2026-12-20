@@ -20,6 +20,8 @@ javac -d "$tmp" "$src/java/org/openwalker/app/WalkerCaseStyle.java" "$test/Walke
 java -cp "$tmp" org.openwalker.app.WalkerCaseStyleSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkLifecycle.java" "$test/WalkLifecycleSmoke.java"
 java -cp "$tmp" org.openwalker.app.WalkLifecycleSmoke
+javac -d "$tmp" "$src/java/org/openwalker/app/StepTrackingRestart.java" "$test/StepTrackingRestartSmoke.java"
+java -cp "$tmp" org.openwalker.app.StepTrackingRestartSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/PickerChime.java" "$test/PickerChimeSmoke.java"
 java -cp "$tmp" org.openwalker.app.PickerChimeSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WaveLoop.java" "$test/WaveLoopSmoke.java"
@@ -105,6 +107,10 @@ java -cp "$tmp" org.openwalker.app.LocalImagePlanSmoke
 java -cp "$tmp" org.openwalker.app.LocalBackupStoreSmoke
 mkdir "$tmp/local-walk-fixture"
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" depart "$tmp/newest.sav"
+cp -a "$tmp/local-walk-fixture" "$tmp/sticky-walk-fixture"
+for mode in sticky sticky-again; do
+    java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/sticky-walk-fixture" "$mode"
+done
 java -Djava.library.path="$tmp" -cp "$tmp:$jsonjar" org.openwalker.app.NativeLocalWalkSmoke "$tmp/local-walk-fixture" return "$tmp/newest.sav"
 
 # Exercise the real Java registration/SAF journal decisions with a disposable

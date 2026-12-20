@@ -39,6 +39,7 @@ final class NativeWalker {
     static native boolean demoNoSleep(boolean enabled);
     static native boolean noSleep();
     static native void resumeNoSleep(int awayMs);
+    static native String trackingProfile();
     static native boolean resetCounter();
     static native boolean sample(long total);
     static native boolean press(int button);

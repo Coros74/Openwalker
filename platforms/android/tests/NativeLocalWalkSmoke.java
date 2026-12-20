@@ -51,6 +51,22 @@ public final class NativeLocalWalkSmoke {
             check(NativeWalker.resetCounter()&&NativeWalker.sample(1000)&&NativeWalker.sample(1080));
             check(new JSONObject(NativeWalker.localReturnResult()).getInt("total_steps")==80);
             check(Files.exists(folder.resolve("walker.session.json")));
+        }else if(args[1].equals("sticky")||args[1].equals("sticky-again")){
+            // This JVM is a new process. A UI launch may save first.
+            check(NativeWalker.init(root.toString())==null&&NativeWalker.activeWalk());
+            check(NativeWalker.trackingProfile()!=null&&NativeWalker.save());
+            boolean again=args[1].equals("sticky-again");
+            check(new JSONObject(NativeWalker.localReturnResult()).getInt("total_steps")== (again?140:80));
+            check(NativeWalker.sample(1140)&&NativeWalker.sample(1140));
+            check(new JSONObject(NativeWalker.localReturnResult()).getInt("total_steps")==140);
+            if(again){
+                // An explicit new start must not count a gap; lower counter
+                // totals also rebase instead of yielding a huge delta.
+                check(NativeWalker.resetCounter()&&NativeWalker.sample(1400)&&NativeWalker.sample(3));
+                check(new JSONObject(NativeWalker.localReturnResult()).getInt("total_steps")==140);
+                check(NativeWalker.sample(5));
+                check(new JSONObject(NativeWalker.localReturnResult()).getInt("total_steps")==142);
+            }
         }else if(args[1].equals("return")){
             check(NativeWalker.launchWalker(root.toString())&&NativeWalker.activeWalk());
             check(NativeWalker.press(1)&&NativeWalker.press(1)&&NativeWalker.press(2)&&NativeWalker.press(1)&&NativeWalker.press(1));

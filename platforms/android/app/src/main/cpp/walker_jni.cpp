@@ -195,8 +195,10 @@ struct Runtime {
         framebuffer.setUiTheme(theme.get());
         soundTheme=platform::loadSoundTheme(root+"/walker.sound.json",error);
         time();
-        // A new registration starts at an observed hardware baseline.
-        // Do not claim steps when our service was stopped or killed.
+        // Keep the checkpoint pair intact when the process is recreated.
+        // The service resets the baseline before registering unless this is
+        // Android restarting tracking for the same profile and boot.
+        steps.counter=StepCounter{profile.systemSteps};
         if(!save()) return "Unable to save walker profile.";
         return {};
     }
@@ -705,6 +707,11 @@ JNIEXPORT void JNICALL Java_org_openwalker_app_NativeWalker_resumeNoSleep(JNIEnv
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_save(JNIEnv*,jclass) {
     if(!ready()) return JNI_FALSE;
     runtime->time(); return runtime->save();
+}
+JNIEXPORT jstring JNICALL Java_org_openwalker_app_NativeWalker_trackingProfile(JNIEnv* env,jclass) {
+    if(!ready()||!runtime->session)return nullptr;
+    const auto key=runtime->base+"|"+std::to_string(runtime->profile.sessionFingerprint)+"|"+std::to_string(runtime->sequence);
+    return env->NewStringUTF(key.c_str());
 }
 JNIEXPORT jboolean JNICALL Java_org_openwalker_app_NativeWalker_resetCounter(JNIEnv*,jclass) {
     if(!ready()) return JNI_FALSE;

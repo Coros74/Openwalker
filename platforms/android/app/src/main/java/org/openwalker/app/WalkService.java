@@ -7,6 +7,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.hardware.Sensor;
@@ -15,12 +16,14 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.provider.Settings;
 
 /** Keeps the hardware counter registered even with the Activity hidden. No network,
  * wake lock, GPS, or simulated steps. Explicit stop/restart establishes a new baseline. */
 public final class WalkService extends Service implements SensorEventListener {
     private static final int ID = 100;
     private static final String CHANNEL = "walking";
+    private static final String TRACKING_SESSION = "active_step_tracking";
     static boolean running = false;
     static String status = "Walking paused";
     private SensorManager sensors;
@@ -30,10 +33,28 @@ public final class WalkService extends Service implements SensorEventListener {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "stop".equals(intent.getAction())) {
             status = "Walking paused";
+            running = false;
+            getSharedPreferences(TRACKING_SESSION, MODE_PRIVATE).edit().clear().apply();
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (running) return START_NOT_STICKY;
+        if (running) return START_STICKY;
+        if (Build.VERSION.SDK_INT >= 29 &&
+                checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            status = "Physical activity permission required";
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        try {
+            Notification notification = notification();
+            if (Build.VERSION.SDK_INT >= 34)
+                startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH);
+            else startForeground(ID, notification);
+        } catch (RuntimeException e) {
+            status = "Could not start background walking";
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         int wireless=WifiWalkActivity.state(this);
         if(wireless!=WifiWalkActivity.IDLE&&wireless!=WifiWalkActivity.ACTIVE&&wireless!=WifiWalkActivity.REGISTERED){
             status="Wireless transfer pending";stopSelf();return START_NOT_STICKY;
@@ -54,24 +75,8 @@ public final class WalkService extends Service implements SensorEventListener {
                 status="Local transfer pending or finished";stopSelf();return START_NOT_STICKY;
             }
         }catch(Exception e){status="Local walk unavailable";stopSelf();return START_NOT_STICKY;}
-        if (Build.VERSION.SDK_INT >= 29 &&
-                checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
-            status = "Physical activity permission required";
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        try {
-            Notification notification = notification();
-            if (Build.VERSION.SDK_INT >= 34)
-                startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH);
-            else startForeground(ID, notification);
-        } catch (RuntimeException e) {
-            status = "Could not start background walking";
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         String error = NativeWalker.refreshRemoteWalk()?NativeWalker.init(getFilesDir().getAbsolutePath()):"Wireless state unavailable";
-        if (error != null || !NativeWalker.activeWalk() || !NativeWalker.resetCounter()) {
+        if (error != null || !NativeWalker.activeWalk() || !prepareCounter(intent == null)) {
             status = "Profile unavailable";
             stopSelf();
             return START_NOT_STICKY;
@@ -89,8 +94,27 @@ public final class WalkService extends Service implements SensorEventListener {
             running = false;
         }
         status = running ? "Waiting for step sensor…" : "Step sensor unavailable";
-        if (!running) stopSelf();
-        return START_NOT_STICKY;
+        if (!running) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        return START_STICKY;
+    }
+
+    private boolean prepareCounter(boolean systemRestart) {
+        String profile = NativeWalker.trackingProfile();
+        if (profile == null) return false;
+        int boot = -1;
+        try { boot = Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, -1); }
+        catch (RuntimeException ignored) { /* Unknown boot: start a fresh baseline. */ }
+        SharedPreferences prefs = getSharedPreferences(TRACKING_SESSION, MODE_PRIVATE);
+        if (StepTrackingRestart.keepBaseline(systemRestart, boot, prefs.getInt("boot", -1),
+                profile, prefs.getString("profile", null))) return true;
+        if (!NativeWalker.resetCounter()) return false;
+        // Save the restart guard before registering so a newly saved baseline
+        // can never be mistaken for a counter from a different boot/profile.
+        prefs.edit().putInt("boot", boot).putString("profile", profile).commit();
+        return true;
     }
 
     private Notification notification() {

@@ -12,6 +12,13 @@ Never clear app data to get past an interrupted transfer.
 - [ ] **Android Bluetooth LE.** Use two phones with Bluetooth on and Wi-Fi
   off. Send a Pokémon, record steps, then return it over Bluetooth. Reopen
   the test save and confirm the companion and rewards are present once.
+- [ ] **Android long walk.** Start walking, verify the persistent walking
+  notification, and use the phone normally with the screen off or folded.
+  Later, check that steps increased and tracking is still running. Tap **Stop**
+  in the notification and confirm it stays stopped. An Android process restart
+  can resume tracking and apply the hardware counter's available delta once.
+  Force Stop, a reboot, or steps the sensor did not record are not recoverable
+  by this feature; don't use Force Stop as the restart test.
 - [ ] **3DS local wireless.** Use two consoles and select **Local Wireless**
   instead of Wi-Fi on both. Without a router, send a Pokémon and return it.
   Confirm the updated test save opens in the game.
