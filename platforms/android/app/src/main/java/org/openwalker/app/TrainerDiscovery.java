@@ -20,7 +20,22 @@ final class TrainerDiscovery {
         String ascii=name==null?"":name.replaceAll("[^ -~]","?");
         this.name=ascii.substring(0,Math.min(7,ascii.length()));
     }
-    record Peer(int id,int target,boolean ready,String label,String address,long seen){}
+    static final class Peer {
+        private final int id,target;
+        private final boolean ready;
+        private final String label,address;
+        private final long seen;
+        Peer(int id,int target,boolean ready,String label,String address,long seen){
+            this.id=id;this.target=target;this.ready=ready;
+            this.label=label;this.address=address;this.seen=seen;
+        }
+        int id(){return id;}
+        int target(){return target;}
+        boolean ready(){return ready;}
+        String label(){return label;}
+        String address(){return address;}
+        long seen(){return seen;}
+    }
     boolean initialScan(){return random.nextBoolean();}
     long window(){return 4000+random.nextInt(2001);}
     boolean reserveScan(long now){
