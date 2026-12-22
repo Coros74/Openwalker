@@ -12,6 +12,11 @@ Never clear app data to get past an interrupted transfer.
 - [ ] **Android Bluetooth LE.** Use two phones with Bluetooth on and Wi-Fi
   off. Send a Pokémon, record steps, then return it over Bluetooth. Reopen
   the test save and confirm the companion and rewards are present once.
+  Then choose **Trainer Exchange → Bluetooth** on both phones, pick each
+  other and verify the matching six digits. With no other phone searching,
+  confirm the empty screen offers **Retry, Quit, Manual** (center opens it
+  early). Repeat with **Manual → Host** on one phone and **Manual → Join**
+  on the other.
 - [ ] **Android long walk.** Start walking, verify the persistent walking
   notification, and use the phone normally with the screen off or folded.
   Later, check that steps increased and tracking is still running. Tap **Stop**
@@ -33,8 +38,7 @@ Never clear app data to get past an interrupted transfer.
   first confirmation, and that both devices stay on the LCD throughout.
   Confirm the encounter and check gifts, then return a stroll and verify the
   other trainer appears in the Viridian Trainer House. Try again the same day
-  and check that no duplicate gift appears. On Android Bluetooth or 3DS Local
-  Wireless, use **Find trainer** opposite **Wait for trainer**; both still
+  and check that no duplicate gift appears. On 3DS Local Wireless, use **Find trainer** opposite **Wait for trainer**; both still
   approve on their walker LCDs.
 - [ ] **Lost walker (test last).** Use a spare receiver or a disposable
   walker profile. The abandoned walk stays on that receiver. Send one

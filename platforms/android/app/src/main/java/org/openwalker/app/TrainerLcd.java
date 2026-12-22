@@ -17,7 +17,7 @@ final class TrainerLcd {
     private static native String[] nativeTrainerTick(long handle,long now);
     private static native void nativeDraw(int[] pixels,String message,String row,boolean arrows,String code,String position);
     private static final int METHOD=-3, ROLE=-2, PERMIT=-1, WAIT=1, BROWSE=2, LINK=3,
-        CODE=5, ERROR=9, REVIEW=11, COMPLETE=12, SELECTED=18;
+        AUTO_OPTIONS=-4, CODE=5, ERROR=9, REVIEW=11, COMPLETE=12, SELECTED=18;
 
     private static final class Choice {
         final String label,key;
@@ -30,6 +30,10 @@ final class TrainerLcd {
     private List<Choice> choices=new ArrayList<>();
     private long handle;
     private BleGatt ble;
+    private TrainerBleDiscovery discovery;
+    private boolean automatic;
+    private long emptySince, selectedSince;
+    private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private WifiTestActivity.WifiAddress address;
     private boolean receiver;
     private boolean permissionPending;
@@ -57,11 +61,12 @@ final class TrainerLcd {
     private Choice back(){return choice("BACK",activity::finishTrainerLcd);}
     private void methods(){
         show(METHOD,"Connection type",choice("WI-FI",this::wifi),
-            choice("BLUETOOTH",this::roles),back());
+            choice("BLUETOOTH",()->bluetooth(false,true)),back());
     }
     private void roles(){
-        show(ROLE,"Bluetooth\nChoose opposite roles",choice("FIND TRAINER",()->bluetooth(false)),
-            choice("WAIT FOR TRAINER",()->bluetooth(true)),choice("BACK",this::methods));
+        closeTransport();
+        show(ROLE,"Manual Bluetooth",choice("HOST",()->bluetooth(true,false)),
+            choice("JOIN",()->bluetooth(false,false)),choice("BACK",this::methods));
     }
     private void wifi(){
         closeTransport();
@@ -75,14 +80,15 @@ final class TrainerLcd {
     }
     private String[] missing(){
         String[] needed=Build.VERSION.SDK_INT>=31?
+            automatic?new String[]{Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_ADVERTISE}:
             new String[]{Manifest.permission.BLUETOOTH_CONNECT,receiver?Manifest.permission.BLUETOOTH_ADVERTISE:Manifest.permission.BLUETOOTH_SCAN}:
             receiver?new String[0]:new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
         ArrayList<String> result=new ArrayList<>();
         for(String item:needed)if(activity.checkSelfPermission(item)!=PackageManager.PERMISSION_GRANTED)result.add(item);
         return result.toArray(new String[0]);
     }
-    private void bluetooth(boolean listen){
-        closeTransport();receiver=listen;
+    private void bluetooth(boolean listen,boolean auto){
+        closeTransport();receiver=listen;automatic=auto;
         String[] needed=missing();
         if(needed.length!=0){
             show(PERMIT,"Allow Bluetooth");
@@ -93,11 +99,19 @@ final class TrainerLcd {
     void onPermission(){
         permissionPending=false;
         if(missing().length==0)startBluetooth();
+        else if(automatic)show(AUTO_OPTIONS,"Bluetooth permissions",choice("RETRY",()->bluetooth(false,true)),
+            choice("QUIT",activity::finishTrainerLcd),choice("MANUAL",this::roles));
         else error("Bluetooth permission\nnot granted");
     }
     private void startBluetooth(){
         try{
-            ble=new BleGatt(activity,new android.os.Handler(android.os.Looper.getMainLooper()),3,receiver,NativeWalker.peerName());
+            if(automatic){
+                emptySince=now();selectedSince=0;
+                discovery=new TrainerBleDiscovery(activity,ui,NativeWalker.peerName());
+                discovery.start(emptySince);
+                autoRows();return;
+            }
+            ble=new BleGatt(activity,ui,3,receiver,NativeWalker.peerName());
             ble.start();show(LINK,"Starting Bluetooth",back());
         }catch(RuntimeException e){error("Bluetooth unavailable");}
     }
@@ -105,6 +119,7 @@ final class TrainerLcd {
     private void closeTransport(){
         if(handle!=0){nativeTrainerClose(handle);handle=0;}
         if(ble!=null){ble.close();ble=null;}
+        if(discovery!=null){discovery.close();discovery=null;}
         address=null;
     }
     void close(){closeTransport();}
@@ -122,12 +137,73 @@ final class TrainerLcd {
         rows.add(back());
         show(BROWSE,rows.size()==1?"Looking for trainers":prompt,"",rows);
     }
+    private void autoOptions(String text){
+        show(AUTO_OPTIONS,text,choice("RETRY",()->{
+            emptySince=now();
+            if(discovery==null){bluetooth(false,true);return;}
+            discovery.retry(emptySince);
+            if(discovery.error.isEmpty())autoRows();else autoOptions(discovery.error);
+        }),choice("QUIT",activity::finishTrainerLcd),choice("MANUAL",this::roles));
+    }
+    private void autoRows(){
+        TrainerBleDiscovery d=discovery;
+        if(d==null)return;
+        List<Choice> rows=new ArrayList<>();
+        for(TrainerDiscovery.Peer p:d.model.peers.values()){
+            rows.add(new Choice(p.label(),Integer.toString(p.id()),()->{
+                if(discovery!=d)return;
+                d.select(p.id());selectedSince=now();
+                show(SELECTED,"Waiting for trainer\nto pick you",choice("BACK",()->{
+                    d.model.selected=0;d.refresh();selectedSince=0;autoRows();
+                }));
+            }));
+        }
+        if(rows.isEmpty())show(BROWSE,"Looking for trainers",choice("OPTIONS",()->autoOptions("No trainers found")));
+        else {
+            rows.add(choice("OPTIONS",()->autoOptions("Bluetooth options")));
+            show(BROWSE,"Pick each other","",rows);
+        }
+    }
+    private void tickAuto(long now){
+        TrainerBleDiscovery d=discovery;
+        d.tick(now);
+        if(!d.error.isEmpty()){
+            if(stage!=AUTO_OPTIONS)autoOptions(d.error);
+            return;
+        }
+        if(d.model.selected!=0){
+            boolean host=d.model.shouldHost(now);
+            String remote=d.model.readyAddress(now);
+            android.bluetooth.BluetoothDevice peer=remote==null?null:d.device(remote);
+            if(host||peer!=null){
+                java.util.UUID service=d.linkService();
+                byte[] packet=host?d.model.packet(true):null;
+                d.close();discovery=null;receiver=host;
+                ble=new BleGatt(activity,ui,service,host,NativeWalker.peerName(),packet);
+                if(host)ble.start();else ble.connect(peer);
+                show(LINK,"Connecting",back());return;
+            }
+            if(now-selectedSince>=30_000){
+                d.model.selected=0;d.refresh();selectedSince=0;autoOptions("Trainer timed out");
+            }
+            return;
+        }
+        if(stage==AUTO_OPTIONS)return;
+        if(d.model.peers.isEmpty()&&now-emptySince>=TrainerDiscovery.EMPTY_MS){autoOptions("No trainers found");return;}
+        if(!d.model.peers.isEmpty())emptySince=now;
+        autoRows();
+    }
     void tick(){
         try{
             final long now=now();
+            if(discovery!=null){tickAuto(now);return;}
             if(ble!=null){
                 ble.tick(now);
-                if(ble.failed()||ble.peerGone()){error("Bluetooth stopped");return;}
+                if(ble.failed()||ble.peerGone()){
+                    if(automatic){closeTransport();autoOptions("Bluetooth stopped");}
+                    else error("Bluetooth stopped");
+                    return;
+                }
                 if(handle==0){
                     if(!ble.ready()){
                         if(ble.connecting())show(LINK,"Connecting",back());

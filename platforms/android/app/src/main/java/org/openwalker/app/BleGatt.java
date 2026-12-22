@@ -34,6 +34,7 @@ final class BleGatt {
     private final BluetoothManager manager;
     private final BluetoothAdapter adapter;
     private final UUID service;
+    private final byte[] trainerReadyPacket;
     private final String trainerAlias;
     private final boolean receiver;
     private final BlePipe pipe=new BlePipe(this::send);
@@ -52,10 +53,14 @@ final class BleGatt {
         Seen(BluetoothDevice d,String n,long t){device=d;name=n;time=t;}
     }
     BleGatt(Context context,Handler worker,int purpose,boolean receiver,String trainerName){
+        this(context,worker,service(purpose),receiver,purpose==3?trainerName:null,null);
+    }
+    BleGatt(Context context,Handler worker,UUID service,boolean receiver,String trainerName,byte[] trainerReadyPacket){
         this.context=context.getApplicationContext();this.worker=worker;this.receiver=receiver;
-        String ascii=purpose==3&&trainerName!=null?trainerName.replaceAll("[^ -~]","?"):"";
+        this.trainerReadyPacket=trainerReadyPacket;
+        String ascii=trainerName!=null?trainerName.replaceAll("[^ -~]","?"):"";
         trainerAlias=ascii.substring(0,Math.min(8,ascii.length()));
-        service=service(purpose);manager=context.getSystemService(BluetoothManager.class);
+        this.service=service;manager=context.getSystemService(BluetoothManager.class);
         adapter=manager==null?null:manager.getAdapter();
     }
     boolean ready(){return ready&&pipe.connected();}
@@ -78,7 +83,7 @@ final class BleGatt {
     void start(){
         try {
             if(adapter==null||!adapter.isEnabled()){fail("Turn on Bluetooth to continue.");return;}
-            deadline=SystemClock.elapsedRealtime()+DISCOVERY_MS;
+            deadline=SystemClock.elapsedRealtime()+(trainerReadyPacket==null?DISCOVERY_MS:CONNECT_MS);
             if(receiver){
                 advertiser=adapter.getBluetoothLeAdvertiser();
                 if(advertiser==null){fail("This device cannot advertise over Bluetooth LE. Use Wi-Fi.");return;}
@@ -109,8 +114,9 @@ final class BleGatt {
         label=Arrays.copyOf(label,2+trainerAlias.length());
         for(int n=0;n<trainerAlias.length();n++)label[n+2]=(byte)trainerAlias.charAt(n);
         alias=displayAlias(label);
-        AdvertiseData ad=new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(service)).build();
-        AdvertiseData response=new AdvertiseData.Builder().addServiceData(new ParcelUuid(service),label).build();
+        ParcelUuid discovery=new ParcelUuid(trainerReadyPacket==null?service:TrainerBleDiscovery.UUID_DISCOVERY);
+        AdvertiseData ad=new AdvertiseData.Builder().addServiceUuid(discovery).build();
+        AdvertiseData response=new AdvertiseData.Builder().addServiceData(discovery,trainerReadyPacket==null?label:trainerReadyPacket).build();
         advertiser.startAdvertising(new AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setConnectable(true).setTimeout(0).build(),ad,response,adCallbacks);
     }
@@ -148,8 +154,15 @@ final class BleGatt {
         Seen s=seen.get(id);if(s==null||SystemClock.elapsedRealtime()-s.time>10000)return;
         try{
             scanner.stopScan(scanCallbacks);scanner=null;connecting=true;
+            connect(s.device);
+        }catch(RuntimeException e){fail("Could not connect to Bluetooth receiver.");}
+    }
+    void connect(BluetoothDevice device){
+        if(closed||receiver||client!=null)return;
+        try{
+            connecting=true;
             deadline=SystemClock.elapsedRealtime()+CONNECT_MS;
-            peer=s.device;
+            peer=device;
             client=peer.connectGatt(context,false,clientCallbacks,BluetoothDevice.TRANSPORT_LE,BluetoothDevice.PHY_LE_1M_MASK,worker);
             if(client==null)fail("Could not connect to Bluetooth receiver.");
         }catch(RuntimeException e){fail("Could not connect to Bluetooth receiver.");}
