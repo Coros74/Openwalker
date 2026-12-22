@@ -127,7 +127,7 @@ public final class WalkService extends Service implements SensorEventListener {
                 new Intent(this, WalkService.class).setAction("stop"),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_walker)
+                .setSmallIcon(R.drawable.ic_walker_notification)
                 .setContentTitle("OpenWalker")
                 .setContentText("Walking • recording hardware steps")
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)

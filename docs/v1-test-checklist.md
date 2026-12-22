@@ -17,10 +17,15 @@ Never clear app data to get past an interrupted transfer.
   confirm the empty screen offers **Retry, Quit, Manual** (center opens it
   early). Repeat with **Manual → Host** on one phone and **Manual → Join**
   on the other.
-- [ ] **Android long walk.** Start walking, verify the persistent walking
-  notification, and use the phone normally with the screen off or folded.
-  Later, check that steps increased and tracking is still running. Tap **Stop**
-  in the notification and confirm it stays stopped. An Android process restart
+- [ ] **Android long walk.** Start walking, and use the phone normally with
+  the screen off or folded. If notifications are allowed, verify the walking
+  notification uses a recognizable walker silhouette (screen and three buttons).
+  Before reopening the app later, check that the notification is still present,
+  or, if hidden, check **Active apps** in Android's expanded Quick Settings.
+  Do not tap the system Active apps Stop button. Then check the app's walking
+  state and step count. After observing the result, if the walking notification
+  is visible, tap its own **Stop** action and confirm tracking stays stopped.
+  An Android process restart
   can resume tracking and apply the hardware counter's available delta once.
   Force Stop, a reboot, or steps the sensor did not record are not recoverable
   by this feature; don't use Force Stop as the restart test.
