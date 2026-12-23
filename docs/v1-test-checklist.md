@@ -33,7 +33,12 @@ Never clear app data to get past an interrupted transfer.
   instead of Wi-Fi on both. Without a router, send a Pokémon and return it.
   Confirm the updated test save opens in the game.
 - [ ] **Desktop.** On Windows and Linux, use **Game Saves** to send to the
-  phone over Wi-Fi and return to the test save. On Linux, launch the packaged
+  phone over Wi-Fi and return to the test save. On Android, open **Connect →
+  Receive Pokémon**: only the LCD should change; the walker case and three
+  buttons must stay still and the lower utility buttons should dim. Cancel
+  once, verify the original walker and buttons return, then retry and accept
+  the matching code and Pokémon entirely on the LCD. Open the returned save
+  in-game (not from an old emulator save state). On Linux, launch the packaged
   AppImage rather than a loose binary. Steam Deck users can start in Desktop
   Mode. See [AppImage instructions](desktop-host.md#linux-appimage).
 - [ ] **Trainer Exchange.** Use two different trainer saves. On the walker

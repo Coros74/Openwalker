@@ -29,7 +29,8 @@ opens the manager directly.
 ## Bring a stroll back
 
 In desktop **Game Saves**, choose **Receive from walker** and select the
-matching save. You can choose a moved copy. On the walker, choose
+matching save on the original game device. You can choose a copy at a new
+path on that same device; the transfer record is local to the original host. On the walker, choose
 **Connect → Return Pokémon → Another device → Wi-Fi** and connect to the
 computer. Compare the six-digit code. Read the stroll journal, close the
 emulator if it's still open, and approve saving. The walker does not
@@ -38,7 +39,10 @@ retire the walk until it has the verified receipt.
 Use **Resume a departure** or **Resume an authorized return** for an
 interrupted transfer. Keep the walk intact on the walker until it's
 confirmed. An exact retry neither duplicates rewards nor authorizes a
-different write. An unapproved new return needs a matching selected save;
+different write. Before moving to a new game device, return the companion
+and any outstanding empty-walker rewards on the old host, then copy the
+current game save and backups. Verify the current save in-game before wiping
+the old device. An unapproved new return needs a matching selected save;
 the resume-only path will not start one.
 
 ## Recover without the other walker

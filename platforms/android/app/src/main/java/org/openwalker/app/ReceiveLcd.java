@@ -24,14 +24,15 @@ final class ReceiveLcd {
     }
     private final Activity activity;
     private final Runnable back;
-    private final Display display;
+    private Display display;
+    private final Runnable invalidate;
     private List<String> pages=new ArrayList<>();
     private List<Choice> actions=new ArrayList<>(), choices=new ArrayList<>();
     private String digits="",phase="";
     private int page,selected;
 
     ReceiveLcd(Activity activity,Runnable back){
-        this.activity=activity;this.back=back;
+        this.activity=activity;this.back=back;this.invalidate=()->{draw(display.pixels);display.bitmap.setPixels(display.pixels,0,96,0,0,96,64);display.setContentDescription(description());display.invalidate();};
         LinearLayout layout=new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         int padding=dp(8);
@@ -71,6 +72,9 @@ final class ReceiveLcd {
         else activity.getWindow().getDecorView().setSystemUiVisibility(activity.getWindow().getDecorView().getSystemUiVisibility()&~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
     }
 
+    ReceiveLcd(Activity activity,Runnable back,Runnable invalidate){
+        this.activity=activity;this.back=back;this.invalidate=invalidate;
+    }
     void show(String phase,String text,String digits,List<Choice> options){
         String previous=selected<choices.size()?choices.get(selected).label:"";
         List<String> next=ReceivePages.paginate(text,2);
@@ -86,22 +90,71 @@ final class ReceiveLcd {
         if(page>0)choices.add(new Choice("PREV PAGE",()->{--page;rebuild("",false);}));
         choices.add(new Choice("BACK",back));
         // Never place an irreversible approval under an unintentional extra press.
-        selected=page+1<pages.size()?0:choices.size()-1;
+        selected=page+1<pages.size()||"16".equals(phase)?0:choices.size()-1;
         if(preserve)for(int i=0;i<choices.size();i++)if(choices.get(i).label.equals(previous)){selected=i;break;}
         redraw();
     }
-    private void press(int button){
+    void press(int button){
         if(choices.isEmpty())return;
         if(button==1)choices.get(selected).run.run();
         else {selected=(selected+(button==0?-1:1)+choices.size())%choices.size();redraw();}
     }
-    private void redraw(){
+    private void redraw(){invalidate.run();}
+    String description(){
+        return choices.isEmpty()?"Receive Pokémon":"Receive Pokémon: "+pages.get(page)+". "+digits+". "+choices.get(selected).label;
+    }
+    void draw(int[] pixels){
+        if(choices.isEmpty())return;
         String position=pages.size()>1?(page+1)+"/"+pages.size():"";
-        TrainerLcd.nativeDraw(display.pixels,pages.get(page),choices.get(selected).label,
+        TrainerLcd.nativeDraw(pixels,pages.get(page),choices.get(selected).label,
             choices.size()>1,digits,position,"RECEIVE POKEMON");
-        display.bitmap.setPixels(display.pixels,0,96,0,0,96,64);
-        display.setContentDescription("Receive Pokémon: "+pages.get(page)+". "+digits+". "+choices.get(selected).label);
-        display.invalidate();
+    }
+    void update(String[] data,WifiWalkActivity.Session session){
+        String phase=data[0],message=data[1],digits="";
+        java.util.ArrayList<Choice> options=new java.util.ArrayList<>();
+        switch(phase){
+        case "16":
+            options.add(new Choice("WI-FI",()->session.choose(WifiWalkActivity.Session.WIFI)));
+            options.add(new Choice("BLUETOOTH",()->session.choose(WifiWalkActivity.Session.BLUETOOTH)));
+            break;
+        case "1":
+            if(!data[2].isEmpty())message+="\nAddress:\n"+data[2];
+            break;
+        case "5": case "6":
+            message="5".equals(phase)?"Match all six digits":"Sender: check code";
+            digits=data[3];
+            if(!digits.matches("[0-9]{3} [0-9]{3}")){
+                message="Invalid link code.";digits="";
+            }else if("5".equals(phase))
+                options.add(new Choice("CODES MATCH",()->{if(session.isShown(data))session.accept();}));
+            break;
+        case "11": case "18":
+            message=data[4];
+            if("18".equals(phase)){
+                options.add(new Choice("DISCARD REWARDS",()->{if(session.isShown(data))session.accept();}));
+                options.add(new Choice("KEEP REWARDS",session::done));
+            }else options.add(new Choice("ACCEPT POKEMON",()->{if(session.isShown(data))session.accept();}));
+            break;
+        case "10":
+            if(message.isEmpty())message="Waiting for game device to finish transfer.";
+            break;
+        case "12":
+            message="Your Pokemon is ready for a stroll!";
+            options.add(new Choice("OPEN WALKER",session::done));
+            break;
+        case "13":
+            message="Departure cancelled. No Pokemon was removed.";
+            options.add(new Choice("TRY AGAIN",session::start));
+            break;
+        case "9":
+            options.add(new Choice("RECONNECT",session::start));
+            options.add(new Choice("CHANGE METHOD",()->session.choose(WifiWalkActivity.Session.CHOOSE)));
+            break;
+        default:
+            if(message.isEmpty())message="Connecting...";
+            break;
+        }
+        show(phase,message,digits,options);
     }
     private int dp(int value){return Math.round(value*activity.getResources().getDisplayMetrics().density);}
     private final class Display extends View {

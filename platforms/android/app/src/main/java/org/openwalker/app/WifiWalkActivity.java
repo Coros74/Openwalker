@@ -46,26 +46,12 @@ public final class WifiWalkActivity extends Activity {
         return nativeState(context.getFilesDir().getAbsolutePath());
     }
 
-    private final Handler ui=new Handler(Looper.getMainLooper());
-    private HandlerThread thread;
-    private Handler io;
-    private WifiHost host; // worker only
-    private boolean hosting;
-    private Uri target;
-    private long handle; // worker only
-    private WifiTestActivity.WifiAddress address; // worker only
-    private BleGatt ble; // worker only
-    private static final int CHOOSE=0, WIFI=1, BLUETOOTH=2, BLE_PERMISSION=501;
-    private volatile int mode=CHOOSE;
-    private boolean permissionPending;
-    private volatile int epoch;
-    private boolean foreground,returning,departing;
-    private String results;
+    private Session session;
+    private boolean hosting,returning;
     private LinearLayout body;
     private ReceiveLcd receiveLcd;
     private String[] shown;
     private AlertDialog directDialog;
-
     static Intent launch(android.content.Context context,boolean returning,String results){
         Intent intent=new Intent(context,WifiWalkActivity.class).putExtra(RETURN,returning);
         if(results!=null)intent.putExtra(RESULTS,results);
@@ -84,11 +70,11 @@ public final class WifiWalkActivity extends Activity {
         if(!WifiTestActivity.available()){finish();return;}
         hosting=getIntent().getBooleanExtra(HOST,false);
         String savedTarget=getIntent().getStringExtra(TARGET);
-        target=savedTarget==null?null:Uri.parse(savedTarget);
+        Uri target=savedTarget==null?null:Uri.parse(savedTarget);
         returning=getIntent().getBooleanExtra(RETURN,false);
-        results=getIntent().getStringExtra(RESULTS);
-        thread=new HandlerThread("OpenWalker stroll transfer");thread.start();io=new Handler(thread.getLooper());
-        if(!hosting&&!returning){receiveLcd=new ReceiveLcd(this,this::done);return;}
+        String results=getIntent().getStringExtra(RESULTS);
+        session=new Session(this,hosting,returning,target,results,this::show,()->{setResult(RESULT_OK);finish();});
+        if(!hosting&&!returning){receiveLcd=new ReceiveLcd(this,session::done);return;}
         ScrollView scroll=new ScrollView(this);
         LinearLayout shell=new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(16),dp(20),dp(24));
@@ -119,221 +105,28 @@ public final class WifiWalkActivity extends Activity {
         setContentView(scroll);shell.requestApplyInsets();
     }
 
-    @Override protected void onResume(){
-        super.onResume();
-        if(io==null||departing)return;
-        foreground=true;shown=null;
-        if(!permissionPending)start();
-    }
+    @Override protected void onResume(){super.onResume();if(session!=null)session.resume();}
     @Override protected void onPause(){
-        foreground=false;
         if(directDialog!=null){directDialog.dismiss();directDialog=null;}
-        stop();
-        super.onPause();
+        if(session!=null)session.pause();super.onPause();
     }
-    @Override protected void onDestroy(){
-        if(io!=null){
-            stop();
-            if(thread!=null)thread.quitSafely();
-        }
-        ui.removeCallbacksAndMessages(null);
-        super.onDestroy();
-    }
-
-    private void stop(){
-        ++epoch;
-        if(io!=null){io.removeCallbacksAndMessages(null);io.post(this::close);}
-    }
-    private void close(){
-        if(host!=null){host.close();host=null;}
-        if(handle!=0){nativeClose(handle);handle=0;}
-        if(ble!=null){ble.close();ble=null;}
-        address=null;
-    }
-
-    private boolean receiver(){return hosting==returning;}
-    private String[] missingBlePermissions(){
-        java.util.ArrayList<String> missing=new java.util.ArrayList<>();
-        String[] needed=android.os.Build.VERSION.SDK_INT>=31?
-            new String[]{android.Manifest.permission.BLUETOOTH_CONNECT,receiver()?android.Manifest.permission.BLUETOOTH_ADVERTISE:android.Manifest.permission.BLUETOOTH_SCAN}:
-            receiver()?new String[0]:new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION};
-        for(String p:needed)if(checkSelfPermission(p)!=android.content.pm.PackageManager.PERMISSION_GRANTED)missing.add(p);
-        return missing.toArray(new String[0]);
-    }
-    private void choose(int value){
-        mode=value;shown=null;
-        if(value==BLUETOOTH){
-            String[] needed=missingBlePermissions();
-            if(needed.length>0){
-                permissionPending=true;
-                requestPermissions(needed,BLE_PERMISSION);return;
-            }
-        }
-        start();
-    }
+    @Override protected void onDestroy(){if(session!=null)session.destroy();super.onDestroy();}
+    @Override public void onBackPressed(){if(session==null)super.onBackPressed();else session.done();}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
-        if(request!=BLE_PERMISSION)return;
-        permissionPending=false;
-        if(missingBlePermissions().length>0){
-            mode=CHOOSE;
-            show(snapshot("16","Bluetooth permission was not granted. Choose Wi-Fi or try Bluetooth again."));
-        } else if(foreground)start();
+        if(session!=null)session.permissionResult(request);
     }
-    private void start(){
-        if(!foreground||departing||permissionPending)return;
-        if(mode==CHOOSE){stop();show(snapshot("16","Choose a connection method."));return;}
-        if(mode==BLUETOOTH&&missingBlePermissions().length>0){
-            mode=CHOOSE;show(snapshot("16","Bluetooth access is unavailable. Choose a connection method."));return;
-        }
-        if(!hosting&&!returning&&WifiHost.pending(this)){
-            show(snapshot("14","Finish the game-side transfer in Save & transfer before receiving a Pokémon here."));
-            return;
-        }
-        // Prepared and frozen states use the same reconnect UI. They are
-        // never cleared just because Android backgrounded this screen.
-        stop();
-        int token=epoch;
-        final int selected=mode;
-        show(snapshot("3",selected==BLUETOOTH?"Checking Bluetooth…":"Checking Wi-Fi…"));
-        final String path=getFilesDir().getAbsolutePath();
-        final String result=results;
-        io.post(()->{
-            if(token!=epoch)return;
-            if(selected==BLUETOOTH){
-                try{
-                    ble=new BleGatt(this,io,returning?BleGatt.RETURN:BleGatt.WALK,receiver(),null);
-                    ble.start();poll(token);
-                }catch(Exception e){failTransfer(token,e);}
-                return;
-            }
-            address=WifiTestActivity.wifiAddress(this);
-            if(address==null){
-                deliver(token,snapshot("9","Join the same Wi-Fi network, then try again."));return;
-            }
-            try {
-                if(hosting){
-                    host=new WifiHost(this,returning);
-                    if(returning&&target!=null)host.selectReturnTarget(target);
-                    host.start(address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
-                }else handle=nativeStart(path,returning,result,address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
-            } catch(Exception error){
-                close();
-                deliver(token,snapshot("9",error.getMessage()==null?"Could not start the transfer.":error.getMessage()));return;
-            }
-            poll(token);
-        });
-    }
-    private static String[] snapshot(String phase,String message){
-        return new String[]{phase,message,"","",""};
-    }
-    private void poll(int token){
-        if(token!=epoch)return;
-        if(ble!=null){
-            ble.tick(SystemClock.elapsedRealtime());
-            if(ble.failed()){
-                String error=ble.error();close();deliver(token,snapshot("9",error));return;
-            }
-            if(host==null&&handle==0){
-                if(ble.peerGone()){close();deliver(token,snapshot("9","Bluetooth peer disconnected. Reconnect."));return;}
-                if(!ble.ready()){
-                    String[] peers=receiver()||ble.connecting()?new String[0]:ble.candidates();
-                    String[] status=Arrays.copyOf(snapshot(ble.connecting()?"3":receiver()?"1":"2",ble.connecting()?
-                        "Connecting over Bluetooth…":receiver()?"Waiting for a nearby Bluetooth sender…\n"+ble.alias():
-                        "Choose a nearby Bluetooth receiver."),5+peers.length);
-                    System.arraycopy(peers,0,status,5,peers.length);
-                    deliver(token,status);io.postDelayed(()->poll(token),150);return;
-                }
-                try{
-                    long now=SystemClock.elapsedRealtime();
-                    if(hosting){
-                        host=new WifiHost(this,returning);
-                        if(returning&&target!=null)host.selectReturnTarget(target);
-                        host.startBle(ble,now);
-                    }else handle=nativeStartBle(getFilesDir().getAbsolutePath(),returning,results,ble,now);
-                }catch(Exception e){failTransfer(token,e);return;}
-            }
-        }
-        if(host==null&&handle==0){
-            deliver(token,snapshot("9","Couldn't start the transfer. Original files are preserved."));return;
-        }
-        if(ble==null&&(address==null||!address.same(WifiTestActivity.wifiAddress(this)))){
-            close();deliver(token,snapshot("9","Wi-Fi disconnected. Reconnect on both devices to continue."));return;
-        }
-        String[] next;
-        try {
-            long now=SystemClock.elapsedRealtime();
-            next=host==null?nativeTick(handle,now):host.tick(now);
-        } catch(Exception e){
-            next=snapshot("9",e.getMessage()==null?"Could not continue the transfer.":e.getMessage());
-        }
-        if(next==null||next.length<5)next=snapshot("9","Couldn't verify the transfer. Reconnect to continue.");
-        if(ble!=null&&ble.peerGone()&&("4".equals(next[0])||"5".equals(next[0])||"6".equals(next[0])||"11".equals(next[0])||"15".equals(next[0])))
-            next=snapshot("9","Bluetooth peer disconnected. Reconnect to continue.");
-        deliver(token,next);
-        if("9".equals(next[0])||"12".equals(next[0])||"13".equals(next[0]))close();
-        else io.postDelayed(()->poll(token),ble==null?75:8);
-    }
-    private void deliver(int token,String[] data){ui.post(()->{
-        if(foreground&&token==epoch&&!departing)show(data);
-    });}
-    private void accept(){
-        if(hosting&&shown!=null&&("11".equals(shown[0])||"15".equals(shown[0])))
-            show(snapshot("10","Backing up and verifying the game save. Keep the game closed."));
-        int token=epoch;
-        io.post(()->{
-            if(token!=epoch)return;
-            try {
-                long now=SystemClock.elapsedRealtime();
-                if(host!=null)host.approve(now);else if(handle!=0)nativeApprove(handle,now);
-            }catch(Exception e){failTransfer(token,e);}
-        });
-    }
-    private void cancelHostDeparture(){
-        if(!hosting||returning||shown==null||!"11".equals(shown[0]))return;
-        show(snapshot("10","Cancelling this departure on both devices. Keep the game closed."));
-        int token=epoch;
-        io.post(()->{
-            if(token!=epoch)return;
-            try{if(host!=null)host.cancelDeparture(SystemClock.elapsedRealtime());}
-            catch(Exception e){failTransfer(token,e);}
-        });
-    }
-    private void connect(String endpoint){
-        int token=epoch;
-        io.post(()->{
-            if(token!=epoch)return;
-            try {
-                long now=SystemClock.elapsedRealtime();
-                if(ble!=null){ble.select(endpoint);return;}
-                if(host!=null)host.connect(endpoint,now);else if(handle!=0)nativeConnect(handle,endpoint,now);
-            }catch(Exception e){failTransfer(token,e);}
-        });
-    }
-    private void failTransfer(int token,Exception error){
-        io.removeCallbacksAndMessages(null);
-        close();
-        deliver(token,snapshot("9",error.getMessage()==null?"Could not continue the transfer.":error.getMessage()));
-    }
-    private void done(){
-        if(departing)return;
-        departing=true;stop();
-        // A background write that raced Back finishes before the previous
-        // screen resumes and checks whether the walk is now frozen/active.
-        io.post(()->ui.post(()->{setResult(RESULT_OK);finish();}));
-    }
-    @Override public void onBackPressed(){if(io==null)super.onBackPressed();else done();}
     private void show(String[] data){
-        if((body==null&&receiveLcd==null)||Arrays.equals(data,shown))return;
+        if(body==null&&receiveLcd==null)return;
         shown=data;String phase=data[0];
-        if(receiveLcd!=null){showReceive(data);return;}
+        if(receiveLcd!=null){receiveLcd.update(data,session);return;}
         if(directDialog!=null&&!"2".equals(phase)){directDialog.dismiss();directDialog=null;}
         body.removeAllViews();
         if(!data[1].isEmpty())body.addView(label(data[1]));
         switch(phase){
         case "16":
-            body.addView(button("Wi-Fi",()->choose(WIFI)));
-            body.addView(button("Bluetooth",()->choose(BLUETOOTH)));
+            body.addView(button("Wi-Fi",()->session.choose(Session.WIFI)));
+            body.addView(button("Bluetooth",()->session.choose(Session.BLUETOOTH)));
             break;
         case "1":
             if(!data[2].isEmpty()){
@@ -343,9 +136,9 @@ public final class WifiWalkActivity extends Activity {
         case "2":
             for(int i=5;i+1<data.length;i+=2){
                 final String endpoint=data[i+1];
-                if(!endpoint.isEmpty())body.addView(button(mode==BLUETOOTH?data[i]:data[i]+"\n"+endpoint,()->connect(endpoint)));
+                if(!endpoint.isEmpty())body.addView(button(session.isBluetooth()?data[i]:data[i]+"\n"+endpoint,()->session.connect(endpoint)));
             }
-            if(mode==WIFI)body.addView(button("Enter IP manually",false,this::manual));break;
+            if(!session.isBluetooth())body.addView(button("Enter IP manually",false,this::manual));break;
         case "5": case "6":
             body.addView(label("Compare all six digits on both devices. Cancel if they differ."));
             String pairingCode=data[3];
@@ -354,7 +147,7 @@ public final class WifiWalkActivity extends Activity {
             code.setTextSize(32);code.setGravity(Gravity.CENTER);
             body.addView(code);
             if("5".equals(phase)&&pairingCode.matches("[0-9]{3} [0-9]{3}"))
-                body.addView(button("Codes match",this::accept));
+                body.addView(button("Codes match",session::accept));
             break;
         case "10":
             if(hosting) {
@@ -367,75 +160,28 @@ public final class WifiWalkActivity extends Activity {
             body.addView(label(data[4]));
             final boolean irreversible="15".equals(phase);
             final boolean discard="18".equals(phase);
-            final String action=discard?"Discard rewards and switch saves":hosting?(returning?(target==null?"Resume authorized return":"Back up and save return"):
+            final String action=discard?"Discard rewards and switch saves":hosting?(returning?(session.target==null?"Resume authorized return":"Back up and save return"):
                 irreversible?"Resume verified departure":"Commit departure"):returning?"Send walk results":"Accept Pokémon";
             if(hosting)body.addView(label("Keep the game closed. The save will be verified before sending the confirmation."));
-            if(discard)body.addView(button("Keep rewards",this::done));
-            body.addView(button(action,!discard,()->{if(shown==data)accept();}));
+            if(discard)body.addView(button("Keep rewards",session::done));
+            body.addView(button(action,!discard,()->{if(shown==data)session.accept();}));
             if(hosting&&!returning&&!irreversible)
-                body.addView(button("Cancel departure on both devices",false,()->{if(shown==data)cancelHostDeparture();}));
+                body.addView(button("Cancel departure on both devices",false,()->{if(shown==data)session.cancelHostDeparture();}));
             break;
         case "12":
             body.addView(label(hosting?(returning?"Your Pokémon and rewards were saved. The return has been verified.":
                 "Pokémon sent! Your game save remains on this device."):
                 returning?"Your Pokémon and rewards were returned to the game save.":"Your Pokémon is ready for a stroll!"));
-            body.addView(button(hosting||returning?"Done":"Open walker",this::done));return;
+            body.addView(button(hosting||returning?"Done":"Open walker",session::done));return;
         case "13":
             body.addView(label("The departure was cancelled. No Pokémon was removed from the game."));
-            body.addView(button(hosting?"Done":"Try again",hosting?this::done:this::start));break;
+            body.addView(button(hosting?"Done":"Try again",hosting?session::done:session::start));break;
         case "9":
-            body.addView(button("Reconnect",this::start));
-            body.addView(button("Change connection method",false,()->choose(CHOOSE)));break;
+            body.addView(button("Reconnect",session::start));
+            body.addView(button("Change connection method",false,()->session.choose(Session.CHOOSE)));break;
         default: break;
         }
-        body.addView(button("Back",false,this::done));
-    }
-    private void showReceive(String[] data){
-        String phase=data[0],message=data[1],digits="";
-        java.util.ArrayList<ReceiveLcd.Choice> options=new java.util.ArrayList<>();
-        switch(phase){
-        case "16":
-            options.add(new ReceiveLcd.Choice("WI-FI",()->choose(WIFI)));
-            options.add(new ReceiveLcd.Choice("BLUETOOTH",()->choose(BLUETOOTH)));
-            break;
-        case "1":
-            if(!data[2].isEmpty())message+="\nAddress:\n"+data[2];
-            break;
-        case "5": case "6":
-            message="5".equals(phase)?"Match all six digits":"Sender: check code";
-            digits=data[3];
-            if(!digits.matches("[0-9]{3} [0-9]{3}")){
-                message="Invalid link code.";digits="";
-            }else if("5".equals(phase))
-                options.add(new ReceiveLcd.Choice("CODES MATCH",()->{if(shown==data)accept();}));
-            break;
-        case "11": case "18":
-            message=data[4];
-            if("18".equals(phase)){
-                options.add(new ReceiveLcd.Choice("DISCARD REWARDS",()->{if(shown==data)accept();}));
-                options.add(new ReceiveLcd.Choice("KEEP REWARDS",this::done));
-            }else options.add(new ReceiveLcd.Choice("ACCEPT POKEMON",()->{if(shown==data)accept();}));
-            break;
-        case "10":
-            if(message.isEmpty())message="Waiting for game device to finish transfer.";
-            break;
-        case "12":
-            message="Your Pokemon is ready for a stroll!";
-            options.add(new ReceiveLcd.Choice("OPEN WALKER",this::done));
-            break;
-        case "13":
-            message="Departure cancelled. No Pokemon was removed.";
-            options.add(new ReceiveLcd.Choice("TRY AGAIN",this::start));
-            break;
-        case "9":
-            options.add(new ReceiveLcd.Choice("RECONNECT",this::start));
-            options.add(new ReceiveLcd.Choice("CHANGE METHOD",()->choose(CHOOSE)));
-            break;
-        default:
-            if(message.isEmpty())message="Connecting...";
-            break;
-        }
-        receiveLcd.show(phase,message,digits,options);
+        body.addView(button("Back",false,session::done));
     }
     private void manual(){
         EditText field=new EditText(this);field.setSingleLine(true);
@@ -445,7 +191,7 @@ public final class WifiWalkActivity extends Activity {
         directDialog=new AlertDialog.Builder(this).setTitle("Receiver IP address")
             .setMessage("Enter the address shown on the receiving device.")
             .setView(field).setNegativeButton("Cancel",null)
-            .setPositiveButton("Connect",(dialog,which)->connect(field.getText().toString())).create();
+            .setPositiveButton("Connect",(dialog,which)->session.connect(field.getText().toString())).create();
         directDialog.setOnDismissListener(dialog->directDialog=null);directDialog.show();
     }
     private int dp(int size){return Math.round(size*getResources().getDisplayMetrics().density);}
@@ -476,5 +222,250 @@ public final class WifiWalkActivity extends Activity {
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.setMargins(0,dp(6),0,0);button.setLayoutParams(params);
         button.setOnClickListener(v->action.run());return button;
+    }
+    /** Shared foreground transfer engine. The walker can use it without launching another Activity. */
+    static final class Session {
+        private final Activity activity;
+        private final java.util.function.Consumer<String[]> display;
+        private final Runnable finished;
+        private boolean destroyed;
+        private final Handler ui=new Handler(Looper.getMainLooper());
+        private HandlerThread thread;
+        private Handler io;
+        private WifiHost host; // worker only
+        private boolean hosting;
+        private Uri target;
+        private long handle; // worker only
+        private WifiTestActivity.WifiAddress address; // worker only
+        private BleGatt ble; // worker only
+        static final int CHOOSE=0, WIFI=1, BLUETOOTH=2, BLE_PERMISSION=501;
+        private volatile int mode=CHOOSE;
+        private boolean permissionPending;
+        private volatile int epoch;
+        private boolean foreground,returning,departing;
+        private String results;
+        private String[] shown;
+
+
+        Session(Activity activity,boolean hosting,boolean returning,Uri target,String results,
+                java.util.function.Consumer<String[]> display,Runnable finished){
+            this.activity=activity;this.hosting=hosting;this.returning=returning;
+            this.target=target;this.results=results;this.display=display;this.finished=finished;
+            thread=new HandlerThread("OpenWalker stroll transfer");thread.start();io=new Handler(thread.getLooper());
+        }
+        boolean canPress(){return foreground&&!departing&&!permissionPending&&!destroyed;}
+        boolean isShown(String[] data){return canPress()&&shown==data;}
+        boolean isBluetooth(){return mode==BLUETOOTH;}
+        private void show(String[] data){
+            if(Arrays.equals(data,shown))return;
+            shown=data;display.accept(data);
+        }
+        void resume(){
+            if(io==null||departing)return;
+            foreground=true;
+            if(shown!=null&&"12".equals(shown[0]))return;
+            shown=null;
+            if(!permissionPending)start();
+        }
+        void pause(){
+            foreground=false;
+            if(!departing)stop();
+        }
+        void destroy(){
+            destroyed=true;
+            if(io!=null){
+                stop();
+                if(thread!=null)thread.quitSafely();
+            }
+            ui.removeCallbacksAndMessages(null);
+        }
+
+        private void stop(){
+            ++epoch;
+            if(io!=null){io.removeCallbacksAndMessages(null);io.post(this::close);}
+        }
+        private void close(){
+            if(host!=null){host.close();host=null;}
+            if(handle!=0){nativeClose(handle);handle=0;}
+            if(ble!=null){ble.close();ble=null;}
+            address=null;
+        }
+
+        private boolean receiver(){return hosting==returning;}
+        private String[] missingBlePermissions(){
+            java.util.ArrayList<String> missing=new java.util.ArrayList<>();
+            String[] needed=android.os.Build.VERSION.SDK_INT>=31?
+                new String[]{android.Manifest.permission.BLUETOOTH_CONNECT,receiver()?android.Manifest.permission.BLUETOOTH_ADVERTISE:android.Manifest.permission.BLUETOOTH_SCAN}:
+                receiver()?new String[0]:new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION};
+            for(String p:needed)if(activity.checkSelfPermission(p)!=android.content.pm.PackageManager.PERMISSION_GRANTED)missing.add(p);
+            return missing.toArray(new String[0]);
+        }
+        void choose(int value){
+            if(!canPress())return;
+            mode=value;shown=null;
+            if(value==BLUETOOTH){
+                String[] needed=missingBlePermissions();
+                if(needed.length>0){
+                    permissionPending=true;
+                    activity.requestPermissions(needed,BLE_PERMISSION);return;
+                }
+            }
+            start();
+        }
+        void permissionResult(int request){
+            if(request!=BLE_PERMISSION)return;
+            permissionPending=false;
+            if(missingBlePermissions().length>0){
+                mode=CHOOSE;
+                show(snapshot("16","Bluetooth permission was not granted. Choose Wi-Fi or try Bluetooth again."));
+            } else if(foreground)start();
+        }
+        void start(){
+            if(!foreground||departing||permissionPending)return;
+            if(mode==CHOOSE){stop();show(snapshot("16","Choose a connection method."));return;}
+            if(mode==BLUETOOTH&&missingBlePermissions().length>0){
+                mode=CHOOSE;show(snapshot("16","Bluetooth access is unavailable. Choose a connection method."));return;
+            }
+            if(!hosting&&!returning&&WifiHost.pending(activity)){
+                show(snapshot("14","Finish the game-side transfer in Save & transfer before receiving a Pokémon here."));
+                return;
+            }
+            // Prepared and frozen states use the same reconnect UI. They are
+            // never cleared just because Android backgrounded this screen.
+            stop();
+            int token=epoch;
+            final int selected=mode;
+            show(snapshot("3",selected==BLUETOOTH?"Checking Bluetooth…":"Checking Wi-Fi…"));
+            final String path=activity.getFilesDir().getAbsolutePath();
+            final String result=results;
+            io.post(()->{
+                if(token!=epoch)return;
+                if(selected==BLUETOOTH){
+                    try{
+                        ble=new BleGatt(activity,io,returning?BleGatt.RETURN:BleGatt.WALK,receiver(),null);
+                        ble.start();poll(token);
+                    }catch(Exception e){failTransfer(token,e);}
+                    return;
+                }
+                address=WifiTestActivity.wifiAddress(activity);
+                if(address==null){
+                    deliver(token,snapshot("9","Join the same Wi-Fi network, then try again."));return;
+                }
+                try {
+                    if(hosting){
+                        host=new WifiHost(activity,returning);
+                        if(returning&&target!=null)host.selectReturnTarget(target);
+                        host.start(address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
+                    }else handle=nativeStart(path,returning,result,address.ip,address.mask,address.broadcast,SystemClock.elapsedRealtime());
+                } catch(Exception error){
+                    close();
+                    deliver(token,snapshot("9",error.getMessage()==null?"Could not start the transfer.":error.getMessage()));return;
+                }
+                poll(token);
+            });
+        }
+        private static String[] snapshot(String phase,String message){
+            return new String[]{phase,message,"","",""};
+        }
+        private void poll(int token){
+            if(token!=epoch)return;
+            if(ble!=null){
+                ble.tick(SystemClock.elapsedRealtime());
+                if(ble.failed()){
+                    String error=ble.error();close();deliver(token,snapshot("9",error));return;
+                }
+                if(host==null&&handle==0){
+                    if(ble.peerGone()){close();deliver(token,snapshot("9","Bluetooth peer disconnected. Reconnect."));return;}
+                    if(!ble.ready()){
+                        String[] peers=receiver()||ble.connecting()?new String[0]:ble.candidates();
+                        String[] status=Arrays.copyOf(snapshot(ble.connecting()?"3":receiver()?"1":"2",ble.connecting()?
+                            "Connecting over Bluetooth…":receiver()?"Waiting for a nearby Bluetooth sender…\n"+ble.alias():
+                            "Choose a nearby Bluetooth receiver."),5+peers.length);
+                        System.arraycopy(peers,0,status,5,peers.length);
+                        deliver(token,status);io.postDelayed(()->poll(token),150);return;
+                    }
+                    try{
+                        long now=SystemClock.elapsedRealtime();
+                        if(hosting){
+                            host=new WifiHost(activity,returning);
+                            if(returning&&target!=null)host.selectReturnTarget(target);
+                            host.startBle(ble,now);
+                        }else handle=nativeStartBle(activity.getFilesDir().getAbsolutePath(),returning,results,ble,now);
+                    }catch(Exception e){failTransfer(token,e);return;}
+                }
+            }
+            if(host==null&&handle==0){
+                deliver(token,snapshot("9","Couldn't start the transfer. Original files are preserved."));return;
+            }
+            if(ble==null&&(address==null||!address.same(WifiTestActivity.wifiAddress(activity)))){
+                close();deliver(token,snapshot("9","Wi-Fi disconnected. Reconnect on both devices to continue."));return;
+            }
+            String[] next;
+            try {
+                long now=SystemClock.elapsedRealtime();
+                next=host==null?nativeTick(handle,now):host.tick(now);
+            } catch(Exception e){
+                next=snapshot("9",e.getMessage()==null?"Could not continue the transfer.":e.getMessage());
+            }
+            if(next==null||next.length<5)next=snapshot("9","Couldn't verify the transfer. Reconnect to continue.");
+            if(ble!=null&&ble.peerGone()&&("4".equals(next[0])||"5".equals(next[0])||"6".equals(next[0])||"11".equals(next[0])||"15".equals(next[0])))
+                next=snapshot("9","Bluetooth peer disconnected. Reconnect to continue.");
+            deliver(token,next);
+            if("9".equals(next[0])||"12".equals(next[0])||"13".equals(next[0]))close();
+            else io.postDelayed(()->poll(token),ble==null?75:8);
+        }
+        private void deliver(int token,String[] data){ui.post(()->{
+            if(foreground&&token==epoch&&!departing)show(data);
+        });}
+        void accept(){
+            if(!canPress())return;
+            if(hosting&&shown!=null&&("11".equals(shown[0])||"15".equals(shown[0])))
+                show(snapshot("10","Backing up and verifying the game save. Keep the game closed."));
+            int token=epoch;
+            io.post(()->{
+                if(token!=epoch)return;
+                try {
+                    long now=SystemClock.elapsedRealtime();
+                    if(host!=null)host.approve(now);else if(handle!=0)nativeApprove(handle,now);
+                }catch(Exception e){failTransfer(token,e);}
+            });
+        }
+        void cancelHostDeparture(){
+            if(!canPress())return;
+            if(!hosting||returning||shown==null||!"11".equals(shown[0]))return;
+            show(snapshot("10","Cancelling this departure on both devices. Keep the game closed."));
+            int token=epoch;
+            io.post(()->{
+                if(token!=epoch)return;
+                try{if(host!=null)host.cancelDeparture(SystemClock.elapsedRealtime());}
+                catch(Exception e){failTransfer(token,e);}
+            });
+        }
+        void connect(String endpoint){
+            if(!canPress())return;
+            int token=epoch;
+            io.post(()->{
+                if(token!=epoch)return;
+                try {
+                    long now=SystemClock.elapsedRealtime();
+                    if(ble!=null){ble.select(endpoint);return;}
+                    if(host!=null)host.connect(endpoint,now);else if(handle!=0)nativeConnect(handle,endpoint,now);
+                }catch(Exception e){failTransfer(token,e);}
+            });
+        }
+        private void failTransfer(int token,Exception error){
+            io.removeCallbacksAndMessages(null);
+            close();
+            deliver(token,snapshot("9",error.getMessage()==null?"Could not continue the transfer.":error.getMessage()));
+        }
+        void done(){
+            if(departing||destroyed)return;
+            departing=true;stop();
+            // A background write that raced Back finishes before the previous
+            // screen resumes and checks whether the walk is now frozen/active.
+            io.post(()->ui.post(()->{if(!destroyed)finished.run();}));
+        }
+
+
     }
 }
