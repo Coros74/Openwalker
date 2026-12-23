@@ -15,7 +15,7 @@ final class TrainerLcd {
     private static native void nativeTrainerApprove(long handle,long now);
     private static native void nativeTrainerConnect(long handle,String peer,long now);
     private static native String[] nativeTrainerTick(long handle,long now);
-    private static native void nativeDraw(int[] pixels,String message,String row,boolean arrows,String code,String position);
+    static native void nativeDraw(int[] pixels,String message,String row,boolean arrows,String code,String position,String heading);
     private static final int METHOD=-3, ROLE=-2, PERMIT=-1, WAIT=1, BROWSE=2, LINK=3,
         AUTO_OPTIONS=-4, CODE=5, ERROR=9, REVIEW=11, COMPLETE=12, SELECTED=18;
 
@@ -243,7 +243,7 @@ final class TrainerLcd {
     void draw(int[] pixels){
         String position=choices.size()>2&&stage==BROWSE&&selected<choices.size()-1?
             (selected+1)+"/"+(choices.size()-1):"";
-        nativeDraw(pixels,message,choices.isEmpty()?"":choices.get(selected).label,choices.size()>1,code,position);
+        nativeDraw(pixels,message,choices.isEmpty()?"":choices.get(selected).label,choices.size()>1,code,position,"TRAINER LINK");
     }
     void press(int button){
         if(choices.isEmpty())return;

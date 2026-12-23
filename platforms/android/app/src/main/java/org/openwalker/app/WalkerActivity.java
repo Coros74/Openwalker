@@ -572,7 +572,10 @@ public final class WalkerActivity extends Activity {
         if(request==WIFI_RESUME_REQUEST){
             transferBusy=false;
             int state=WifiWalkActivity.state(this);
-            if(state==WifiWalkActivity.ACTIVE||state==WifiWalkActivity.PREPARED||state==WifiWalkActivity.RECOVERY){
+            if(state==WifiWalkActivity.ACTIVE){
+                initialized=false;recreate();return;
+            }
+            if(state==WifiWalkActivity.PREPARED||state==WifiWalkActivity.RECOVERY){
                 initialized=false;openSaveHub();return;
             }
             if(state==WifiWalkActivity.DAMAGED){fail("Could not verify the incoming Pokémon.");return;}

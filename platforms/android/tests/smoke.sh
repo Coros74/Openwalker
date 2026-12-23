@@ -18,6 +18,8 @@ javac -d "$tmp" "$src/java/org/openwalker/app/BlePipe.java" "$test/BlePipeSmoke.
 java -cp "$tmp" org.openwalker.app.BlePipeSmoke
 javac --release 8 -d "$tmp" "$src/java/org/openwalker/app/TrainerDiscovery.java" "$test/TrainerDiscoverySmoke.java"
 java -cp "$tmp" org.openwalker.app.TrainerDiscoverySmoke
+javac --release 8 -d "$tmp" "$src/java/org/openwalker/app/ReceivePages.java" "$test/ReceivePagesSmoke.java"
+java -cp "$tmp" org.openwalker.app.ReceivePagesSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkerCaseStyle.java" "$test/WalkerCaseStyleSmoke.java"
 java -cp "$tmp" org.openwalker.app.WalkerCaseStyleSmoke
 javac -d "$tmp" "$src/java/org/openwalker/app/WalkLifecycle.java" "$test/WalkLifecycleSmoke.java"

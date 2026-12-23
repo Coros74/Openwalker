@@ -6,14 +6,14 @@
 
 namespace pwx {
 inline void drawTrainerLcd(Framebuffer& lcd,std::string_view message,std::string_view option,
-                           bool browse,std::string_view code={},std::string_view position={}) {
+                           bool browse,std::string_view code={},std::string_view position={},std::string_view heading="TRAINER LINK") {
     lcd.clear();
     auto center=[&](int y,std::string_view line,int scale=1){
         auto limit=static_cast<std::size_t>(92/(4*scale));
         line=line.substr(0,limit);
         lcd.text((kScreenWidth-Framebuffer::textWidth(line,scale))/2,y,line,scale);
     };
-    center(4,"TRAINER LINK");
+    center(4,heading);
     lcd.fill(4,12,88,1,Shade::Mid);
     // Fixed, bounded text budget. Callers supply short on-screen copy.
     for(int row=0;row<3&&!message.empty();++row){

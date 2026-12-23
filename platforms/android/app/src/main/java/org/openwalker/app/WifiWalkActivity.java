@@ -62,6 +62,7 @@ public final class WifiWalkActivity extends Activity {
     private boolean foreground,returning,departing;
     private String results;
     private LinearLayout body;
+    private ReceiveLcd receiveLcd;
     private String[] shown;
     private AlertDialog directDialog;
 
@@ -87,6 +88,7 @@ public final class WifiWalkActivity extends Activity {
         returning=getIntent().getBooleanExtra(RETURN,false);
         results=getIntent().getStringExtra(RESULTS);
         thread=new HandlerThread("OpenWalker stroll transfer");thread.start();io=new Handler(thread.getLooper());
+        if(!hosting&&!returning){receiveLcd=new ReceiveLcd(this,this::done);return;}
         ScrollView scroll=new ScrollView(this);
         LinearLayout shell=new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(16),dp(20),dp(24));
@@ -322,8 +324,9 @@ public final class WifiWalkActivity extends Activity {
     }
     @Override public void onBackPressed(){if(io==null)super.onBackPressed();else done();}
     private void show(String[] data){
-        if(body==null||Arrays.equals(data,shown))return;
+        if((body==null&&receiveLcd==null)||Arrays.equals(data,shown))return;
         shown=data;String phase=data[0];
+        if(receiveLcd!=null){showReceive(data);return;}
         if(directDialog!=null&&!"2".equals(phase)){directDialog.dismiss();directDialog=null;}
         body.removeAllViews();
         if(!data[1].isEmpty())body.addView(label(data[1]));
@@ -386,6 +389,53 @@ public final class WifiWalkActivity extends Activity {
         default: break;
         }
         body.addView(button("Back",false,this::done));
+    }
+    private void showReceive(String[] data){
+        String phase=data[0],message=data[1],digits="";
+        java.util.ArrayList<ReceiveLcd.Choice> options=new java.util.ArrayList<>();
+        switch(phase){
+        case "16":
+            options.add(new ReceiveLcd.Choice("WI-FI",()->choose(WIFI)));
+            options.add(new ReceiveLcd.Choice("BLUETOOTH",()->choose(BLUETOOTH)));
+            break;
+        case "1":
+            if(!data[2].isEmpty())message+="\nAddress:\n"+data[2];
+            break;
+        case "5": case "6":
+            message="5".equals(phase)?"Match all six digits":"Sender: check code";
+            digits=data[3];
+            if(!digits.matches("[0-9]{3} [0-9]{3}")){
+                message="Invalid link code.";digits="";
+            }else if("5".equals(phase))
+                options.add(new ReceiveLcd.Choice("CODES MATCH",()->{if(shown==data)accept();}));
+            break;
+        case "11": case "18":
+            message=data[4];
+            if("18".equals(phase)){
+                options.add(new ReceiveLcd.Choice("DISCARD REWARDS",()->{if(shown==data)accept();}));
+                options.add(new ReceiveLcd.Choice("KEEP REWARDS",this::done));
+            }else options.add(new ReceiveLcd.Choice("ACCEPT POKEMON",()->{if(shown==data)accept();}));
+            break;
+        case "10":
+            if(message.isEmpty())message="Waiting for game device to finish transfer.";
+            break;
+        case "12":
+            message="Your Pokemon is ready for a stroll!";
+            options.add(new ReceiveLcd.Choice("OPEN WALKER",this::done));
+            break;
+        case "13":
+            message="Departure cancelled. No Pokemon was removed.";
+            options.add(new ReceiveLcd.Choice("TRY AGAIN",this::start));
+            break;
+        case "9":
+            options.add(new ReceiveLcd.Choice("RECONNECT",this::start));
+            options.add(new ReceiveLcd.Choice("CHANGE METHOD",()->choose(CHOOSE)));
+            break;
+        default:
+            if(message.isEmpty())message="Connecting...";
+            break;
+        }
+        receiveLcd.show(phase,message,digits,options);
     }
     private void manual(){
         EditText field=new EditText(this);field.setSingleLine(true);

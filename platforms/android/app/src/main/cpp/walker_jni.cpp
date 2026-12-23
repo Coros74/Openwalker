@@ -350,8 +350,8 @@ JNIEXPORT jobjectArray JNICALL Java_org_openwalker_app_TrainerLcd_nativeTrainerT
 #endif
 
 JNIEXPORT void JNICALL Java_org_openwalker_app_TrainerLcd_nativeDraw(JNIEnv* env,jclass,jintArray output,
-    jstring message,jstring row,jboolean arrows,jstring code,jstring position){
-    if(!ready()||!output||env->GetArrayLength(output)!=pwx::kScreenWidth*pwx::kScreenHeight)return;
+    jstring message,jstring row,jboolean arrows,jstring code,jstring position,jstring heading){
+    if(!output||env->GetArrayLength(output)!=pwx::kScreenWidth*pwx::kScreenHeight)return;
     const auto get=[&](jstring value){
         if(!value)return std::string{};
         const auto* bytes=env->GetStringUTFChars(value,nullptr);
@@ -359,10 +359,10 @@ JNIEXPORT void JNICALL Java_org_openwalker_app_TrainerLcd_nativeDraw(JNIEnv* env
         std::string text(bytes);env->ReleaseStringUTFChars(value,bytes);return text;
     };
     pwx::Framebuffer panel;
-    pwx::drawTrainerLcd(panel,get(message),get(row),arrows,get(code),get(position));
+    pwx::drawTrainerLcd(panel,get(message),get(row),arrows,get(code),get(position),get(heading));
     std::array<jint,pwx::kScreenWidth*pwx::kScreenHeight> pixels{};
     for(std::size_t i=0;i<pixels.size();++i){
-        const auto c=pwx::lcdColor(panel.pixels()[i],runtime->game->settings().contrast);
+        const auto c=pwx::lcdColor(panel.pixels()[i],ready()?runtime->game->settings().contrast:4);
         pixels[i]=static_cast<jint>(0xff000000u|static_cast<unsigned>(c.r)<<16|static_cast<unsigned>(c.g)<<8|c.b);
     }
     env->SetIntArrayRegion(output,0,pixels.size(),pixels.data());
