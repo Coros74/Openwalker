@@ -16,6 +16,18 @@ final class WalkLifecycle {
         boolean canOpen() { return this==READY||this==OUTGOING; }
     }
 
+    enum DepartureStatus {
+        READY, OUTGOING, BLOCKED;
+        boolean canOpen(){return this!=BLOCKED;}
+    }
+    // The shared picker is available if either destination is valid. A
+    // pending outgoing transfer always takes precedence over a fresh pick.
+    static DepartureStatus departureStatus(boolean localAvailable,SendStatus remote){
+        if(remote==SendStatus.OUTGOING)return DepartureStatus.OUTGOING;
+        if(remote==SendStatus.RECOVERY)return DepartureStatus.BLOCKED;
+        return localAvailable||remote==SendStatus.READY?DepartureStatus.READY:DepartureStatus.BLOCKED;
+    }
+
     // Sending hosts a separate walk; it does not replace this device's walker
     // registration. Its steps, Watts, catches and items are not blockers.
     static SendStatus sendStatus(boolean enabled,int wireless,boolean registeredCompanion,boolean outgoing) {

@@ -8,7 +8,13 @@ Never clear app data to get past an interrupted transfer.
 - [ ] **Interrupted send.** Interrupt before committing, then reopen the send
   action. Resume with the same walker. If Android offers **Start new transfer**
   for an unused draft, verify it can start over with the original save
-  unchanged. Don't try to restart a departure that already committed.
+  unchanged. On Android, **Send to Walker** opens the shared picker, then
+  **Local (this device)**, **Wi-Fi** or **Bluetooth**. Back out before
+  selecting a connection method; no draft exists. Choose Wi-Fi, back out
+  before connecting, then reopen Send to Walker. Verify the pending notice,
+  **Resume wireless send**, and **Start new transfer**. Start over and choose
+  Local; verify the untouched original and successful local round-trip.
+  Don't try to discard a departure that already reached a receiver or committed.
 - [ ] **Android Bluetooth LE.** Use two phones with Bluetooth on and Wi-Fi
   off. Send a Pokémon, record steps, then return it over Bluetooth. Reopen
   the test save and confirm the companion and rewards are present once.

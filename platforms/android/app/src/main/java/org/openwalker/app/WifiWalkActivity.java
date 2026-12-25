@@ -24,7 +24,7 @@ import java.util.Arrays;
 /** Foreground-only authenticated walker transfers, separate from the diagnostic. */
 public final class WifiWalkActivity extends Activity {
     private static final int INK=0xff29323a, LINE=0xff404d56, WHITE=0xfffafbfd;
-    static final String RETURN="remote_return", RESULTS="remote_results", HOST="game_device", TARGET="return_save";
+    static final String RETURN="remote_return", RESULTS="remote_results", HOST="game_device", TARGET="return_save", METHOD="connection_method";
     static final int IDLE=WalkLifecycle.IDLE, PREPARED=WalkLifecycle.PREPARED, ACTIVE=WalkLifecycle.ACTIVE,
         FROZEN=WalkLifecycle.FROZEN, DAMAGED=WalkLifecycle.DAMAGED, RECOVERY=WalkLifecycle.RECOVERY,
         REGISTERED=WalkLifecycle.REGISTERED, REGISTERED_FROZEN=WalkLifecycle.REGISTERED_FROZEN;
@@ -60,7 +60,10 @@ public final class WifiWalkActivity extends Activity {
 
 
     static Intent host(android.content.Context context,boolean returning,Uri target){
-        Intent intent=launch(context,returning,null).putExtra(HOST,true);
+        return host(context,returning,target,Session.CHOOSE);
+    }
+    static Intent host(android.content.Context context,boolean returning,Uri target,int method){
+        Intent intent=launch(context,returning,null).putExtra(HOST,true).putExtra(METHOD,method);
         if(target!=null)intent.putExtra(TARGET,target.toString());
         return intent;
     }
@@ -105,7 +108,14 @@ public final class WifiWalkActivity extends Activity {
         setContentView(scroll);shell.requestApplyInsets();
     }
 
-    @Override protected void onResume(){super.onResume();if(session!=null)session.resume();}
+    @Override protected void onResume(){
+        super.onResume();
+        if(session!=null){
+            int method=getIntent().getIntExtra(METHOD,Session.CHOOSE);
+            getIntent().removeExtra(METHOD);
+            session.resume(method);
+        }
+    }
     @Override protected void onPause(){
         if(directDialog!=null){directDialog.dismiss();directDialog=null;}
         if(session!=null)session.pause();super.onPause();
@@ -260,12 +270,16 @@ public final class WifiWalkActivity extends Activity {
             if(Arrays.equals(data,shown))return;
             shown=data;display.accept(data);
         }
-        void resume(){
+        void resume(){resume(CHOOSE);}
+        void resume(int initialMethod){
             if(io==null||departing)return;
             foreground=true;
             if(shown!=null&&"12".equals(shown[0]))return;
             shown=null;
-            if(!permissionPending)start();
+            if(!permissionPending){
+                if(initialMethod==WIFI||initialMethod==BLUETOOTH)choose(initialMethod);
+                else start();
+            }
         }
         void pause(){
             foreground=false;

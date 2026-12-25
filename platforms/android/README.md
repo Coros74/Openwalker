@@ -210,9 +210,8 @@ For Wi-Fi trainer exchange, pick each other by trainer name, compare all six
 digits, and confirm the encounter. For Bluetooth, one phone selects **Find
 trainer** and the other **Wait for trainer**; both confirm on the LCD. Trainer
 names are visible to nearby OpenWalker devices only during discovery.
-A missing adapter never removes or clears the walk. The hub gear opens the asset/case settings without a demo walk. Local walking
-is the supported transfer path; sending/receiving between devices is deferred.
-Choose **Local walk**, select a writable raw 512 KiB English HGSS save using Android's file picker,
+A missing adapter never removes or clears the walk. Open **Send to Walker**,
+select a writable raw 512 KiB English HGSS save using Android's file picker,
 and follow the welcome and save-safety dialogue into the 18 PC boxes.
 The safety dialogue explains the verified backup required at actual departure;
 previewing does not create or modify saves. The importer validates both save sectors and
@@ -224,9 +223,16 @@ A newer extracted pack can provide the original English course text; older packs
 use the built-in original summaries. Review pre-walk No Sleep, uncapped XP and walking friendship options.
 A native outgoing companion blocks another departure.
 
-Browsing remains read-only. **Go for a stroll** automatically creates a dated
-backup in the app-private backup folder, verifies it, then stages and verifies
-the native outgoing image. A separate dated backup is made before return too.
+Browsing remains read-only, including the final connection-method menu.
+Choose **Local (this device)**, **Wi-Fi**, or **Bluetooth** after reviewing
+stroll options and closing the game. Local activation automatically creates a
+dated backup in app-private storage, verifies it, then stages and verifies the
+native outgoing image. A wireless method prepares a protected draft before
+connecting; the game save is not changed until departure is approved. If you
+leave before connecting, **Send to Walker** offers **Resume wireless send**
+or **Start new transfer** for a provably unused draft. Starting over verifies
+the source remains untouched and returns to the shared picker, where any
+available connection method can be selected. A separate dated backup is made before return too.
 The 10 newest verified automatic backups per selected save are retained; extras
 needed for transfer recovery and older backups with unknown ownership aren't
 pruned. A moved save can start a new rotation group. Exported copies are unaffected.
@@ -243,7 +249,7 @@ Choose **Keep walking** to cancel with the active session intact, or confirm
 **Transfer back** to publish the verified transaction to the selected file.
 An explicit success screen follows the full readback. Interrupted transfers
 resume against the same destination and cannot duplicate rewards. The whole
-save stays on the device; wireless is disabled. The original Android local
+save stays on the game device even during wireless transfers. The original Android local
 round trip was verified on a physical device; the updated review workflow
 should be tested using a disposable copy. Custom imported menu
 music starts only after a valid save loads into the picker welcome screen, continues

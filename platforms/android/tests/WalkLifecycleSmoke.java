@@ -37,6 +37,17 @@ public final class WalkLifecycleSmoke {
         for(int state:new int[]{WalkLifecycle.PREPARED,WalkLifecycle.FROZEN,WalkLifecycle.DAMAGED,
                 WalkLifecycle.RECOVERY,WalkLifecycle.REGISTERED_FROZEN})
             check(WalkLifecycle.sendStatus(true,state,false,true)==WalkLifecycle.SendStatus.RECOVERY);
-        System.out.println("Walk tracking, empty-walker sends and interrupted-transfer guards passed.");
+        check(WalkLifecycle.departureStatus(true,WalkLifecycle.SendStatus.UNAVAILABLE)==WalkLifecycle.DepartureStatus.READY);
+        check(WalkLifecycle.departureStatus(false,WalkLifecycle.SendStatus.READY)==WalkLifecycle.DepartureStatus.READY);
+        check(WalkLifecycle.departureStatus(true,WalkLifecycle.SendStatus.READY)==WalkLifecycle.DepartureStatus.READY);
+        check(WalkLifecycle.departureStatus(true,WalkLifecycle.SendStatus.OUTGOING)==WalkLifecycle.DepartureStatus.OUTGOING);
+        check(WalkLifecycle.departureStatus(false,WalkLifecycle.SendStatus.OUTGOING)==WalkLifecycle.DepartureStatus.OUTGOING);
+        check(WalkLifecycle.DepartureStatus.OUTGOING.canOpen());
+        check(!WalkLifecycle.DepartureStatus.BLOCKED.canOpen());
+        check(WalkLifecycle.departureStatus(true,WalkLifecycle.SendStatus.RECOVERY)==WalkLifecycle.DepartureStatus.BLOCKED);
+        for(WalkLifecycle.SendStatus state:new WalkLifecycle.SendStatus[]{WalkLifecycle.SendStatus.UNAVAILABLE,
+                WalkLifecycle.SendStatus.WALKING,WalkLifecycle.SendStatus.RECOVERY})
+            check(WalkLifecycle.departureStatus(false,state)==WalkLifecycle.DepartureStatus.BLOCKED);
+        System.out.println("Walk tracking, shared departure picker and interrupted-transfer guards passed.");
     }
 }
