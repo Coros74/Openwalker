@@ -485,7 +485,7 @@ private:
                 board.text(17,100,"A VERIFIED BACKUP IS MADE",2,ink);
                 board.text(17,118,"BEFORE THE SAVE CHANGES.",2,ink);
                 if(!notice_.empty())board.text(17,149,display(notice_,44),1,{165,57,45});
-                button(210,192,100,43,"START");
+                button(210,192,100,43,"OPTIONS");
             }else{
             board.text(17,57,"YOUR SAVE WILL NOT CHANGE.",2,ink);
             board.text(17,86,"THIS IS A PREVIEW OF THE",2,ink);

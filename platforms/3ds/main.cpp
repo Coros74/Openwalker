@@ -194,10 +194,14 @@ void beginWalkerMenu(){
     gfxSetDoubleBuffering(GFX_BOTTOM,true);
 }
 
-void presentWalkerMenu(const pwx::platform::HomeMenu& menu,std::string_view notice){
+void presentWalkerMenu(const pwx::platform::HomeMenu& menu,std::string_view notice,bool dimmed=false){
     u16 h=0,w=0;
     auto* pixels=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,&h,&w);
-    if(pixels)pwx::platform::drawHomeMenu({pixels,w,h},menu,notice);
+    if(pixels){
+        pwx::platform::drawHomeMenu({pixels,w,h},menu,notice);
+        if(dimmed)for(std::size_t i=0;i<static_cast<std::size_t>(w)*h*3;++i)
+            pixels[i]=static_cast<std::uint8_t>((pixels[i]+64)/2);
+    }
 }
 
 void present(const pwx::Framebuffer& screen,std::uint8_t contrast,bool awake,
@@ -569,6 +573,15 @@ int main() {
             }
             bool stay=true;
             if(receive){
+                // The walker owns both screens during an incoming transfer.
+                // Keep the case geometry and home cards intact; the LCD
+                // uses only horizontal navigation and Confirm. The lower
+                // menu is dimmed and its touch/Y controls are not polled.
+                beginWalkerMenu();
+                const auto paintReceive=[&](const pwx::Framebuffer& panel){
+                    present(panel,game->settings().contrast,true,skin);
+                    presentWalkerMenu(menu,{},true);
+                };
                 const bool resuming=remote==RemoteWalkerState::Prepared;
                 const bool remoteEmpty=remote==RemoteWalkerState::Registered&&!game->walkingPokemon();
                 bool localEmpty=false;
@@ -581,7 +594,11 @@ int main() {
                 if(!resuming&&local.busy()&&(!localEmpty||!local.suspendRegistrationForReview(error)))blocked=true;
 #endif
                 if(blocked){if(error.empty())error="Finish the current walk or return first.";}
-                else stay=pwx::platform::receiveNativeRemoteWalk(current,startup->profile,error);
+                else stay=pwx::platform::receiveNativeRemoteWalk(current,startup->profile,error,paintReceive);
+                if(stay&&!error.empty()){
+                    stay=pwx::platform::showNativeReceiveNotice(paintReceive,error);
+                    error.clear();
+                }
             }else if(remoteActive()){
                 // The adapter reads the exact already-persisted checkpoint,
                 // or the frozen offer on retry; never rederive from UI state.
@@ -649,7 +666,7 @@ int main() {
         }
 #endif
 #if PWX_WITH_HGSS_DEMO
-        const bool pendingRecovery=action==HomeAction::Recovery&&local.busy()&&(!local.active()||local.returning());
+        const bool pendingRecovery=(action==HomeAction::Recovery||action==HomeAction::SendPokemon)&&local.busy()&&(!local.active()||local.returning());
         if(action==HomeAction::Recovery&&!pendingRecovery){
 #if PWX_WITH_WIFI_TEST
             if(!pwx::platform::runNativeRemoteRecovery(current))break;
@@ -658,25 +675,41 @@ int main() {
 #endif
             beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
         }
-        const bool selectingNewWalk=action==HomeAction::LocalStroll||action==HomeAction::SendPokemon;
-        bool canReplace=game->registeredEmpty()&&!frozenTransfer()&&!game->walkingPokemon()&&
+        const bool selectingNewWalk=action==HomeAction::SendPokemon&&!pendingRecovery;
+        const bool cleanReplacement=game->registeredEmpty()&&!frozenTransfer()&&!game->walkingPokemon()&&
             !game->walkState().totalSteps&&!game->walkState().watts&&!game->inventory().count()&&
             !game->captures().count()&&!game->peers().giftCount();
-        if(action==HomeAction::LocalStroll&&!canReplace&&!frozenTransfer()&&game->registeredEmpty()&&
-            !game->walkingPokemon()&&(local.replaceableRegistration()
+        const bool unlinked=!local.busy()&&startup->unregistered()
+#if PWX_WITH_WIFI_TEST
+            &&remote==RemoteWalkerState::Idle
+#endif
+            ;
+        const bool localReplacement=!frozenTransfer()&&game->registeredEmpty()&&!game->walkingPokemon()&&
+            (local.replaceableRegistration()
 #if PWX_WITH_WIFI_TEST
               ||remote==RemoteWalkerState::Registered
 #endif
-            ))canReplace=true;
-        if(selectingNewWalk&&!canReplace&&(local.busy()||!startup->unregistered()
+            );
+        const bool localAvailable=unlinked||cleanReplacement||localReplacement;
 #if PWX_WITH_WIFI_TEST
-            ||remote!=RemoteWalkerState::Idle
+        const bool wirelessAvailable=unlinked||cleanReplacement;
+#else
+        const bool wirelessAvailable=false;
 #endif
-        )){
+        if(selectingNewWalk&&!localAvailable&&!wirelessAvailable){
             menuNotice="Return the current Pokemon or finish a pending transfer in Transfer Recovery first.";
             beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
         }
-        if(action==HomeAction::LocalStroll||action==HomeAction::SendPokemon||
+#if PWX_WITH_WIFI_TEST
+        if(selectingNewWalk){
+            const auto gate=pwx::platform::openNativeSend(current);
+            if(gate==pwx::platform::NativeDepartureGate::Exit)break;
+            if(gate!=pwx::platform::NativeDepartureGate::Choose){
+                beginWalkerMenu();previous=osGetTime();readSteps();lastSample=previous;continue;
+            }
+        }
+#endif
+        if(action==HomeAction::SendPokemon||
            action==HomeAction::LocalReturn||pendingRecovery){
             bool changed=false;
             error.clear();
@@ -740,8 +773,6 @@ int main() {
                 else if(!error.empty())menuNotice=error;
                 previous=osGetTime();readSteps();lastSample=previous;continue;
             }
-            const auto mode=action==HomeAction::SendPokemon
-                ?pwx::platform::DepartureMode::Send:pwx::platform::DepartureMode::Local;
             const auto boxArt=[&](const pwx::Encounter& mon,pwx::platform::BoxPreviewPixels& pixels){
                 using namespace pwx::platform;
                 if(readNativeBoxIcon(assets.current().boxes,mon,pixels))return true;
@@ -767,16 +798,24 @@ int main() {
                 selection=[&](const std::string& path,
                     const std::vector<std::uint8_t>& bytes,unsigned box,unsigned slot,unsigned route,std::string& notice){
                     pwx::LocalWalkRules enhancements;
-                    if(!pwx::platform::chooseWalkEnhancements(enhancements,mode,
-                        [&](bool playing){music.update(playing);}))return false;
+                    auto method=pwx::platform::DepartureMethod::Back;
+                    do{
+                        if(!pwx::platform::chooseWalkEnhancements(enhancements,
+                            [&](bool playing){music.update(playing);}))return false;
+                        method=pwx::platform::chooseDepartureMethod(localAvailable,wirelessAvailable,
+                            [&](bool playing){music.update(playing);});
+                    }while(method==pwx::platform::DepartureMethod::Back);
+                    if(method==pwx::platform::DepartureMethod::Exit)return false;
                     {
                         const pwx::platform::TransferProgress progress("Preparing your selection...", "Saving the current walker state.");
                         readSteps();
                         if(!save()){notice="Cannot checkpoint the walker.";return false;}
                     }
 #if PWX_WITH_WIFI_TEST
-                    if(mode==pwx::platform::DepartureMode::Send)
-                        return pwx::platform::sendNativeWalk(current,assets.current(),path,bytes,box,slot,route,notice,enhancements);
+                    if(method!=pwx::platform::DepartureMethod::Local)
+                        return pwx::platform::sendNativeWalk(current,assets.current(),path,bytes,box,slot,route,notice,enhancements,
+                            method==pwx::platform::DepartureMethod::Wifi?pwx::platform::NativeConnection::Wifi:
+                                pwx::platform::NativeConnection::LocalWireless);
 #endif
                     const pwx::platform::NativeRemoteOrigin* origin=nullptr;
 #if PWX_WITH_WIFI_TEST
@@ -888,3 +927,4 @@ int main() {
     gfxExit();
     return 0;
 }
+

@@ -1,5 +1,6 @@
 #include "native_wireless.hpp"
 #include "pwx/trainer_lcd.hpp"
+#include "pwx/receive_lcd.hpp"
 #include "wireless_board.hpp"
 #include "wifi_network.hpp"
 #include "native_uds.hpp"
@@ -19,25 +20,26 @@ std::uint64_t nowMs(){
 }
 int lcdInput(std::uint32_t keys,std::size_t count,std::size_t& selected){
     if(!count)return -1;
-    if(keys&KEY_DLEFT)selected=(selected+count-1)%count;
-    else if(keys&KEY_DRIGHT)selected=(selected+1)%count;
+    if(keys&(KEY_DLEFT|KEY_CPAD_LEFT))selected=(selected+count-1)%count;
+    else if(keys&(KEY_DRIGHT|KEY_CPAD_RIGHT))selected=(selected+1)%count;
     if(keys&KEY_A)return static_cast<int>(selected);
     return -1;
 }
 void paintLcd(const TrainerLcdPaint& paint,std::string_view text,std::string_view option,bool browse,
-    std::string_view code={},std::string_view position={}){
-    Framebuffer screen;drawTrainerLcd(screen,text,option,browse,code,position);paint(screen);
+    std::string_view code={},std::string_view position={},std::string_view heading="TRAINER LINK"){
+    Framebuffer screen;drawTrainerLcd(screen,text,option,browse,code,position,heading);paint(screen);
     gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
 }
-int chooseLcd(const TrainerLcdPaint& paint,std::string_view message,const std::vector<std::string>& labels){
+int chooseLcd(const TrainerLcdPaint& paint,std::string_view message,const std::vector<std::string>& labels,
+              std::string_view heading="TRAINER LINK"){
     std::size_t selected=0;
-    paintLcd(paint,message,labels[0],true);
+    paintLcd(paint,message,labels[0],true,{},{},heading);
     while(aptMainLoop()){
         hidScanInput();const auto keys=hidKeysDown();
         if(keys&KEY_START)return -2;
         if(keys&KEY_B)return -1;
         if(const auto result=lcdInput(keys,labels.size(),selected);result>=0)return result;
-        paintLcd(paint,message,labels[selected],true);
+        paintLcd(paint,message,labels[selected],true,{},{},heading);
     }
     return -2;
 }
@@ -71,18 +73,27 @@ public:
             const bool same=stateId==lastState_&&choices==lastOptions_;
             if(!same&&!lcd_)selected_=0;
             const auto offset=wireless_board::offsetFor(selected_);
-            const auto choice=same?(lcd_?lcdInput(keys,choices.size(),selected_):wireless_board::input(keys,choices.size(),selected_,offset)):-1;
+            int choice=-1;
+            if(same){
+                if(receiveLcd()){
+                    if(keys&(KEY_DLEFT|KEY_CPAD_LEFT))receiveMenu_.move(-1);
+                    else if(keys&(KEY_DRIGHT|KEY_CPAD_RIGHT))receiveMenu_.move(1);
+                    if(keys&KEY_A)choice=receiveMenu_.select();
+                }else choice=lcd_?lcdInput(keys,choices.size(),selected_):
+                    wireless_board::input(keys,choices.size(),selected_,offset);
+            }
             const bool back=choice>=0&&std::size_t(choice)+1==choices.size()&&(!task_||task_->mayLeave());
             if(back)break;
             if(task_){
                 const auto actions=task_->actions();
                 const auto action=choice>=0&&std::size_t(choice)<actions.size()?actions[choice].second:0;
+                if(receiveLcd()&&action==KEY_B&&task_->mayLeave())break; // Keep rewards, no approval.
                 pilot_->tick(now);
                 task_->tick(now,action);
             }else if(pilot_){
                 const auto before=pilot_->state();
                 if(before==PilotState::Browsing){
-                    if(lcd_&&!local_){
+                    if(trainerLcd()&&!local_){
                         if(choice>=0&&std::size_t(choice)<shown_.size())
                             pilot_->selectTrainer(shown_[choice].beacon.id,shown_[choice].ipv4,now);
                     }else if(choice>=0&&std::size_t(choice)==shown_.size()){
@@ -111,6 +122,12 @@ private:
     const bool local_;
     const std::string alias_;
     const TrainerLcdPaint lcd_;
+    ReceiveLcdMenu receiveMenu_;
+    bool trainerLcd()const{return lcd_&&purpose_==ReceivePurpose::TrainerExchange;}
+    bool receiveLcd()const{return lcd_&&purpose_==ReceivePurpose::Walk&&side_==PairSide::Receiver;}
+    void paintLcdStatus(std::string_view message){
+        paintLcd(lcd_,message,"",false,{},{},receiveLcd()?"RECEIVE POKEMON":"TRAINER LINK");
+    }
     ThreeDSWifi wifi_;NativeUds uds_;std::unique_ptr<ConnectionPilot> pilot_;
     bool localActive_=false,localJoining_=false;
     std::uint64_t localStart_=0,lastScan_=0;
@@ -141,13 +158,13 @@ private:
             startLocalLink(uds_.accept(),now);
         }else if(choice>=0&&std::size_t(choice)<localPeers_.size()){
             localJoining_=true;localStart_=now;
-            if(lcd_)paintLcd(lcd_,"Connecting","",false);
+            if(lcd_)paintLcdStatus("Connecting");
             else wireless_board::paint("Local wireless","Connecting to the selected 3DS...",{},0);
             startLocalLink(uds_.join(localPeers_[choice]),nowMs());
         }else if(!lastScan_||now-lastScan_>=1800){
             lastScan_=now;
             // UDS scanning is synchronous. Paint a live status before IPC.
-            if(lcd_)paintLcd(lcd_,"Looking for trainers","",false);
+            if(lcd_)paintLcdStatus("Looking for trainers");
             else wireless_board::paint("Local wireless","Searching for nearby 3DS receivers...",{"Disconnect / Back"},0);
             std::optional<DatagramSessionId> previous;
             const bool wasEmpty=localPeers_.empty();
@@ -166,17 +183,18 @@ private:
     void start(){
         stop();error_.clear();
         if(local_){
-            if(lcd_)paintLcd(lcd_,"Starting local link","",false);
+            if(lcd_)paintLcdStatus("Starting local link");
             else wireless_board::paint("Local wireless","Starting local wireless...",{},0);
             localActive_=uds_.open(purpose_,side_==PairSide::Receiver,alias_);
             if(!localActive_)error_=uds_.error();
             localStart_=nowMs();return;
         }
+        if(receiveLcd())paintLcdStatus("Starting Wi-Fi");
         if(!wifi_.open()){error_="Could not start 3DS Wi-Fi.";return;}
         const auto a=wifi_.address();
         if(!a){wifi_.close();error_="Connect to Wi-Fi in System Settings.";return;}
         pilot_=std::make_unique<ConnectionPilot>(purpose_);
-        if(lcd_)pilot_->startTrainerRoster(a->ipv4,a->netmask,a->broadcast,alias_,nowMs(),true);
+        if(trainerLcd())pilot_->startTrainerRoster(a->ipv4,a->netmask,a->broadcast,alias_,nowMs(),true);
         else if(side_==PairSide::Receiver)pilot_->startReceive(a->ipv4,a->netmask,a->broadcast,alias_.empty()?"OpenWalker 3DS":alias_,nowMs(),true);
         else pilot_->startBrowse(a->ipv4,a->netmask,nowMs());
     }
@@ -192,7 +210,7 @@ private:
     }
     void updateCandidates(std::uint64_t now){
         auto peers=pilot_->candidates(now);
-        if(lcd_&&lastState_==static_cast<int>(PilotState::Browsing)){
+        if(trainerLcd()&&lastState_==static_cast<int>(PilotState::Browsing)){
             const bool hadSelection=selected_<shown_.size();
             auto index=peers.size();
             if(hadSelection)for(std::size_t j=0;j<peers.size();++j)
@@ -212,14 +230,14 @@ private:
         }else if(!pilot_||pilot_->state()==PilotState::Error)rows.push_back("Retry");
         else if(pilot_->state()==PilotState::Browsing){
             for(const auto& c:shown_){
-                if(lcd_&&pilot_->waitingForTrainer())break;
+                if(trainerLcd()&&pilot_->waitingForTrainer())break;
                 const auto e=endpointFor(c);
-                if(lcd_)rows.push_back(c.beacon.deviceName);
+                if(trainerLcd())rows.push_back(c.beacon.deviceName);
                 else rows.push_back(c.beacon.deviceName.substr(0,10)+(e?" "+formatEndpoint(*e):""));
             }
-            if(!lcd_)rows.push_back("Enter IP address");
+            if(!trainerLcd())rows.push_back("Enter IP address");
         }else if(pilot_->state()==PilotState::Confirm)rows.push_back("Codes match");
-        if(!task_||task_->mayLeave())rows.push_back(lcd_?"Back":"Disconnect / Back");
+        if(!task_||task_->mayLeave())rows.push_back(receiveLcd()&&task_?task_->lcdExitLabel():lcd_?"Back":"Disconnect / Back");
         return rows;
     }
     void render(){
@@ -261,6 +279,21 @@ private:
         lastState_=stateId;lastOptions_=rows;
         selected_=rows.empty()?0:std::min(selected_,rows.size()-1);
         const auto sel=selected_;
+        if(receiveLcd()){
+            // Use receiver semantics, not the trainer roster, and keep the
+            // complete endpoint visible on one page for Direct Connect.
+            if(!task_&&pilot_){
+                if(pilot_->state()==PilotState::ReceiveWaiting){
+                    if(const auto endpoint=pilot_->receiverEndpoint())
+                        details="Waiting for sender\n"+formatEndpoint(*endpoint);
+                }else if(pilot_->state()==PilotState::Confirm)details="Match all six digits";
+                else if(pilot_->state()==PilotState::WaitingPeer)details="Sender: check code";
+            }else if(!task_&&localActive_)details="Waiting for sender\n"+uds_.alias();
+            receiveMenu_.update(stateId,std::move(details),std::move(codeText),rows,!task_||task_->mayLeave());
+            Framebuffer screen;receiveMenu_.draw(screen);lcd_(screen);
+            gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
+            return;
+        }
         if(lcd_){
             if(!task_&&pilot_){
                 if(pilot_->state()==PilotState::Confirm)details="Match all six digits";
@@ -285,6 +318,26 @@ private:
     }
 };
 }
+bool runNativeReceiveWireless(const NativeWirelessFactory& factory,const TrainerLcdPaint& paint){
+    const auto choice=chooseLcd(paint,"Connection type",{"Wi-Fi","Local wireless","Back"},"RECEIVE POKEMON");
+    if(choice<0||choice==2)return choice!=-2;
+    const TrainerWirelessFactory adapt=[&](SecureLink& link,PairSide){return factory(link);};
+    return WirelessScreen(ReceivePurpose::Walk,PairSide::Receiver,adapt,choice==1,{},paint).run();
+}
+bool showNativeReceiveNotice(const TrainerLcdPaint& paint,std::string message){
+    ReceiveLcdMenu menu;menu.update(0,std::move(message),{},{"Back"},true);
+    while(aptMainLoop()){
+        Framebuffer screen;menu.draw(screen);paint(screen);
+        gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
+        hidScanInput();const auto keys=hidKeysDown();
+        if(keys&KEY_START)return false;
+        if(keys&KEY_B)return true;
+        if(keys&(KEY_DLEFT|KEY_CPAD_LEFT))menu.move(-1);
+        else if(keys&(KEY_DRIGHT|KEY_CPAD_RIGHT))menu.move(1);
+        if((keys&KEY_A)&&menu.select()>=0)return true;
+    }
+    return false;
+}
 bool runNativeTrainerWireless(const TrainerWirelessFactory& factory,std::string alias,const TrainerLcdPaint& paint){
     const auto choice=chooseLcd(paint,"Connection type",{"Wi-Fi","Local wireless","Back"});
     if(choice<0||choice==2)return choice!=-2;
@@ -297,11 +350,19 @@ bool runNativeTrainerWireless(const TrainerWirelessFactory& factory,std::string 
     return WirelessScreen(ReceivePurpose::TrainerExchange,side,factory,choice==1,std::move(alias),paint).run();
 }
 bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,const NativeWirelessFactory& factory,std::string alias){
-    const auto choice=wireless_board::choose("Connection method",
-        "Wi-Fi works across platforms. Local wireless connects two 3DS devices without a router.",
-        {"Wi-Fi","Local wireless (3DS)","Back"});
-    if(choice<0||choice==2)return choice!=-2;
+    return runNativeWireless(purpose,side,factory,std::move(alias),NativeConnection::Choose);
+}
+bool runNativeWireless(transport::ReceivePurpose purpose,transport::PairSide side,const NativeWirelessFactory& factory,std::string alias,
+                       NativeConnection method){
+    if(method==NativeConnection::Choose){
+        const auto choice=wireless_board::choose("Connection method",
+            "Wi-Fi works across platforms. Local wireless connects two 3DS devices without a router.",
+            {"Wi-Fi","Local wireless (3DS)","Back"});
+        if(choice<0||choice==2)return choice!=-2;
+        method=choice==1?NativeConnection::LocalWireless:NativeConnection::Wifi;
+    }
     const TrainerWirelessFactory adapt=[&](transport::SecureLink& link,transport::PairSide){return factory(link);};
-    return WirelessScreen(purpose,side,adapt,choice==1,std::move(alias)).run();
+    return WirelessScreen(purpose,side,adapt,method==NativeConnection::LocalWireless,std::move(alias)).run();
 }
 }
+

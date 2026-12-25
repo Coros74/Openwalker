@@ -3,13 +3,38 @@
 #include <functional>
 #include "pwx/session.hpp"
 #include "save_preview_board.hpp"
+#include "wireless_board.hpp"
 
 namespace pwx::platform {
 
-enum class DepartureMode { Local, Send };
+enum class DepartureMethod { Local, Wifi, LocalWireless, Back, Exit };
 
-inline bool chooseWalkEnhancements(LocalWalkRules& rules,DepartureMode mode,
-                                         const std::function<void(bool)>& pumpMusic) {
+inline std::vector<DepartureMethod> departureMethods(bool local,bool wireless){
+    std::vector<DepartureMethod> methods;
+    if(local)methods.push_back(DepartureMethod::Local);
+    if(wireless){methods.push_back(DepartureMethod::Wifi);methods.push_back(DepartureMethod::LocalWireless);}
+    methods.push_back(DepartureMethod::Back);
+    return methods;
+}
+inline DepartureMethod chooseDepartureMethod(bool local,bool wireless,const std::function<void(bool)>& pumpMusic){
+    const auto methods=departureMethods(local,wireless);
+    std::vector<std::string> labels;
+    for(auto method:methods){
+        switch(method){
+        case DepartureMethod::Local: labels.push_back("Local (this device)");break;
+        case DepartureMethod::Wifi: labels.push_back("Wi-Fi");break;
+        case DepartureMethod::LocalWireless: labels.push_back("Local wireless (3DS)");break;
+        default: labels.push_back("Back");break;
+        }
+    }
+    const auto pick=wireless_board::choose("Connection method",
+        "Choose where your Pokemon will walk. Local uses this 3DS. Wi-Fi works across platforms; local wireless connects two 3DS devices.",
+        labels,true,"Game saves",[&]{if(pumpMusic)pumpMusic(true);});
+    if(pick==-2)return DepartureMethod::Exit;
+    if(pick<0||static_cast<std::size_t>(pick)>=methods.size())return DepartureMethod::Back;
+    return methods[pick];
+}
+inline bool chooseWalkEnhancements(LocalWalkRules& rules,const std::function<void(bool)>& pumpMusic) {
     using namespace save_board;
     struct BottomGraphics {
         BottomGraphics(){
@@ -19,7 +44,6 @@ inline bool chooseWalkEnhancements(LocalWalkRules& rules,DepartureMode mode,
         ~BottomGraphics(){consoleInit(GFX_BOTTOM,nullptr);}
     } bottom;
     unsigned focus=0;
-    // The lower home menu already chose where the stroll will run.
     constexpr unsigned back=4;
     const unsigned last=back;
     const std::array<bool*,3> flags{{&rules.noSleep,&rules.uncappedXp,&rules.walkingFriendship}};
@@ -67,8 +91,7 @@ inline bool chooseWalkEnhancements(LocalWalkRules& rules,DepartureMode mode,
             }
             canvas.rect(12,180,296,36,focus==3?gold:navy);
             canvas.rect(14,182,292,32,pale);
-            if(mode==DepartureMode::Send)canvas.text(94,193,"SEND OVER WI-FI",2,ink);
-            else canvas.text(107,193,"START STROLL",2,ink);
+            canvas.text(126,193,"CONTINUE",2,ink);
             canvas.rect(12,219,296,20,focus==back?gold:navy);
             canvas.text(144,224,"BACK",2,focus==back?ink:white);
         }

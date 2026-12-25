@@ -14,7 +14,9 @@ Never clear app data to get past an interrupted transfer.
   before connecting, then reopen Send to Walker. Verify the pending notice,
   **Resume wireless send**, and **Start new transfer**. Start over and choose
   Local; verify the untouched original and successful local round-trip.
-  Don't try to discard a departure that already reached a receiver or committed.
+  Repeat the same method-selection and safe restart flow on 3DS. Older or
+  exposed drafts without unused-draft proof must offer recovery rather than a
+  new departure. Don't try to discard a departure that already reached a receiver or committed.
 - [ ] **Android Bluetooth LE.** Use two phones with Bluetooth on and Wi-Fi
   off. Send a Pokémon, record steps, then return it over Bluetooth. Reopen
   the test save and confirm the companion and rewards are present once.
@@ -37,7 +39,10 @@ Never clear app data to get past an interrupted transfer.
   by this feature; don't use Force Stop as the restart test.
 - [ ] **3DS local wireless.** Use two consoles and select **Local Wireless**
   instead of Wi-Fi on both. Without a router, send a Pokémon and return it.
-  Confirm the updated test save opens in the game.
+  On the 3DS walker, verify the Receive Pokémon connection type, pairing
+  code and paged offer stay on the upper LCD, while the lower menu dims and
+  reactivates on cancellation or completion. Confirm the updated test save
+  opens in the game.
 - [ ] **Desktop.** On Windows and Linux, use **Game Saves** to send to the
   phone over Wi-Fi and return to the test save. On Android, open **Connect →
   Receive Pokémon**: only the LCD should change; the walker case and three

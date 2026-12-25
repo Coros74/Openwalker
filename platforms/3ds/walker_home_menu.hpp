@@ -6,7 +6,7 @@
 
 namespace pwx::platform {
 
-enum class HomeAction { LocalStroll, SendPokemon, ReceiveResults, Recovery, LocalReturn, ImportPack, Case, Exit };
+enum class HomeAction { SendPokemon, ReceiveResults, Recovery, LocalReturn, ImportPack, Case, Exit };
 
 struct HomeEntry {
     HomeAction action;
@@ -22,9 +22,8 @@ struct HomeMenu {
         auto add=[&](HomeAction action,std::string_view title,std::string_view hint){
             entries[count++]={action,title,hint};
         };
-        if(saves)add(HomeAction::LocalStroll,"Local Stroll","Walk with a Pokemon on this 3DS.");
+        if(saves)add(HomeAction::SendPokemon,"Send to Walker",wifi?"Walk here or on another device.":"Walk with a Pokemon on this 3DS.");
         if(saves&&wifi){
-            add(HomeAction::SendPokemon,"Send to Walker","Send to a nearby or Wi-Fi walker.");
             add(HomeAction::ReceiveResults,"Receive Walk Results","Return rewards to a local save.");
         }
         if(saves||wifi)add(HomeAction::Recovery,"Transfer Recovery","Resume an interrupted transfer.");

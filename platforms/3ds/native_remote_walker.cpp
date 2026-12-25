@@ -465,8 +465,11 @@ public:
     std::vector<std::pair<std::string,std::uint32_t>> actions()const override{
         if(exchange_.state()!=DepartureState::ReviewOffer||!review_)return {};
         if(review_->decision==HgssReplacement::Blocked)return {};
-        if(review_->decision==HgssReplacement::Discard)return {{"Keep rewards",KEY_B},{"Discard rewards and switch",KEY_X}};
+        if(review_->decision==HgssReplacement::Discard)return {{"Keep rewards",KEY_B},{"Discard and switch",KEY_X}};
         return {{"Accept Pokemon",KEY_A}};
+    }
+    std::string lcdExitLabel()const override{
+        return exchange_.state()==DepartureState::Complete?"Open walker":"Back";
     }
     std::string display()const override{
         switch(exchange_.state()){
@@ -477,10 +480,10 @@ public:
                 return "Receive "+std::string(v.companion.name)+"?\nTrainer: "+std::string(v.trainerName)+
                     "\nRoute: "+std::string(v.route.name)+(!review_||review_->message.empty()?"":"\n"+review_->message);
             }
-            return "Invalid Pokemon offer. Press B to disconnect.";
+            return "Invalid Pokemon offer. Disconnect and retry.";
         }
         case DepartureState::Aborted:return "The game device cancelled the departure.";
-        case DepartureState::Complete:return "Pokemon received! Press B to open the walker.";
+        case DepartureState::Complete:return "Pokemon received!\nReady for a stroll.";
         case DepartureState::Error:return "Transfer paused. Reconnect on both devices to resume.";
         default:return "Waiting for the game device to finish departure.";
         }
@@ -524,7 +527,7 @@ private:
     unsigned phase_=0;std::uint64_t sent_=0;
 };
 }
-bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error){
+bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error,const TrainerLcdPaint& paint){
     const auto selected=inspectNativeRemoteWalker(root,error);
     if(selected==RemoteWalkerState::Registered&&!suspendNativeRemoteRegistration(root,error,true))return true;
     if(selected==RemoteWalkerState::Active||selected==RemoteWalkerState::Frozen||
@@ -557,9 +560,9 @@ bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,st
     if(store.current()&&!handoff.restore(*store.current())){
         error="Cannot restore the previous wireless handoff.";return true;
     }
-    return runNativeWireless(ReceivePurpose::Walk,PairSide::Receiver,[&](SecureLink& link){
+    return runNativeReceiveWireless([&](SecureLink& link){
         return std::make_unique<Receiver>(link,handoff,root);
-    });
+    },paint);
 }
 bool returnNativeRemoteWalk(const std::string& root,std::string& error){
     auto store=currentStore(root,error);if(!store||!store->current())return true;

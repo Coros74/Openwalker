@@ -713,6 +713,66 @@ std::optional<HgssPreparedDeparture> inspectHgssDepartureJournal(const HgssTrans
     if(!staged||staged->image!=*after){error="Departure replay differs from journal.";return std::nullopt;}
     error.clear();return HgssPreparedDeparture{*d,staged->binding,staged->companion};
 }
+namespace {
+std::optional<Bytes> remoteDraftMeta(const HgssTransaction& t){
+    if(!validTransaction(t))return {};
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    auto meta=readBounded(pathJoin(dir,"metadata"),kMetaLimit);
+    if(!meta||readBounded(pathJoin(dir,"ready"),kMetaLimit)!=meta)return {};
+    std::string backup;
+    auto recipe=decodeMeta(*meta,t,backup);
+    const auto* dep=recipe?std::get_if<HgssDepartureRecipe>(&*recipe):nullptr;
+    if(!dep||!dep->remote||!validRemote(*dep))return {};
+    return meta;
+}
+}
+HgssDraftState hgssDraftState(const HgssTransaction& t){
+    const auto meta=remoteDraftMeta(t);
+    if(!meta)return HgssDraftState::Unknown;
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    // An uncertain retirement attempt must never permit transmission.
+    if(markerAttemptExists(dir,"draft-retired-"))
+        return hasMarker(dir,"draft-retired-",*meta)?HgssDraftState::Retired:HgssDraftState::RetirePending;
+    if(markerAttemptExists(dir,"draft-exposed-")||markerAttemptExists(dir,"intent-")||
+       markerAttemptExists(dir,"committed-"))return HgssDraftState::Exposed;
+    return hasMarker(dir,"draft-fresh-",*meta)?HgssDraftState::Fresh:HgssDraftState::Unknown;
+}
+bool markHgssDraftFresh(const HgssTransaction& t){
+    const auto meta=remoteDraftMeta(t);
+    if(!meta)return false;
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    if(markerAttemptExists(dir,"draft-exposed-")||markerAttemptExists(dir,"draft-retired-")||
+       markerAttemptExists(dir,"intent-")||markerAttemptExists(dir,"committed-"))return false;
+    return durableMarker(dir,"draft-fresh-",*meta);
+}
+bool markHgssDraftExposed(const HgssTransaction& t){
+    const auto meta=remoteDraftMeta(t);
+    if(!meta)return false;
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    if(markerAttemptExists(dir,"draft-retired-"))return false;
+    // Even a legacy draft gets the marker before any further offer. A torn
+    // marker already prevents local abandonment; retry the durable write.
+    return durableMarker(dir,"draft-exposed-",*meta);
+}
+bool retireHgssDraft(const HgssTransaction& t,std::string& error){
+    const auto meta=remoteDraftMeta(t);
+    if(!meta){error="Cannot verify the prepared wireless draft.";return false;}
+    const auto dir=pathJoin(t.journalRoot,t.id);
+    if(!hasMarker(dir,"draft-fresh-",*meta)||markerAttemptExists(dir,"draft-exposed-")||
+       markerAttemptExists(dir,"intent-")||markerAttemptExists(dir,"committed-")){
+        error="This draft may have reached another walker. Resume it instead.";return false;
+    }
+    if(hasMarker(dir,"draft-retired-",*meta)){
+        if(!durableMarker(dir,"draft-retired-",*meta)){error="Could not flush retirement.";return false;}
+        error.clear();return true;
+    }
+    if(!inspectHgssDepartureJournal(t,error))return false;
+    auto before=readHgssSaveFile(pathJoin(dir,"before.sav"),error);
+    auto current=readHgssSaveFile(t.sourcePath,error);
+    if(!before||!current||*before!=*current){error="The original save changed. Resume the wireless transfer.";return false;}
+    if(!durableMarker(dir,"draft-retired-",*meta)){error="Could not verify retirement. Retry starting over.";return false;}
+    error.clear();return true;
+}
 HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& error,const HgssWriteObserver& observe,const HgssPublishGuard& guard){
     auto reject=[&](const char* why){error=why;return HgssPublication::Rejected;};
     auto pending=[&](const char* why){error=why;return HgssPublication::Pending;};
@@ -725,6 +785,7 @@ HgssPublication publishHgssTransaction(const HgssTransaction& t,std::string& err
     std::string backup;
     auto recipe=decodeMeta(*meta,t,backup);
     if(!recipe)return reject("Transaction identity or recipe does not match.");
+    if(markerAttemptExists(dir,"draft-retired-"))return reject("The unused wireless draft was retired.");
     auto before=readHgssSaveFile(pathJoin(dir,"before.sav"),error);
     auto after=readHgssSaveFile(pathJoin(dir,"after.sav"),error);
     const bool backupRetired=intentionallyRetiredBackup(dir,*meta);

@@ -1,6 +1,6 @@
 # Test a local stroll on 3DS
 
-OpenWalker starts on the walker as usual. Select **Local Stroll** on
+OpenWalker starts on the walker as usual. Select **Send to Walker** on
 the lower screen with **Up/Down** and **Y**, or tap the card. Browsing a save
 never writes to it.
 
@@ -26,7 +26,8 @@ without changing your usual save.
 4. Use **A** or the on-screen confirmation control to choose a Pokémon,
    then select an unlocked course with the directional buttons or touchscreen. If the native
    walker slot appears occupied or unknown, the preview warns about it.
-   On an empty walker, confirm **Start** after reading the close-game warning.
+   Confirm **Options** after reading the close-game warning. Choose any
+   optional enhancements, then Continue and choose **Local (this device)**.
    The save changes only after verified backup and checkpoint preparation. **B** returns one level at
    a time; at the SD root it returns to the walker.
 
@@ -36,7 +37,8 @@ without changing your usual save.
    writeback. Reopen that save from TWiLight Menu++ to inspect it.
 6. If power or storage interrupts a transfer, do not open that game save
    until OpenWalker has resumed. Keep the save and backups intact; choose
-   **Transfer Recovery** after closing the game to explicitly resume the pending operation.
+   **Send to Walker** or **Transfer Recovery** after closing the game to explicitly
+   resume the pending operation.
 
 The verified original is archived under this installation's `backup` folder.
 The local transfer journal preserves the save identity and snapshots, and
@@ -61,8 +63,8 @@ Close the game/emulator before selecting the source or confirming a write.
 
 - In the Android walker, open Connect and receive a Pokémon from a game.
 - On 3DS, choose **Send to Walker**, then select the game save, Pokémon and
-  route. Choose **Start** on the review panel, select your optional
-  enhancements, and continue to Wi-Fi.
+  route. Choose **Options** on the review panel, select your optional
+  enhancements, then Continue → **Wi-Fi**.
   Choose the receiver via discovery or enter its IP. Confirm all six
   code digits on both devices, review the incoming Pokémon on the phone,
   then explicitly commit on the 3DS. The game save remains on the 3DS.
@@ -70,8 +72,12 @@ Close the game/emulator before selecting the source or confirming a write.
   the Android walker's Return to game / another device option. Confirm the
   matching pairing code. Review and confirm the journal on 3DS, then wait
   for Android to verify the host's receipt before resuming gameplay.
-- If Wi-Fi drops while departing, choose **Transfer Recovery** and
-  **Resume interrupted departure**; reconnect the same receiving phone.
+- If Wi-Fi drops while departing, choose **Send to Walker** and
+  **Resume wireless send**; reconnect the same receiving phone. You can
+  select **Start new transfer** only for a proven unused draft, after
+  confirming and verifying the untouched original save. Then the shared picker
+  lets you choose any connection method. After an offer may have reached
+  another walker, use the existing recovery path; don't replace the draft.
   If an already authorized return is interrupted, choose
   **Resume authorized return** to resume it or replay the verified receipt. The walker must retain the frozen results.
   Do not delete the app's transaction or handoff folders. Backups are kept
@@ -85,9 +91,11 @@ Close the game/emulator before selecting the source or confirming a write.
 Use the signed Android Wi-Fi-enabled test build. On Android, open Save & transfer
 and choose **Send to Walker**; select its writable HGSS save, a Pokémon and a route.
 The game save stays on Android. On the unlinked 3DS walker, choose **Connect →
-Receive Pokémon**. Select the receiver on Android, compare all six pairing
-digits, approve the offered Pokémon on the 3DS, then confirm the save write on
-Android. The 3DS activates the Pokémon only after the verified departure.
+Receive Pokémon → Wi-Fi**. The upper LCD stays inside its case and the lower
+menu dims. Select the receiver on Android, or use the complete IP and port
+shown on the 3DS. Compare all six pairing digits. Navigate the receipt and
+review pages with Left/Right and A, approve the offered Pokémon, then confirm
+the save write on Android. The lower menu reactivates after returning to the walker. The 3DS activates the Pokémon only after the verified departure.
 
 When returning, close the Android emulator, choose **Receive Walk Results** in
 Android Save & transfer and select the correct game save. On 3DS choose
@@ -104,7 +112,8 @@ The synthetic Wi-Fi diagnostic is no longer exposed in either home menu.
 ### 3DS-to-3DS local wireless
 
 With two wireless-enabled OpenWalker builds, choose **Local wireless (3DS)**
-in each device's transfer connection menu. Enable each console's wireless
+in the sender's shared connection method menu and **Local wireless** on the
+receiving walker LCD. Enable each console's wireless
 radio, but no shared router or registered network is required. The receiver
 advertises a short OpenWalker ID; choose it on the sender, compare the
 six-digit code, and approve on both screens. The departure and return

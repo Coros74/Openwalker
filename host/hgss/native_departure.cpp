@@ -179,6 +179,20 @@ HgssPublication recoverNativeWalk(const HandoffRecord& walk,const std::string& r
         return recall&&sameRecoveryBinding(recall->binding,*binding);
     });
 }
+bool retireNativeDraft(const HandoffRecord& walk,const std::string& journalRoot,std::string& error){
+    if(walk.phase!=HandoffPhase::HostOffered||walk.hostContextHash.empty()){
+        error="This departure may already have been accepted. Resume it.";return false;
+    }
+    const auto tx=readHgssTransactionIdentity(journalRoot,walk.offer.walkId,error);
+    if(!tx)return false;
+    const auto prepared=inspectHgssDepartureJournal(*tx,error);
+    const auto doc=handoffSha256(reinterpret_cast<const std::uint8_t*>(walk.offer.document.data()),walk.offer.document.size());
+    if(!prepared||!prepared->recipe.remote||!doc||*doc!=prepared->recipe.remote->sessionSha256||
+        privateContextHash(*tx,prepared->recipe,walk.offer.departureHash)!=walk.hostContextHash){
+        error="The draft does not match its verified source journal.";return false;
+    }
+    return retireHgssDraft(*tx,error);
+}
 HgssPublication commitNativeDeparture(HandoffFileStore& store,const std::string& journalRoot,
     const std::string& walkId,const std::string& departureHash,std::string& error,const HgssWriteObserver& observer){
     error.clear();

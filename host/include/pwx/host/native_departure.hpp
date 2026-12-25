@@ -45,6 +45,10 @@ HgssPublication recoverNativeWalk(const transport::HandoffRecord&,const std::str
     const std::string& returnHistory,const std::string& backups,const std::string& selectedPath,
     const std::vector<std::uint8_t>* reviewed,std::string& error,const HgssWriteObserver& observer={});
 
+// Retire an explicitly marked unexposed HostOffered draft after checking its
+// private source binding and exact untouched original. Never writes a save.
+bool retireNativeDraft(const transport::HandoffRecord&,const std::string& journalRoot,std::string& error);
+
 // Commit adapter for StrollHandoff::commit. Reload the actual private host
 // intent, require the exact authenticated ID and native image hash, recover
 // the source location from its own local journal (never from the network),

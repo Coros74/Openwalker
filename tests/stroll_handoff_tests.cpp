@@ -477,6 +477,59 @@ int main(int argc,char** argv){
             SpriteView{kPokemonWidth,kPokemonHeight,frameB.data(),frameB.size()}};
         opts.creatureArt.encounters[0].small={SpriteView{kSmallWidth,kSmallHeight,smallA.data(),smallA.size()},
             SpriteView{kSmallWidth,kSmallHeight,smallB.data(),smallB.size()}};
+        // Contextual native restart only retires a verified unused draft.
+        // Simulate separate actual host records including old, exposed,
+        // changed-source and torn-marker cases; never use a personal save.
+        {
+            const auto journal=(root/"draft-journal").string(),backups=(root/"draft-backups").string();
+            const auto source=root/"native-unused.sav";
+            writeBytes(source,*before);
+            auto draft=hg::prepareNativeDeparture(source.string(),journal,backups,*before,opts,error);
+            check(draft.has_value(),"prepare unused native draft");
+            DiskJournal disk(root/"draft-handoff");auto machine=disk.restart(PairSide::Sender);
+            check(machine->startHost(draft->sessionDocument,draft->hostContextHash),"stage host draft");
+            using Draft=hg::HgssDraftState;
+            check(hg::hgssDraftState(draft->transaction)==Draft::Unknown&&
+                !hg::retireNativeDraft(*machine->record(),journal,error),"legacy offered host cannot silently abandon");
+            check(hg::markHgssDraftFresh(draft->transaction)&&
+                hg::hgssDraftState(draft->transaction)==Draft::Fresh,"explicit durable fresh proof");
+            auto mismatched=*machine->record();mismatched.hostContextHash.assign(64,'a');
+            check(!hg::retireNativeDraft(mismatched,journal,error),"private draft context must match");
+            auto stale=*before;stale[1]^=1;writeBytes(source,stale);
+            check(!hg::retireNativeDraft(*machine->record(),journal,error)&&
+                hg::hgssDraftState(draft->transaction)==Draft::Fresh,"changed save cannot start over");
+            writeBytes(source,*before);
+            check(hg::retireNativeDraft(*machine->record(),journal,error)&&
+                hg::hgssDraftState(draft->transaction)==Draft::Retired&&
+                hg::readHgssSaveFile(source.string(),error)==before,"unused native draft retired without source write");
+            check(!hg::markHgssDraftExposed(draft->transaction),"retired draft cannot expose an offer");
+            check(machine->cancelHost()&&machine->record()->phase==HandoffPhase::HostCancelled,
+                "retirement seals a cancelled handoff tombstone");
+            machine=disk.restart(PairSide::Sender);
+            check(machine->record()->phase==HandoffPhase::HostCancelled&&
+                hg::hgssDraftState(draft->transaction)==Draft::Retired,"retirement survives restart");
+            check(hg::publishHgssTransaction(draft->transaction,error,{},[](const auto&,const auto&,const auto&){return true;})==
+                hg::HgssPublication::Rejected&&hg::readHgssSaveFile(source.string(),error)==before,"retired native journal cannot publish even with a guard");
+            auto second=hg::prepareNativeDeparture(source.string(),journal,backups,*before,opts,error);
+            check(second.has_value(),"new transfer can stage after retirement");
+            DiskJournal exposed(root/"draft-exposed-handoff");auto host=exposed.restart(PairSide::Sender);
+            check(host->startHost(second->sessionDocument,second->hostContextHash)&&hg::markHgssDraftFresh(second->transaction),"fresh second draft");
+            auto marker=fs::path(journal)/second->transaction.id/"draft-exposed-0";
+            writeBytes(marker,{1});
+            check(hg::hgssDraftState(second->transaction)==Draft::Exposed&&!hg::retireNativeDraft(*host->record(),journal,error),
+                "torn exposure proof blocks local abandonment");
+            check(hg::markHgssDraftExposed(second->transaction)&&!hg::retireNativeDraft(*host->record(),journal,error),
+                "durably exposed draft requires existing peer recovery");
+            auto third=hg::prepareNativeDeparture(source.string(),journal,backups,*before,opts,error);
+            check(third&&hg::markHgssDraftFresh(third->transaction),"prepare third draft");
+            DiskJournal retiring(root/"draft-retiring-handoff");auto unfinished=retiring.restart(PairSide::Sender);
+            check(unfinished->startHost(third->sessionDocument,third->hostContextHash),"third host draft");
+            writeBytes(fs::path(journal)/third->transaction.id/"draft-retired-0",{1});
+            check(hg::hgssDraftState(third->transaction)==Draft::RetirePending&&!hg::markHgssDraftExposed(third->transaction),
+                "torn retirement blocks exposure and commit");
+            check(hg::retireNativeDraft(*unfinished->record(),journal,error)&&hg::hgssDraftState(third->transaction)==Draft::Retired,
+                "verified fresh draft can finish interrupted retirement");
+        }
         const auto journal=(root/"native-journal").string(),backups=(root/"backups").string();
         auto stale=*before;stale[1]^=1;writeBytes(copy,stale);
         check(!hg::prepareNativeDeparture(copy.string(),journal,backups,*before,opts,error)&&!fs::exists(journal),

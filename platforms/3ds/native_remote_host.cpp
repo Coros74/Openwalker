@@ -61,7 +61,7 @@ public:
             return "Receiver accepted your Pokemon.\nA verified backup is ready.\nKeep the game/emulator CLOSED.\n\n";
         case DepartureState::Complete:return "Pokemon sent!\nYour game save remains on this 3DS.\nThe walker has acknowledged activation.\n";
         case DepartureState::Aborted:return "Departure cancelled.\nNo Pokemon removed from the game.\n";
-        case DepartureState::Error:return "Transfer paused or failed.\nDo not delete the transfer journal.\nResume from wireless host menu.\n"+error_+"\n";
+        case DepartureState::Error:return "Transfer paused or failed.\nDo not delete the transfer journal.\nResume using Send to Walker.\n"+error_+"\n";
         default:return "Exchanging Pokemon session securely.\nWaiting for the other device.\n";
         }
     }
@@ -152,52 +152,148 @@ private:
     std::optional<NativeReturnReview> review_;std::optional<ReturnMessage> previous_;std::string error_;
 };
 
-bool runSender(const std::string& root,HandoffFileStore& store,StrollHandoff& machine){
-    return runNativeWireless(ReceivePurpose::Walk,PairSide::Sender,[&](SecureLink& link){
+bool runSender(const std::string& root,HandoffFileStore& store,StrollHandoff& machine,
+               NativeConnection method=NativeConnection::Choose){
+    return runNativeWireless(ReceivePurpose::Walk,PairSide::Sender,[&](SecureLink& link)->std::unique_ptr<NativeWirelessTask>{
+        std::string error;
+        if(!machine.record())return {};
+        const auto tx=readHgssTransactionIdentity(journalRoot(root),machine.record()->offer.walkId,error);
+        // A connected radio and code comparison do not expose the Pokémon.
+        // Before the departure exchange can queue its first offer, persist
+        // proof that local abandonment is no longer safe.
+        if(!tx||!markHgssDraftExposed(*tx))return {};
         return std::make_unique<SenderTask>(link,store,machine,root);
-    });
+    },{},method);
 }
 bool openStore(HandoffFileStore& store){
     auto status=store.load();if(status==HandoffStoreStatus::NeedsRecovery)status=store.recoverTail();
     return status==HandoffStoreStatus::Ready||status==HandoffStoreStatus::Empty;
 }
-std::vector<std::string> savedWalks(const std::string& root){
-    std::vector<std::string> ids;auto* d=opendir(hostRoot(root).c_str());if(!d)return ids;
-    while(auto* entry=readdir(d))if(walkId(entry->d_name))ids.emplace_back(entry->d_name);
-    closedir(d);std::sort(ids.begin(),ids.end());return ids;
+std::vector<std::string> savedWalks(const std::string& root,bool* verified=nullptr){
+    std::vector<std::string> ids;
+    auto* d=opendir(hostRoot(root).c_str());
+    if(!d){if(verified)*verified=errno==ENOENT;return ids;}
+    bool ok=true;
+    for(;;){
+        errno=0;auto* entry=readdir(d);
+        if(!entry){ok=errno==0;break;}
+        if(walkId(entry->d_name))ids.emplace_back(entry->d_name);
+    }
+    if(closedir(d)!=0)ok=false;
+    if(verified)*verified=ok;
+    std::sort(ids.begin(),ids.end());return ids;
 }
-bool resumeDeparture(const std::string& root){
-    const auto ids=savedWalks(root);std::vector<std::string> names,possible;
+struct PendingDeparture {
+    std::string id,name;
+    bool canStartNew=false,retired=false,retirePending=false;
+};
+std::optional<std::vector<PendingDeparture>> pendingDepartures(const std::string& root){
+    std::vector<PendingDeparture> pending;bool verified=false;
+    const auto ids=savedWalks(root,&verified);if(!verified)return {};
     for(const auto& id:ids){
         if(nativeRecoveryState(journalRoot(root),id)!=NativeRecoveryState::None)continue;
         HandoffFileStore store(hostRoot(root)+"/"+id,PairSide::Sender);
-        const auto s=store.load();
-        if(s==HandoffStoreStatus::Error||s==HandoffStoreStatus::NeedsRecovery){possible.push_back(id);names.push_back("Recovery: "+id.substr(0,8));continue;}
+        const auto status=store.load();
+        if(status==HandoffStoreStatus::Error||status==HandoffStoreStatus::NeedsRecovery){
+            pending.push_back({id,"Recovery: "+id.substr(0,8)});continue;
+        }
         if(!store.current())continue;
-        const auto phase=store.current()->phase;
+        const auto& record=*store.current();const auto phase=record.phase;
         if(phase==HandoffPhase::HostDone||phase==HandoffPhase::HostCancelDone)continue;
-        std::string why;auto session=parseWalkSession(store.current()->offer.document,why);
+        std::string why;auto session=parseWalkSession(record.offer.document,why);
         std::string name=session?std::string(session->view().companion.name):id.substr(0,8);
-        possible.push_back(id);names.push_back(name+" ("+id.substr(0,8)+")");
+        auto tx=readHgssTransactionIdentity(journalRoot(root),id,why);
+        const auto draft=tx?hgssDraftState(*tx):HgssDraftState::Unknown;
+        // Locally retired drafts are tombstones too. A reset is not complete
+        // until BOTH retirement and the durable cancelled handoff exist.
+        if(phase==HandoffPhase::HostCancelled&&draft==HgssDraftState::Retired)continue;
+        const bool offered=phase==HandoffPhase::HostOffered&&record.offer.walkId==id;
+        pending.push_back({id,name+" ("+id.substr(0,8)+")",
+            offered&&(draft==HgssDraftState::Fresh||draft==HgssDraftState::RetirePending||draft==HgssDraftState::Retired),
+            draft==HgssDraftState::Retired,draft==HgssDraftState::RetirePending});
     }
-    names.push_back("Back");
-    const auto selection=wireless_board::choose("Resume departure",
-        possible.empty()?"No incomplete departures.":"Select the walk to resume.",names);
-    if(selection<0)return selection!=-2;
-    if(std::size_t(selection)>=possible.size())return true;
-    HandoffFileStore store(hostRoot(root)+"/"+possible[selection],PairSide::Sender);
-    if(!openStore(store)||!store.current()){
-        confirm("Cannot open durable departure journal.\nFiles retained; no save changes made.");return true;
+    return pending;
+}
+NativeDepartureGate choosePendingDeparture(const std::string& root,bool contextual){
+    for(;;){
+        auto inspected=pendingDepartures(root);
+        if(!inspected){confirm("Cannot inspect existing wireless departures. Files retained.");return NativeDepartureGate::Back;}
+        auto& pending=*inspected;
+        if(pending.empty()){
+            if(contextual)return NativeDepartureGate::Choose;
+            if(!confirm("No incomplete wireless departures."))return NativeDepartureGate::Back;
+            return NativeDepartureGate::Back;
+        }
+        std::size_t i=0;
+        if(pending.size()>1){
+            std::vector<std::string> names;
+            for(const auto& p:pending)names.push_back(p.name);
+            names.push_back("Back");
+            const auto selected=wireless_board::choose("Unfinished wireless sends",
+                "Choose the pending wireless send to resolve.",names,true,"Game saves");
+            if(selected==-2)return NativeDepartureGate::Exit;
+            if(selected<0||std::size_t(selected)>=pending.size())return NativeDepartureGate::Back;
+            i=static_cast<std::size_t>(selected);
+        }
+        const auto& p=pending[i];
+        std::vector<std::string> choices;
+        if(!p.retired&&!p.retirePending)choices.push_back("Resume wireless send");
+        if(p.canStartNew)choices.push_back(p.retired||p.retirePending?"Finish starting over":"Start new transfer");
+        choices.push_back("Back");
+        const auto option=wireless_board::choose("Unfinished wireless send",
+            p.name+(p.canStartNew?
+                "\nYou may start over only after verifying the original game save is untouched.":
+                "\nReconnect to the same walker to resume or complete the existing transfer."),choices,true,"Game saves");
+        if(option==-2)return NativeDepartureGate::Exit;
+        if(option<0||std::size_t(option)>=choices.size()-1)return NativeDepartureGate::Back;
+        HandoffFileStore store(hostRoot(root)+"/"+p.id,PairSide::Sender);
+        if(!openStore(store)||!store.current()||store.current()->offer.walkId!=p.id){
+            confirm("Cannot verify the durable departure journal. Files retained.");return NativeDepartureGate::Back;
+        }
+        StrollHandoff machine(PairSide::Sender,store.persistence());
+        if(!machine.restore(*store.current())){confirm("Invalid departure state. Files retained.");return NativeDepartureGate::Back;}
+        if(choices[option]=="Resume wireless send")
+            return runSender(root,store,machine)?NativeDepartureGate::Back:NativeDepartureGate::Exit;
+        if(machine.record()->phase!=HandoffPhase::HostOffered){
+            confirm("The wireless state changed. Resume the pending transfer instead.");return NativeDepartureGate::Back;
+        }
+        const auto yes=wireless_board::choose("Start a new transfer?",
+            "Close the game and emulator first. Verify that no offer reached another device and the original save remains untouched.",
+            {"Verify and start over","Keep pending"},true,"Game saves");
+        if(yes==-2)return NativeDepartureGate::Exit;
+        if(yes!=0)return NativeDepartureGate::Back;
+        std::string error;
+        bool retired=false;
+        {
+            wireless_board::Graphics graphics;
+            wireless_board::progress("Verifying unused departure...", "Checking the original save and backup.");
+            retired=retireNativeDraft(*machine.record(),journalRoot(root),error)&&machine.cancelHost();
+        }
+        if(!retired){
+            confirm(error.empty()?"Could not durably retire the draft. Keep the journals and retry.":error);
+            return NativeDepartureGate::Back;
+        }
+        // Nothing was deleted. Re-scan all pending drafts, including legacy
+        // records. Independent completed strolls never block a new departure.
+        if(!contextual){confirm("The unused departure was retired. You can send a new Pokemon.");return NativeDepartureGate::Back;}
     }
-    StrollHandoff machine(PairSide::Sender,store.persistence());
-    if(!machine.restore(*store.current())){confirm("Invalid departure state. Files retained.");return true;}
-    return runSender(root,store,machine);
+}
+bool resumeDeparture(const std::string& root){
+    return choosePendingDeparture(root,false)!=NativeDepartureGate::Exit;
 }
 }
+NativeDepartureGate openNativeSend(const std::string& root){return choosePendingDeparture(root,true);}
 bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const std::string& source,
-    const std::vector<std::uint8_t>& reviewed,unsigned box,unsigned slot,unsigned courseId,std::string& error,const LocalWalkRules& rules){
+    const std::vector<std::uint8_t>& reviewed,unsigned box,unsigned slot,unsigned courseId,std::string& error,const LocalWalkRules& rules,NativeConnection method){
+    const auto pending=pendingDepartures(root);
+    if(!pending||!pending->empty()){
+        confirm("A wireless send needs attention. Reopen Send to Walker to resolve it.");
+        return true; // close the picker; never stage a second unresolved draft
+    }
     if(!nativeSaveSlot(source)){error="Choose a .sav or numbered .sav file.";return false;}
-    if(!confirm("Send Pokemon wirelessly.\n\nClose the game or emulator first.\nA verified backup will be created."))return false;
+    // The shared review already required the game to be closed; selecting
+    // the method is explicit departure preparation, never save publication.
+    if(method==NativeConnection::Choose){error="Choose the connection method before preparing the departure.";return false;}
     std::optional<wireless_board::Graphics> backupScreen(std::in_place);
     wireless_board::progress("Preparing your Pokemon...", "Creating and verifying a save backup.");
     if(!makeFolder(hostRoot(root))){error="Cannot open wireless journal directory.";return false;}
@@ -217,11 +313,20 @@ bool sendNativeWalk(const std::string& root,const NativeAssetPack& assets,const 
     const auto dep=prepareNativeDeparture(source,journalRoot(root),root+"/backup",reviewed,options,error);
     if(!dep)return false;
     HandoffFileStore store(hostRoot(root)+"/"+dep->transaction.id,PairSide::Sender);
-    if(store.load()!=HandoffStoreStatus::Empty){error="Cannot open new handoff journal.";return false;}
+    if(store.load()!=HandoffStoreStatus::Empty){
+        backupScreen.reset();confirm("Cannot open new handoff journal. Reopen Send to Walker.");return true;
+    }
     StrollHandoff machine(PairSide::Sender,store.persistence());
-    if(!machine.startHost(dep->sessionDocument,dep->hostContextHash)){error="Could not retain departure state; source unchanged.";return false;}
+    if(!machine.startHost(dep->sessionDocument,dep->hostContextHash)){
+        backupScreen.reset();confirm("Could not retain departure state; the source is unchanged. Reopen Send to Walker.");return true;
+    }
+    // This proof is created only at initial durable staging, not inferred
+    // from HostOffered (which is also the legacy phase after transmission).
+    if(!markHgssDraftFresh(dep->transaction)){
+        backupScreen.reset();confirm("Could not record the new wireless draft. Resume via Send to Walker.");return true;
+    }
     backupScreen.reset();
-    (void)runSender(root,store,machine);return true;
+    (void)runSender(root,store,machine,method);return true;
 }
 bool runNativeReceiveWalkResults(const std::string& root){
     if(!confirm("Receive the results of a stroll.\nClose the game or emulator.\nSelect the correct game save."))return true;

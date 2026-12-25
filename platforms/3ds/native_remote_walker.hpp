@@ -1,5 +1,6 @@
 #pragma once
 #include "native_startup.hpp"
+#include "native_wireless.hpp"
 #if PWX_WITH_HGSS_DEMO
 #include "native_local.hpp"
 #endif
@@ -10,7 +11,7 @@ enum class RemoteWalkerState { Idle, Prepared, Active, Frozen, Registered, Regis
 // local or manually loaded sessions before receiving.
 RemoteWalkerState inspectNativeRemoteWalker(const std::string& root,std::string& error);
 std::unique_ptr<NativeStartup> openNativeRemoteWalker(const std::string& root,std::string& error);
-bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error);
+bool receiveNativeRemoteWalk(const std::string& root,const LocalProfile& idle,std::string& error,const TrainerLcdPaint& paint);
 bool returnNativeRemoteWalk(const std::string& root,std::string& error);
 // Before a clean registered walker is replaced, retain the previous
 // pairing in a fallback chain; abandon it only after another activation.

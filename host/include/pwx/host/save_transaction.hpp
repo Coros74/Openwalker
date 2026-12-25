@@ -54,6 +54,17 @@ struct HgssPreparedDeparture {
 std::optional<HgssPreparedDeparture> inspectHgssDepartureJournal(const HgssTransaction& transaction,
     std::string& error);
 
+// Local-only draft lifecycle for a native wireless host. Fresh is explicit,
+// never inferred from an older HostOffered record. A durable exposure marker
+// precedes queuing an offer, and any attempted retirement prevents publication.
+enum class HgssDraftState { Unknown, Fresh, Exposed, RetirePending, Retired };
+HgssDraftState hgssDraftState(const HgssTransaction& transaction);
+bool markHgssDraftFresh(const HgssTransaction& transaction);
+bool markHgssDraftExposed(const HgssTransaction& transaction);
+// Caller requires the matching private HostOffered handoff and exclusively
+// owns it. Verifies the exact original source and backup, never writes a save.
+bool retireHgssDraft(const HgssTransaction& transaction,std::string& error);
+
 // Preparation is not permission to commit. Requires exact source preview,
 // valid native recipe, verified independent backup, and a unique journal.
 // No source mutation. Failed preparations cannot be used to publish.

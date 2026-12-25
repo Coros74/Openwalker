@@ -10,6 +10,7 @@ using namespace pwx::platform;
 using namespace pwx::transport;
 namespace pwx::platform {
 bool runNativeWireless(ReceivePurpose,PairSide,const NativeWirelessFactory&,std::string){std::abort();}
+bool runNativeReceiveWireless(const NativeWirelessFactory&,const TrainerLcdPaint&){std::abort();}
 }
 void check(bool yes,const char* what){if(!yes){std::cerr<<what<<'\n';std::exit(1);}}
 int main(int argc,char** argv){
